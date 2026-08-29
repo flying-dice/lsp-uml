@@ -1,0 +1,27 @@
+# lsp-uml
+
+A VS Code extension that harvests information from the **active language server** (via VS Code's built-in provider commands — documentSymbol, type/call hierarchy, references) and turns it into UML diagrams. Language-agnostic by design.
+
+**Architecture:** LSP harvest layer → language-neutral UML IR → pluggable renderers. Renderer #1 is PlantUML; renderer #2 is a rich canvas webview (Svelte + svelte-flow + shadcn-svelte). See `docs/02-architecture.md` and `decisions/01`–`04`.
+
+## Project state
+
+**Implementation phase (green-lit 2026-08-30, targeting v0.1.0, TypeScript-first).** The scaffolding gate (`boards/project-backlog/03-scaffold-extension-workspace.md`) is lifted. The repo root *is* the extension package: `npm run build | watch | typecheck | lint | test | test:integration`. Real code lives in `src/extension.ts` (composition root), `src/ir/` (the UML IR — see `docs/07-ir-reference.md`), `src/harvest/`, and `src/render/plantuml/`. `webview/` is still planned, not real.
+
+**Carve-out (product-owner approved, 2026-08-29):** `corpus/` holds per-language test fixture projects (mirrored library-lending domain — see `docs/06-test-corpus.md`). It is test *data* for validating language servers, exempt from the no-bootstrapping gate. Never add a per-language parser — where a language server exposes less, diagrams show less (zero-parser rule).
+
+## How work happens
+
+- **RepoDoc workflow** (`.claude/skills/repodoc-workflow/SKILL.md`): work is tracked as cards in `boards/project-backlog/`; journal progress in each card's `## Comments` with `path:line` refs; humans pull cards from `backlog` and move `review → done`.
+- **Decision-first:** significant technical choices get a `decisions/NN-slug.md` (status: `Proposed`) *before* implementation. Known open decisions: PlantUML rendering path (jar/server/WASM), canvas auto-layout, IR versioning.
+- **Tech-lead mode:** set the outline in the main session, delegate authoring/implementation to subagents with precise briefs; keep the main context clean.
+
+## Hard boundaries (enforced in review)
+
+1. Renderers consume **only the UML IR** — never raw LSP data.
+2. Only the harvest layer (`src/harvest/`, planned) touches VS Code provider commands.
+3. The webview talks to the extension host **only** through the typed message bridge.
+
+Boundaries 1 and 2 are now enforced by lint (`npm run lint`) — see the rule-by-rule note at the top of `eslint.config.mjs` for exactly what the checks catch and what they cannot.
+
+See `.claude/skills/ddd-hexagonal/SKILL.md` for the full ports-and-adapters mapping, and the other skills in `.claude/skills/` for review/commit discipline.

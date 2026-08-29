@@ -1,0 +1,10 @@
+/**
+ * Renderers: the driven side of the hexagon (decisions/03).
+ *
+ * Everything here consumes the UML IR and nothing else — no `vscode`, no
+ * harvest imports (enforced by eslint.config.mjs).
+ */
+
+export type { RenderArtifact, Renderer } from './types';
+export type { EmitClassDiagramOptions } from './plantuml';
+export { DEFAULT_HEADER, PLANTUML_MIME_TYPE, emitClassDiagram, plantumlRenderer } from './plantuml';

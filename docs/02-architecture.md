@@ -1,0 +1,50 @@
+# Architecture
+
+lsp-uml is a strictly layered pipeline: harvest what the active language server knows, normalize it into a language-neutral UML model, and hand that model to interchangeable renderers. Data flows one way; each layer depends only on the one before it.
+
+```mermaid
+flowchart TD
+    A[VS Code extension host] --> B[LSP harvest layer\nprovider commands]
+    B --> C[UML IR\nlanguage-neutral model]
+    C --> D[PlantUML renderer\ntext / image]
+    C --> E[svelte-flow canvas\nwebview renderer]
+```
+
+## VS Code extension host
+
+The extension host is the entry point and orchestrator. It contributes the commands users invoke ("Generate diagram for this file"), owns configuration, and wires the pipeline: trigger a harvest, build the IR, pass it to the selected renderer, and surface the result (a text document, an image view, or a webview panel). It contains no UML logic of its own.
+
+## LSP harvest layer
+
+The harvest layer gathers raw structural data by executing VS Code's built-in provider commands against workspace documents — document symbols for entities and members, type hierarchy for inheritance and implementation, call hierarchy, references, and definitions for dependency and association evidence. It never speaks the LSP wire protocol and never bundles language servers; whatever server is active answers (decisions/01-lsp-data-via-vscode-provider-commands.md).
+
+Because server capabilities vary, this layer probes what the active server supports and degrades gracefully — missing hierarchy support yields a sparser harvest, not a failure. It is also the timeout and error boundary around servers we don't control.
+
+## UML IR
+
+The intermediate representation is the language-neutral UML model and the single contract between harvesting and rendering (decisions/02-language-neutral-uml-ir.md). It models entities (classes, interfaces, enums), their members, and relationships (inheritance, implementation, association, dependency), with every element carrying its source location for round-tripping back to code.
+
+All language-server quirks are absorbed in the harvest-to-IR mapping, so renderers see one uniform, possibly partial, model. The IR is an in-memory view of the workspace, not a persisted format.
+
+## Renderer plugins
+
+Renderers implement a small common interface — IR in, viewable result out — so new renderers slot in without touching the layers above (decisions/03-pluggable-renderers-plantuml-first.md).
+
+- **PlantUML renderer** (ships first): emits PlantUML class-diagram text from the IR, leaning on PlantUML's battle-tested automatic layout. Image rendering awaits a follow-up decision on the rendering path (local jar vs. server vs. WASM); text output is the baseline.
+- **svelte-flow canvas** (ships second): an interactive webview built with Svelte, svelte-flow, and shadcn-svelte (decisions/04-canvas-ui-svelte-flow-shadcn.md). It receives the IR over a typed postMessage bridge from the extension host, renders UML nodes and edges with pan/zoom and selection, maps VS Code theme tokens for native look, and uses IR source locations to jump from node to code.
+
+## As-built (0.1.0)
+
+*Added 2026-08-30 at the v0.1.0 release. The sections above describe the target architecture and still hold; this section records where the shipped code differs from them, so neither has to be rewritten to stay true.*
+
+**The pipeline, module by module.** `src/extension.ts` is the composition root and the only file that constructs adapters: it builds `VscodeSymbolSource` behind the `SymbolSource` port (`src/harvest/ports.ts`), the PlantUML preview panel (`src/preview/`), and an `LSP UML` output channel, then injects all three into the one use case in `src/app/classDiagramCommand.ts` and registers `lsp-uml.generateClassDiagram` against it. The use case owns the sequence — resolve target → harvest → `emitClassDiagram` → `preview.show` — and nothing else. `src/app/` is a *driving* adapter and may touch `vscode` for UX (progress, active editor, `fs.stat`); it may not touch provider commands, which remain harvest's alone (eslint rule 3).
+
+**Harvest is phase 1 only, and not by type hierarchy.** decisions/07 phase 1 (structure plus inheritance/implementation) is implemented; phases 2 and 3 are not. The "type hierarchy for inheritance and implementation" above is aspirational for TypeScript: tsserver implements no type-hierarchy provider (proved in `src/test/integration/lspProbe.test.ts`), so edges come from `executeImplementationProvider` aimed at a supertype, with the direction reversed. The consequence is structural, not incidental: an edge exists only when the *supertype* is inside the harvest scope, and every entity from this pass is therefore marked `inheritance: 'partial'`, never `'full'`.
+
+**The layer does not "probe" capabilities.** It attempts, and degrades. A missing provider, a timeout, or a cold server yields a smaller model plus a human-readable line in `meta.notes` — never a rejected promise (`src/harvest/ports.ts`). There is no capability API to probe with (vscode#169566), so a cold-start retry ladder plus honest notes is the substitute.
+
+**Image rendering is settled.** The "awaits a follow-up decision" caveat under the PlantUML renderer is closed by decisions/05: `@plantuml/core` runs *inside the preview webview*, offline, under a strict CSP, with the engine assets copied to `out/media/plantuml/` by `esbuild.mjs`. The renderer in `src/render/` stays a pure IR→text function with no `vscode` import; the webview panel that renders that text lives in `src/preview/`, which is a delivery mechanism rather than a renderer — hence its own directory.
+
+**Partial data is a first-class output.** `emitClassDiagram` renders `model.meta.notes` and the worst completeness level per axis into a `PARTIAL_DATA` note inside the diagram, and relationship endpoints outside the harvest scope become `<<external>>` stubs rather than being dropped. The command adds two further surfaces: the `LSP UML` output channel (every run, full text) and a warning notification reserved for the empty-model case.
+
+**Not yet real.** `webview/` (the svelte-flow canvas) does not exist; the renderer port has exactly one implementation. Entry points are the three in `contributes.menus` — palette, editor context, explorer context on a file or folder — and there is no diagram-type picker, no export, and no incremental regeneration.

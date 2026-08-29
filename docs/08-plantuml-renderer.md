@@ -1,0 +1,215 @@
+# PlantUML Renderer and Preview
+
+Two pieces, deliberately separate: `src/render/plantuml/` turns the IR into PlantUML text, and
+`src/preview/` turns that text into a picture inside VS Code.
+
+# The emitter
+
+The first renderer (decisions/03-pluggable-renderers-plantuml-first.md). It turns a
+[UML IR](07-ir-reference.md) model into PlantUML class-diagram source text — nothing else.
+Turning that text into a picture is the preview's job, not the renderer's.
+
+Everything here is pure: no `vscode`, no I/O, no clock, no randomness. The same model with the
+same options always produces byte-identical output, which is what makes golden tests and
+"did anything actually change?" checks possible. The boundary is enforced by lint —
+`src/render/**` may not import `vscode` or `src/harvest/**` (see `eslint.config.mjs`).
+
+## The port
+
+```ts
+interface Renderer<TOptions = unknown> {
+  readonly id: string;      // 'plantuml'
+  readonly label: string;   // 'PlantUML'
+  render(model: UmlModel, options?: TOptions): RenderArtifact;
+}
+
+interface RenderArtifact {
+  readonly kind: 'text';
+  readonly mimeType: string; // 'text/vnd.plantuml'
+  readonly content: string;
+}
+```
+
+`plantumlRenderer` implements it by delegating to the emitter, which callers that only want the
+text can use directly:
+
+```ts
+import { emitClassDiagram, plantumlRenderer } from './render';
+
+const source = emitClassDiagram(model, { groupBy: 'directory', title: 'Library' });
+```
+
+## Mapping
+
+| IR | PlantUML |
+| --- | --- |
+| `class` | `class` |
+| `class` owning an abstract member | `abstract class` — UML says a class with an abstract operation is abstract; the IR has no entity-level flag, so this is *derived*, never guessed |
+| `interface` | `interface` |
+| `enum` | `enum` |
+| `struct` | `class … <<struct>>` |
+| `trait` | `interface … <<trait>>` |
+| `unknown` | `class … <<unknown>>` |
+| `inheritance` | `--\|>` |
+| `implementation` | `..\|>` |
+| `association` | `-->` |
+| `dependency` | `..>` |
+| relationship `label` | `A --> B : label` |
+| visibility `public/private/protected/package` | `+` / `-` / `#` / `~`; `unknown` emits no symbol (never silently promoted to public) |
+| `isStatic` / `isAbstract` | `{static}` / `{abstract}` modifiers, before the visibility symbol |
+| `method`, `constructor` | trailing `()` so PlantUML files it as an operation, not an attribute |
+| `field`, `property` | `name : detail` |
+| `enumMember` | bare name — enum constants carry no visibility in UML notation |
+
+`detail` is display-only (docs/07): it is rendered, never parsed. Where a server supplies
+`(a: string): void` the parens are reused verbatim; otherwise the emitter appends `()` and shows
+the detail as a return type.
+
+Every entity is declared as `<keyword> "<qualifiedName>" as <alias>`. The quoted label is the IR
+qualified name verbatim, so `Library.Book` and `Box<T>` read correctly; the alias is a sanitized,
+collision-free identifier, because PlantUML identifiers may not contain `.`, `<`, `>` or spaces.
+Two entities with the same qualified name in different files get `Book` and `Book_2`.
+
+## Determinism
+
+- Entities are sorted by `qualifiedName`, then `id`.
+- Relationships are sorted by rendered `from` alias, then `to` alias, then kind.
+- Members keep IR order. Harvest order is the language server's order — *not* source order
+  (the integration probes show this for TypeScript) — but it is stable, so the emitter preserves
+  it rather than imposing its own; sorting members belongs in harvest, where the positions live.
+- Comparisons are code-unit, deliberately not `localeCompare`: collation treats `.`, `<` and `_`
+  as low-weight punctuation and varies with the host's ICU data, which would make golden output
+  environment-dependent.
+
+## Dangling relationship endpoints
+
+`mergeModels` never drops a relationship whose endpoint is outside the harvest scope (docs/07).
+The emitter therefore has to make a call, and it does so visibly:
+
+- `danglingEndpoints: 'stub'` (**default**) — declares the missing endpoint as
+  `class "Member" as Member <<external>>` under a `' endpoints outside the harvest scope` comment,
+  and draws the edge. The reader sees the relationship *and* that the target was not harvested.
+- `danglingEndpoints: 'skip'` — drops those edges and emits
+  `' N relationship(s) omitted: endpoint outside the harvest scope`.
+
+Silently dropping them is not an option either way.
+
+## Partial data is disclosed, never hidden
+
+When any entity reports a `completeness` axis below `full`, or `meta.notes` is non-empty, the
+diagram ends with a note:
+
+```
+note as PARTIAL_DATA
+Partial data — this diagram is not a complete picture:
+* inheritance missing — the language server exposes no type hierarchy
+* associations partial — some typed member references were not resolved
+end note
+```
+
+The worst level across entities wins per axis. This is the mechanism decision 07 asks for:
+a diagram whose entities report `inheritance: 'none'` must never be presented as a complete
+hierarchy. Pass `completenessNote: false` to suppress it (export flows that badge partiality
+elsewhere).
+
+## Options
+
+| Option | Default | Effect |
+| --- | --- | --- |
+| `title` | – | emits `title <text>` |
+| `groupBy` | `'none'` | `'directory'` wraps entities in `package` blocks keyed by their source directory, with the directory prefix common to every entity stripped so names read as `domain`, `services` |
+| `danglingEndpoints` | `'stub'` | see above |
+| `skinparams` | `DEFAULT_HEADER` | header directives emitted verbatim; `false` emits none |
+| `completenessNote` | `true` | the partial-data footer |
+
+## Escaping
+
+Arbitrary identifiers reach the emitter, so labels and member lines are sanitized: whitespace is
+collapsed (a newline would end the statement), braces are removed (a `}` would close the class
+body early) and `"` becomes `'` (PlantUML has no escape for a quote inside a quoted name).
+
+## Verified against the real parser
+
+The emitted syntax is not assumed. A representative diagram covering packages, all six entity
+kinds, all four relationship kinds, `{static}`/`{abstract}` modifiers, an `<<external>>` stub and
+the partial-data note was fed to the real PlantUML engine (`@plantuml/core` 1.2026.7, the build
+the preview uses) and rendered to SVG with no syntax errors.
+
+# The preview panel
+
+`src/preview/` turns that text into a picture. It is a *delivery mechanism*, not a renderer, which
+is why it lives outside `src/render/`: lint rule 1 forbids `vscode` there, and the preview needs
+the webview API. The renderer stays pure and vitest-testable; the preview imports its output as a
+plain string.
+
+## Export surface
+
+```ts
+import { createPlantumlPreview } from './preview';
+
+const preview = createPlantumlPreview(context);   // pushes itself onto context.subscriptions
+preview.show(source, 'UML — library.ts');         // create-or-reveal, ViewColumn.Beside
+preview.update(nextSource);                        // no-op when nothing is open
+preview.dispose();
+```
+
+One panel is reused for the lifetime of the preview: `show` retitles and reveals rather than
+stacking tabs.
+
+## Where the rendering happens
+
+Inside the webview, not the extension host. `@plantuml/core` is a browser module — under Node its
+*parser* runs but SVG generation dies on `document is not defined`, and Viz.js needs a `require`
+that ES modules do not have. So the host posts PlantUML **text** across the bridge and the webview
+owns the render. See the 2026-08-30 amendment on
+[decision 05](../decisions/05-plantuml-rendering-via-plantuml-core.md) for the evidence.
+
+The two engine files are copied from `node_modules/@plantuml/core` into `out/media/plantuml/` by
+`esbuild.mjs` (`.vscodeignore` excludes `node_modules/**` but ships `out/`), so `@plantuml/core`
+is a **devDependency**: a build-time asset source, never a runtime import.
+
+## CSP
+
+```
+default-src 'none';
+img-src <cspSource> data:;
+font-src <cspSource>;
+style-src <cspSource> 'unsafe-inline';
+script-src 'nonce-…' <cspSource> 'wasm-unsafe-eval';
+```
+
+- `'wasm-unsafe-eval'` is **required** — Viz.js is WebAssembly and fails to instantiate without it.
+- `<cspSource>` must appear in `script-src` because an ES module's imports cannot inherit a nonce.
+- There is deliberately **no `connect-src`**: the WASM binary is inlined as a `data:` URI, so the
+  page makes no network requests. Rendering is offline and private, which was the whole point of
+  decision 05.
+
+## Behaviour
+
+- **Theme-aware.** Every colour is a `--vscode-*` variable, and the diagram itself is re-rendered
+  through `renderToString(…, { dark })` when the host switches theme, so PlantUML uses its own
+  dark palette rather than a filtered light one.
+- **Zoom** is a CSS transform on the diagram container (0.2x–5x), with reset.
+- **Copy PlantUML source** posts a message to the host, which owns the clipboard.
+- **Graceful failure.** If the engine cannot load — a missing or corrupt asset, a CSP that blocks
+  it — the page shows the reason, reveals the source pane with the full PlantUML text, and posts
+  `renderFailed` to the host. The text is always available even when the picture is not, which is
+  exactly the guarantee decision 03 makes. (Verified by pointing the engine URI at a 404: the
+  status turns red, the source pane opens, `renderFailed` arrives.) A *syntax* problem is
+  different: PlantUML does not call the error callback for one, it renders its own explanatory
+  error diagram — which is more useful than anything we would write, so it is left alone.
+- **State.** `retainContextWhenHidden` is off. The webview persists `{ zoom, showSource }` via
+  `getState`/`setState`; the host keeps the last source and rewrites the HTML if a panel returns
+  to view with stale content, so no `update()` is ever lost.
+
+## Message bridge
+
+Typed in `src/preview/protocol.ts`, and every inbound message is validated with
+`isPreviewOutbound` before it is trusted.
+
+| Direction | Message |
+| --- | --- |
+| host → webview | `{ type: 'render', source }` |
+| webview → host | `{ type: 'ready' }` |
+| webview → host | `{ type: 'copySource' }` |
+| webview → host | `{ type: 'renderFailed', message }` |

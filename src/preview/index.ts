@@ -1,0 +1,15 @@
+/**
+ * Delivery adapter: the PlantUML preview panel (boards/project-backlog/06).
+ *
+ * This is the only place outside `src/harvest/` and `src/extension.ts` that
+ * touches the `vscode` API, which is exactly why it is *not* under
+ * `src/render/` — see the header of ./plantumlPreview.ts.
+ *
+ * The composition root needs only `createPlantumlPreview`.
+ */
+
+export type { PlantumlPreview, PreviewHtmlParams } from './types';
+export type { PreviewInbound, PreviewOutbound } from './protocol';
+export { isPreviewOutbound } from './protocol';
+export { escapeHtml, renderPreviewHtml } from './html';
+export { createPlantumlPreview } from './plantumlPreview';

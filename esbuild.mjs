@@ -1,0 +1,65 @@
+import { context } from 'esbuild';
+import { copyFile, mkdir } from 'node:fs/promises';
+
+const watch = process.argv.includes('--watch');
+const production = process.argv.includes('--production');
+
+/**
+ * Webview assets: the PlantUML engine (decisions/05). `@plantuml/core` is a
+ * browser ES module — it needs a DOM, so it runs inside the preview webview,
+ * not in the extension host, and it is copied rather than bundled. It lands in
+ * `out/media/` because `.vscodeignore` excludes `node_modules/**` from the
+ * VSIX but ships `out/`.
+ */
+const assets = [
+  ['node_modules/@plantuml/core/plantuml.js', 'out/media/plantuml/plantuml.js'],
+  ['node_modules/@plantuml/core/viz-global.js', 'out/media/plantuml/viz-global.js'],
+];
+
+await mkdir('out/media/plantuml', { recursive: true });
+await Promise.all(assets.map(([from, to]) => copyFile(from, to)));
+
+/**
+ * Three bundles, all CommonJS because the VS Code extension host `require`s them.
+ * `vscode` is always external: it is injected by the host, never installed.
+ * The integration bundles keep mocha/@vscode/test-electron external so they
+ * resolve from node_modules at run time rather than being inlined.
+ */
+const bundles = [
+  {
+    entryPoints: ['src/extension.ts'],
+    outfile: 'out/extension.js',
+    external: ['vscode'],
+  },
+  {
+    entryPoints: ['src/test/integration/index.ts'],
+    outfile: 'out/test/integration/index.js',
+    external: ['vscode', 'mocha'],
+  },
+  {
+    entryPoints: ['src/test/integration/runTests.ts'],
+    outfile: 'out/test/integration/runTests.js',
+    external: ['vscode', '@vscode/test-electron'],
+  },
+];
+
+const shared = {
+  bundle: true,
+  format: 'cjs',
+  platform: 'node',
+  target: 'node20',
+  sourcemap: !production,
+  minify: production,
+  logLevel: 'info',
+};
+
+const contexts = await Promise.all(bundles.map((b) => context({ ...shared, ...b })));
+
+if (watch) {
+  await Promise.all(contexts.map((c) => c.watch()));
+} else {
+  await Promise.all(contexts.map(async (c) => {
+    await c.rebuild();
+    await c.dispose();
+  }));
+}

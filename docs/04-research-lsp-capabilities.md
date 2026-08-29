@@ -1,0 +1,133 @@
+# Research: LSP Harvest Capabilities
+
+*Research track: LSP / VS Code feasibility for the harvest layer. Date: 2026-08-29. Verified against the [VS Code built-in commands reference](https://code.visualstudio.com/api/references/commands) and the [LSP 3.17 specification](https://microsoft.github.io/language-server-protocol/specifications/lsp/3.17/specification/).*
+
+## Summary
+
+The built-in provider commands give us everything for a **structural** class diagram (entities, members, nesting, source locations) plus **inheritance/implementation** edges via type hierarchy — where the server supports it (LSP 3.17; support is uneven, see matrix). What LSP does **not** give us anywhere is *typed members*: `DocumentSymbol` carries no type information, so associations ("class A has a field of type B") require fallback techniques — semantic tokens + definition resolution being the most robust. Prior art (crabviz) confirms the same command set works in production but needs retry/warm-up handling.
+
+## 1. Built-in provider commands
+
+All verified against the [commands reference](https://code.visualstudio.com/api/references/commands). Every command is invoked via `vscode.commands.executeCommand<T>(name, ...args)`; none accepts a `CancellationToken` (see §5).
+
+| Command | Arguments | Returns |
+|---|---|---|
+| `vscode.executeDocumentSymbolProvider` | `uri` | `(SymbolInformation \| DocumentSymbol)[]` |
+| `vscode.prepareTypeHierarchy` | `uri`, `position` | `TypeHierarchyItem[]` |
+| `vscode.provideSupertypes` | `item: TypeHierarchyItem` | `TypeHierarchyItem[]` |
+| `vscode.provideSubtypes` | `item: TypeHierarchyItem` | `TypeHierarchyItem[]` |
+| `vscode.prepareCallHierarchy` | `uri`, `position` | `CallHierarchyItem[]` |
+| `vscode.provideIncomingCalls` | `item: CallHierarchyItem` | `CallHierarchyIncomingCall[]` |
+| `vscode.provideOutgoingCalls` | `item: CallHierarchyItem` | `CallHierarchyOutgoingCall[]` |
+| `vscode.executeReferenceProvider` | `uri`, `position` | `Location[]` |
+| `vscode.executeDefinitionProvider` | `uri`, `position` | `(Location \| LocationLink)[]` |
+| `vscode.executeTypeDefinitionProvider` | `uri`, `position` | `(Location \| LocationLink)[]` |
+| `vscode.executeImplementationProvider` | `uri`, `position` | `(Location \| LocationLink)[]` |
+| `vscode.executeHoverProvider` | `uri`, `position` | `Hover[]` |
+| `vscode.provideDocumentSemanticTokens` | `uri` | `SemanticTokens` |
+| `vscode.provideDocumentSemanticTokensLegend` | `uri` | `SemanticTokensLegend` |
+| `vscode.executeWorkspaceSymbolProvider` | `query: string` | `SymbolInformation[]` |
+
+LSP feature vintages ([spec](https://microsoft.github.io/language-server-protocol/specifications/lsp/3.17/specification/)): type hierarchy **3.17**, call hierarchy **3.16**, semantic tokens **3.16**, implementation/typeDefinition **3.6**. The newer the feature, the patchier server support (this is exactly the pattern in the matrix below).
+
+## 2. What DocumentSymbol gives — and what it doesn't
+
+`DocumentSymbol` provides: `name`, `kind` (Class/Interface/Enum/Method/Property/Field/Constructor/...), `range`, `selectionRange`, `children`, and `detail`. That is the complete skeleton of a class diagram entity: names, member lists, nesting, and precise source locations for round-tripping.
+
+It does **not** provide member types. Per the spec, `detail` is free-form: *"More detail for this symbol, e.g the signature of a function."* Some servers put usable type text there (rust-analyzer emits signatures; gopls emits field types), others leave it empty or emit something else (tsserver is sparse). `detail` is a display string with no grammar — usable as **presentation text**, never as a parseable type reference.
+
+Consequence: structure and inheritance are first-class; **typed members and associations are not available from any single LSP request** and need the techniques in §3.
+
+## 3. The hard problem: typed members and associations
+
+Options, in increasing order of robustness:
+
+| Technique | How | Verdict |
+|---|---|---|
+| `DocumentSymbol.detail` | Use as-is for member labels | Fine for display; per-server format, no resolution to a target entity. Never parse it. |
+| Hover parsing | `executeHoverProvider` at each member's `selectionRange`, regex the markdown | **Fragile.** Every server formats hovers differently (tsserver `(property) x: Foo` code fences, Pylance variants, gopls Go syntax, jdtls Javadoc HTML) and formats change between releases. Use only as display text, never for edge extraction. |
+| `executeTypeDefinitionProvider` at member position | Ask "where is the type of this field defined", match result URI/range against harvested entities | Good precision when supported; one request per member; misses generics' type arguments (`List<Customer>` may resolve to `List`); some servers resolve to primitives/aliases inconsistently. Solid **secondary** signal. |
+| Semantic tokens + definition | `provideDocumentSemanticTokens` once per file; filter tokens with legend types `class`/`interface`/`enum`/`type` falling inside a member's range; `executeDefinitionProvider` on each such token; match target to a harvested entity | **Most robust.** Language-neutral, catches type arguments inside generics, one tokens request per file plus targeted definition lookups. This is the recommended association engine. |
+| Per-language fallbacks | Language-specific parsing (e.g. TS via its compiler API) | Escape hatch only; breaks the language-neutral premise. Keep behind the harvest port if ever needed. |
+
+**Prior art — crabviz** ([repo](https://github.com/chanhx/crabviz), [generator.ts](https://github.com/chanhx/crabviz/blob/main/editors/code/src/generator.ts)): the closest shipped analogue. It builds file-level call graphs from exactly our command set: `executeDocumentSymbolProvider` → `prepareCallHierarchy` → `provideIncomingCalls`/`provideOutgoingCalls`, plus `executeImplementationProvider` on `Interface` symbols to draw implementation edges. It processes files sequentially, and wraps document-symbol calls in a **retry helper (5 attempts, 600 ms apart) "if the LSP server is not ready"** — independent confirmation of both the approach and the warm-up problem. Notably, crabviz never attempts typed members/associations — it stops at symbols + calls + implementations, which is telling about where the cheap data ends.
+
+Dependency edges (weaker than association) come almost free from call hierarchy: an outgoing call from a method of `A` to a method of `B` is `A ..> B`. This is crabviz's core trick and works on every server in the matrix.
+
+## 4. Capability matrix (as of 2026-08)
+
+| Server | documentSymbol | typeHierarchy | implementation | callHierarchy |
+|---|---|---|---|---|
+| TypeScript (tsserver) | Yes | **No** — open request [vscode#198604](https://github.com/microsoft/vscode/issues/198604); the menu item shows "No results" | Yes | Yes |
+| Python (Pylance) | Yes | Yes — added 2023, [pylance-release#4978](https://github.com/microsoft/pylance-release/issues/4978); known edge bugs with `@override` | Yes | Yes ([#109](https://github.com/microsoft/pylance-release/issues/109), alias/override quirks) |
+| Java (jdtls) | Yes | Yes — standard LSP 3.17 since [vscode-java#2376](https://github.com/redhat-developer/vscode-java/pull/2376) | Yes | Yes |
+| Go (gopls) | Yes | Yes — since [gopls v0.19.0](https://go.dev/gopls/release/v0.19.0) (2025-06) | Yes | Yes |
+| Rust (rust-analyzer) | Yes | **No** — absent from the [features list](https://rust-analyzer.github.io/book/features.html) | Yes | Yes ([PR #2698](https://github.com/rust-lang/rust-analyzer/pull/2698)) |
+| C# (Roslyn LSP) | Yes | Yes — recent Roslyn LSP releases ([vscode-csharp releases](https://github.com/dotnet/vscode-csharp/releases)) | Yes | Yes ([#6297](https://github.com/dotnet/vscode-csharp/issues/6297)) |
+
+TS and Pylance claims verified directly against their trackers; jdtls via the vscode-java PR; gopls via release notes; rust-analyzer via its feature book; C# via release notes (lower confidence — re-verify when we build the probe).
+
+Key takeaway: **type hierarchy is missing on our two most likely first audiences (TypeScript and Rust).** The fallback for inheritance there: `executeImplementationProvider` on interface symbols (interface → implementors, crabviz-style) plus definition-provider resolution of the extends-clause token found via semantic tokens. The harvest layer must probe per-language, not assume.
+
+## 5. Practical constraints
+
+- **Warm-up / readiness.** Provider commands return `undefined`/empty before the server has indexed — a well-documented pain point ([vscode#133952](https://github.com/microsoft/vscode/issues/133952), [vscode#169566](https://github.com/microsoft/vscode/issues/169566) — an API to await readiness was requested and not provided). Mitigation: retry with backoff until a stable non-empty result (crabviz: 5×600 ms; we should back off longer for jdtls/Roslyn cold starts) and treat "still empty" as degraded, not failed.
+- **Open documents.** Results come only for docs the server knows about. `workspace.openTextDocument(uri)` loads a document *without* showing an editor and fires `didOpen` to the server — sufficient for most servers. But some (notably cpptools) only respond after `window.showTextDocument` ([cpptools#7124](https://github.com/microsoft/vscode-cpptools/issues/7124)). Strategy: open programmatically without showing; per-server quirk list for the exceptions. Note docs opened this way are GC'd when unreferenced — harvest each file promptly after opening.
+- **Workspace-wide harvesting.** There is no "give me all symbols with structure" request: `executeWorkspaceSymbolProvider` returns flat, query-driven `SymbolInformation` (no children, kind filtering only client-side). Whole-workspace diagrams therefore mean enumerating files (`workspace.findFiles` with exclude globs), opening and harvesting each — inherently O(files) with several requests per file.
+- **Performance.** Budget roughly: 1× documentSymbol + 1× semanticTokens per file, then per-entity typeHierarchy (2 calls) and per-member definition lookups. On large workspaces this is thousands of requests; process sequentially or with small concurrency (crabviz is fully sequential), report progress, and make scope user-selected (file / folder / workspace) rather than defaulting to workspace.
+- **Cancellation.** `executeCommand` takes no `CancellationToken` — in-flight requests can't be aborted. Cancellation must live in our loop: check a token between files/entities and stop issuing new commands. Wrap every command in a timeout (`Promise.race`) so a hung server degrades one file, not the whole harvest.
+
+## 6. Recommended phased harvest strategy
+
+**Phase 1 — honest structural diagram (ships first).**
+`findFiles` → `openTextDocument` → `executeDocumentSymbolProvider` per file. IR gets: classes/interfaces/enums, members (names + `detail` as display-only signature text), nesting, source locations. Then per entity: `prepareTypeHierarchy` + `provideSupertypes` for inheritance/implementation edges; where typeHierarchy is unsupported (TS, Rust), fall back to `executeImplementationProvider` on interfaces (implementors → `..|>` edges). Retry-with-backoff for readiness; per-command timeouts; user-scoped selection. *This alone is a genuinely useful class diagram and works on every server in the matrix.*
+
+**Phase 2 — dependencies via call hierarchy.**
+Per method: `prepareCallHierarchy` + `provideOutgoingCalls`; map callee's containing entity → dependency edge (`A ..> B`). Proven by crabviz across many servers. Opt-in per scope (it multiplies request count).
+
+**Phase 3 — typed associations (the fallback tricks).**
+Per file: `provideDocumentSemanticTokens` + legend; for tokens typed class/interface/enum/type inside a field/property range, `executeDefinitionProvider` → match to harvested entity → association edge with the member as label. `executeTypeDefinitionProvider` at the member's `selectionRange` as a cross-check. Hover text used only to prettify member labels, never parsed for edges.
+
+**Graceful degradation ladder** (already the architecture's stance, now concrete): no semantic tokens → no typed associations (keep call-hierarchy dependencies); no typeHierarchy → implementation-provider fallback, else entities without hierarchy edges; no callHierarchy → structure + inheritance only; no documentSymbol → that file is skipped with a diagnostic. Every degradation is recorded in the IR (per-entity provenance/completeness flags) so renderers can badge partial data instead of silently lying.
+
+## Spike corrections (2026-08-30)
+
+The body above was desk research. Card `boards/project-backlog/01-spike-lsp-symbol-harvest.md` ran the commands for real against `corpus/typescript/` inside `@vscode/test-electron` (VS Code 1.135.0, built-in TypeScript language features, no third-party extensions). The probe is a permanent integration test at `src/test/integration/lspProbe.test.ts` — it re-verifies every claim below on each `npm run test:integration`. Where the findings contradict the body, **the findings win**; the body is left untouched so the delta stays visible.
+
+Scope note: TypeScript only. Python/Java/Go/Rust/C# remain desk research until card 12.
+
+**Confirmed as written**
+
+- `executeDocumentSymbolProvider` returns a hierarchical `DocumentSymbol[]` (every entry has `children` and `selectionRange`) — not the flat `SymbolInformation[]` the union type allows. Classes, interfaces and enums come back with correct `SymbolKind`s and full member trees.
+- Warm-up is real. The very first `executeDocumentSymbolProvider` of a session returned `[]` and only succeeded on the second attempt (~400 ms later). Every subsequent call in the same session answered first try. §5's retry-with-backoff is necessary and sufficient.
+- **No type hierarchy on tsserver**, as the matrix says. `prepareTypeHierarchy` resolves to `[]` — note *an empty array, not `undefined`*, so callers must test length, not nullishness.
+- Call hierarchy works. `prepareCallHierarchy` on `LendingService.checkout` returns one item; `provideOutgoingCalls` returns 8 callees (`find`, `setDate`, `getDate`, `loanPeriodDays`, `Loan`, `addLoan`, `notify`, `describe`), including calls through an interface-typed field. Phase 2 is viable exactly as described.
+
+**Corrections and additions**
+
+1. **`detail` is not "sparse" for tsserver — it is always the empty string.** Every member of `MediaItem` (constructor, methods, parameter properties) reports `detail: ""`. §2's "some servers leave it empty" is the tsserver case, absolutely. Consequence: v0.1.0 TypeScript diagrams carry member *names only* — no signatures, no types, not even a return type. `UmlMember.detail` is populated only where a server actually fills it.
+
+2. **tsserver reports enum members as `SymbolKind.Variable` (12), not `SymbolKind.EnumMember` (21).** `LoanStatus`'s `Active`/`Overdue`/`Returned` all come back as `Variable`. A flat `SymbolKind → MemberKind` lookup table is therefore *wrong*: the mapping must be **context-sensitive**, treating any child of an `Enum` symbol as an enum member regardless of the kind the server chose. This was not predicted anywhere in the body.
+
+3. **A pure re-export barrel yields zero symbols.** `corpus/typescript/src/index.ts` is nothing but `export { … } from "./domain/…"`, and `executeDocumentSymbolProvider` returns `[]` for it — re-exported types are not symbols *of* the barrel. Two consequences: (a) "harvest the barrel" is not a shortcut to a workspace diagram, files must be enumerated; (b) an empty file is indistinguishable from a cold server, so a naive 10-attempt retry burned **26 seconds on one empty file**. §5's retry advice needs the qualifier below.
+
+4. **Retry budget must be split into warm-up and steady state.** Retrying every file as though the server might be cold makes empty files cost the full backoff ladder, and a workspace harvest is O(files). The working policy: pay a generous retry budget *once* per harvest to establish readiness, then use a short budget (1–2 attempts) per file, treating a still-empty answer as an honest empty result. This cut the probe suite from 27 s to under 1 s.
+
+5. **`executeImplementationProvider` is a *bidirectional* inheritance signal, and this is what makes phase 1 work on tsserver.** Queried at a type's `selectionRange.start` it returns that type's **subtypes/implementors**, as `Location`s pointing at each result's own name position:
+   - on the abstract class `MediaItem` → `MediaItem` (itself), `Book`, `Dvd`;
+   - on the interface `Notifier` → `EmailNotifier` only (no self-hit);
+   - on the leaf class `EmailNotifier` → itself only.
+
+   So the fallback path is not "interfaces only" as §4 and decision 07 phase 1 assume — it works for **classes too**, and it yields edges in the *reverse* direction to a supertypes query: each result that resolves to a different harvested entity `X` gives `X ──▷ E`. Self-hits must be discarded. The harvester runs this on every class *and* interface, not just interfaces.
+
+6. **`executeDefinitionProvider` at a symbol's own name is a no-op for hierarchy.** Asked at `checkout`'s `selectionRange.start` it returns `checkout` itself, at the declaration's `range.start` (not its `selectionRange.start`). It cannot supply supertypes — there is no extends-clause position to query without parsing source, which the zero-parser rule forbids. Its real use in phase 1 is *canonicalisation*: when an implementation result does not land inside any harvested entity, a definition lookup at that position may redirect to the true declaration. On the TypeScript corpus this never fired — implementation results already point at declaration names.
+
+7. **Member order is provider order, and provider order is not source order.** `MediaItem`'s members arrive as `constructor, describe, id, loanPeriodDays, title, year` while source order is `constructor, id, title, year, loanPeriodDays, describe`. LSP promises no ordering. The harvester sorts members by source position so renderer golden files are stable.
+
+8. **`--disable-extensions` disables the built-in language features too.** An extension-host test launched with it gets no language server at all and every provider command answers `undefined` — which looks exactly like a passing "graceful degradation" test. `src/test/integration/runTests.ts` therefore launches *without* it and opens `corpus/typescript/` as the workspace folder; isolation comes from `@vscode/test-electron`'s own `--extensions-dir`/`--user-data-dir`. Any future harvest test must not reintroduce the flag.
+
+### Addendum, same day — found while building the harvester (card 04)
+
+9. **`executeImplementationProvider` also returns *values*, not only types.** Asked about the class `Loan`, tsserver answers with `Loan` itself **and** `domain/member.ts:3:35` — which is the `[]` in `private readonly loans: Loan[] = []`. TypeScript's structural typing treats that empty array literal as an implementation of the type. The consequence is sharp: resolving hits to entities by *body containment* (is this position inside some harvested type?) invents edges. It produced a confident, entirely fictional `Member ──▷ Loan` in the first working harvest.
+
+   The fix, and the rule any future harvest pass must follow: a hierarchy hit counts only when it lands on a harvested type's **identifier** (`DocumentSymbol.selectionRange`), or exactly on the first character of its declaration. That is what a genuine subtype hit looks like from every provider observed — `Book` at its name, `EmailNotifier` at its name — and it rejects value hits without any knowledge of the language. Body containment remains the right rule for a *different* question (which type does this call-hierarchy callee belong to, phase 2), so both resolvers exist side by side in `src/harvest/mapSymbols.ts`.
