@@ -44,12 +44,27 @@ import type { HarvestOptions, SymbolSource } from '../harvest';
 import type { HarvestScope, UmlModel } from '../ir';
 import type { PlantumlPreview } from '../preview';
 import { emitClassDiagram } from '../render';
+import type { DiagramSessionRegistry, RefreshOutcome, RefreshRequest } from './diagramSession';
+import {
+  PREVIEW_SESSION_ID,
+  contributingUrisOfModel,
+  createDiagramSession,
+} from './diagramSession';
+import { refreshOnSaveEnabled } from './liveUpdate';
+import { createPreviewTarget } from './previewTarget';
 
 export interface ClassDiagramDeps {
   readonly symbols: SymbolSource;
   readonly preview: PlantumlPreview;
   /** The `LSP UML` output channel; owned and disposed by the composition root. */
   readonly log: vscode.OutputChannel;
+  /**
+   * Where the diagram session for this run is registered
+   * (boards/project-backlog/08). The session re-runs {@link regenerateFor} —
+   * the *same* harvest and the *same* emit, against the same target — whenever
+   * a contributing file is saved.
+   */
+  readonly sessions: DiagramSessionRegistry;
 }
 
 /** What the last successful run handed to the preview. */
@@ -145,14 +160,10 @@ export function createClassDiagramCommand(deps: ClassDiagramDeps): ClassDiagramC
       return;
     }
 
-    const source = emitClassDiagram(model, {
-      title: target.title,
-      // A folder diagram is worth grouping by directory; a single file has only
-      // one directory, so the package box would be pure noise.
-      groupBy: target.scope.kind === 'file' ? 'none' : 'directory',
-    });
-    deps.preview.show(source, `UML — ${target.title}`);
+    const source = render(target, model);
+    deps.preview.show(source, previewTitle(target));
     lastDiagram = { title: target.title, source, model };
+    startSession(target, model);
 
     const notes = model.meta.notes ?? [];
     if (notes.length > 0) {
@@ -163,12 +174,88 @@ export function createClassDiagramCommand(deps: ClassDiagramDeps): ClassDiagramC
     }
   }
 
+  /**
+   * Tie the diagram just shown to the files it came from
+   * (boards/project-backlog/08). The session owns nothing the command does not
+   * already do — it just knows how to do it again.
+   */
+  function startSession(target: Target, model: UmlModel): void {
+    deps.sessions.adopt(
+      createDiagramSession({
+        id: PREVIEW_SESSION_ID,
+        kind: 'class',
+        title: previewTitle(target),
+        target: createPreviewTarget(deps.preview),
+        contributingUris: contributingUrisOfModel(model),
+        scope: target.scope,
+        refreshOnSave: refreshOnSaveEnabled,
+        regenerate: (request) => regenerateFor(target, request),
+        log: (line) => {
+          deps.log.appendLine(line);
+        },
+      }),
+    );
+  }
+
+  /**
+   * A refresh is the same harvest and the same emit as the original run —
+   * deliberately re-derived from the same `Target`, so a live diagram can never
+   * drift into being a *different* diagram.
+   *
+   * Two differences from `run`, both about not being in the user's way:
+   * there is no progress notification (a save every few seconds must not throw
+   * a dialog; the status-bar item spins instead), and an empty harvest is
+   * reported as `empty` rather than as a warning dialog — the session keeps the
+   * last good diagram and shows the caveat in the status bar.
+   */
+  async function regenerateFor(target: Target, request: RefreshRequest): Promise<RefreshOutcome> {
+    let model: UmlModel;
+    try {
+      model = await harvestModel(deps.symbols, target, { cancellation: request.cancellation });
+    } catch (error) {
+      deps.log.appendLine(`[error] refresh ${target.title}: ${describeError(error)}`);
+      return { status: 'failed', detail: `could not re-harvest ${target.title}` };
+    }
+
+    if (request.cancellation.isCancellationRequested) {
+      return { status: 'cancelled' };
+    }
+
+    logRun(deps.log, target, model, false);
+
+    if (model.entities.length === 0) {
+      return { status: 'empty', detail: `no types found in ${target.title}` };
+    }
+
+    const source = render(target, model);
+    lastDiagram = { title: target.title, source, model };
+    return {
+      status: 'ok',
+      payload: { kind: 'plantuml', source },
+      contributingUris: contributingUrisOfModel(model),
+    };
+  }
+
   return {
     run,
     get lastDiagram() {
       return lastDiagram;
     },
   };
+}
+
+/** The panel title, before a session appends any `(stale)` / `(pinned)` suffix. */
+function previewTitle(target: Target): string {
+  return `UML — ${target.title}`;
+}
+
+function render(target: Target, model: UmlModel): string {
+  return emitClassDiagram(model, {
+    title: target.title,
+    // A folder diagram is worth grouping by directory; a single file has only
+    // one directory, so the package box would be pure noise.
+    groupBy: target.scope.kind === 'file' ? 'none' : 'directory',
+  });
 }
 
 // ---------------------------------------------------------------------------
@@ -239,14 +326,26 @@ async function harvest(symbols: SymbolSource, target: Target): Promise<HarvestOu
         },
       };
 
-      const model =
-        target.scope.kind === 'file' && target.scope.uri !== undefined
-          ? await symbols.harvestDocument(target.scope.uri, options)
-          : await symbols.harvestScope(target.scope, options);
+      const model = await harvestModel(symbols, target, options);
 
       return { model, cancelled: token.isCancellationRequested };
     },
   );
+}
+
+/**
+ * The harvest itself, with no UX attached — shared by the user-facing run
+ * (wrapped in progress above) and by a session's silent refresh, so the two can
+ * never disagree about *what* is harvested.
+ */
+async function harvestModel(
+  symbols: SymbolSource,
+  target: Target,
+  options: HarvestOptions,
+): Promise<UmlModel> {
+  return target.scope.kind === 'file' && target.scope.uri !== undefined
+    ? symbols.harvestDocument(target.scope.uri, options)
+    : symbols.harvestScope(target.scope, options);
 }
 
 // ---------------------------------------------------------------------------

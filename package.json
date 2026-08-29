@@ -30,6 +30,18 @@
         "command": "lsp-uml.openInCanvas",
         "title": "Open in Canvas",
         "category": "LSP UML"
+      },
+      {
+        "command": "lsp-uml.refreshDiagram",
+        "title": "Refresh Diagram",
+        "category": "LSP UML",
+        "icon": "$(refresh)"
+      },
+      {
+        "command": "lsp-uml.togglePinDiagram",
+        "title": "Pin / Unpin Diagram",
+        "category": "LSP UML",
+        "icon": "$(pin)"
       }
     ],
     "menus": {
@@ -56,11 +68,28 @@
           "group": "lsp-uml",
           "when": "resourceScheme == file"
         }
+      ],
+      "editor/title": [
+        {
+          "command": "lsp-uml.refreshDiagram",
+          "group": "navigation@1",
+          "when": "activeWebviewPanelId == 'lsp-uml.plantumlPreview'"
+        },
+        {
+          "command": "lsp-uml.togglePinDiagram",
+          "group": "navigation@2",
+          "when": "activeWebviewPanelId == 'lsp-uml.plantumlPreview'"
+        }
       ]
     },
     "configuration": {
       "title": "LSP UML",
       "properties": {
+        "lsp-uml.refreshOnSave": {
+          "type": "boolean",
+          "default": true,
+          "markdownDescription": "Re-harvest and re-render an open diagram when a file it was generated from is saved. Off means the diagram is marked `(stale)` instead, and waits for **LSP UML: Refresh Diagram**. Pinning one diagram (**LSP UML: Pin / Unpin Diagram**) overrides this setting for that diagram only."
+        },
         "lsp-uml.sequence.maxDepth": {
           "type": "integer",
           "default": 3,
@@ -99,6 +128,7 @@
     "@vscode/test-electron": "^3.1.0",
     "@xyflow/svelte": "1.6.5",
     "clsx": "2.1.1",
+    "elkjs": "0.12.0",
     "esbuild": "^0.24.0",
     "esbuild-svelte": "0.9.5",
     "eslint": "^9.13.0",

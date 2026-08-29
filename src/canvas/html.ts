@@ -13,9 +13,16 @@
  *
  * `default-src 'none'` and then, per directive:
  *
- * - `script-src 'nonce-…'` — nothing else. The bundle is one self-contained ES
- *   module with no dynamic imports, so unlike the preview it needs neither
- *   `<cspSource>` nor `'wasm-unsafe-eval'`.
+ * - `script-src 'nonce-…' <cspSource>` — the nonce covers `canvas.js`;
+ *   `<cspSource>` is there for exactly one thing, the elk layout worker
+ *   (decisions/09-canvas-elk-worker-loading.md). The worker is started from a
+ *   `blob:` shim that `importScripts()` the real `elk-worker.js`, and
+ *   `importScripts` inside a `blob:` worker is governed by *this* document's
+ *   `script-src`. Still no `'wasm-unsafe-eval'`: unlike the preview, nothing
+ *   here is WebAssembly.
+ * - `worker-src <cspSource> blob:` — `blob:` for the shim that actually runs,
+ *   `<cspSource>` so a direct `new Worker(asWebviewUri(...))` becomes legal the
+ *   day VS Code stops serving webview assets from a foreign origin.
  * - `style-src <cspSource> 'unsafe-inline'` — `<cspSource>` for canvas.css.
  *   `'unsafe-inline'` is the one concession, and it is unavoidable: svelte-flow
  *   positions every node and the viewport with inline `style="transform: …"`
@@ -24,10 +31,10 @@
  * - `img-src <cspSource> data:` and `font-src <cspSource>` — local assets only.
  * - **no `connect-src`**, so the page cannot reach the network at all, and no
  *   remote origin appears anywhere in the policy.
- * - **no `worker-src`** yet. Card 10 adds elkjs in a worker
- *   (decisions/06-canvas-auto-layout-elkjs.md) and will have to add
- *   `worker-src <cspSource> blob:` at that point — deliberately absent until
- *   something actually needs it.
+ *
+ * Everything `<cspSource>` admits is a file this extension built: the panel's
+ * `localResourceRoots` is `out/media/canvas` and nothing else
+ * (src/canvas/canvasPanel.ts:147).
  */
 
 import type { CanvasHtmlParams } from './types';
@@ -51,7 +58,8 @@ export function renderCanvasHtml(params: CanvasHtmlParams): string {
     `img-src ${cspSource} data:`,
     `font-src ${cspSource}`,
     `style-src ${cspSource} 'unsafe-inline'`,
-    `script-src 'nonce-${nonce}'`,
+    `script-src 'nonce-${nonce}' ${cspSource}`,
+    `worker-src ${cspSource} blob:`,
   ].join('; ');
 
   return `<!DOCTYPE html>

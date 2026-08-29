@@ -1,9 +1,16 @@
 import * as vscode from 'vscode';
 
-import type { GeneratedDiagram, GeneratedSequenceDiagram, OpenedCanvas } from './app';
+import type {
+  DiagramSessionSnapshot,
+  GeneratedDiagram,
+  GeneratedSequenceDiagram,
+  OpenedCanvas,
+} from './app';
 import {
   createCanvasCommand,
   createClassDiagramCommand,
+  createDiagramSessionRegistry,
+  createLiveUpdate,
   createSequenceDiagramCommand,
 } from './app';
 import { createCanvasPanel } from './canvas';
@@ -30,6 +37,21 @@ export interface LspUmlApi {
    * exposes the model the panel is showing.
    */
   readonly lastCanvas: OpenedCanvas | undefined;
+  /**
+   * The live-update seam (src/test/integration/liveupdate.test.ts). Staleness,
+   * pinning and the refresh count are host-side state with no UI the extension
+   * host can read back — the panel title carries the indicator, but the
+   * *reason* for it lives in the session.
+   */
+  readonly activeSession: DiagramSessionSnapshot | undefined;
+  /**
+   * The host end of the canvas's `expandEntity` message, exposed so
+   * src/test/integration/canvasRender.test.ts can exercise it. The real caller
+   * is the canvas panel's `onExpandEntity` handler below — a webview cannot be
+   * driven from an extension-host test, so the use case is reached directly
+   * instead of through a webview that is not there.
+   */
+  expandCanvasEntity(entityId: string): Promise<void>;
 }
 
 /**
@@ -54,9 +76,27 @@ export function activate(context: vscode.ExtensionContext): LspUmlApi {
   // The second render target (decisions/04-canvas-ui-svelte-flow-shadcn.md). A
   // peer of the preview, not a replacement: the class-diagram command still
   // opens the PlantUML preview, and only `lsp-uml.openInCanvas` opens this one.
-  const canvasPanel = createCanvasPanel(context); // pushes itself onto subscriptions
-  const classDiagram = createClassDiagramCommand({ symbols, preview, log });
-  const sequenceDiagram = createSequenceDiagramCommand({ calls, preview, log });
+  //
+  // The panel *forwards* "Expand Related Types" rather than acting on it: the
+  // `SymbolSource` port belongs to the use case, and a delivery adapter must
+  // not harvest (src/canvas/types.ts). Panel and use case are therefore
+  // mutually referential, and this is the only place allowed to know both. The
+  // closure runs long after `canvas` below is initialised.
+  const canvasPanel = createCanvasPanel(context, {
+    onExpandEntity: (entityId) => void canvas.expand(entityId),
+  }); // pushes itself onto subscriptions
+  // Live update (boards/project-backlog/08): the registry holds the diagram
+  // sessions, and `liveUpdate` is the only thing listening to the workspace on
+  // their behalf. Both are disposables; neither knows how to harvest.
+  const sessions = createDiagramSessionRegistry();
+  const liveUpdate = createLiveUpdate({ sessions, log });
+  context.subscriptions.push(liveUpdate, sessions);
+
+  const classDiagram = createClassDiagramCommand({ symbols, preview, log, sessions });
+  const sequenceDiagram = createSequenceDiagramCommand({ calls, preview, log, sessions });
+  // The canvas is not session-backed yet: card 08 is scoped to the PlantUML
+  // preview, and the canvas target adapter is the parallel card's to write
+  // (src/app/diagramSession.ts, "The target seam").
   const canvas = createCanvasCommand({ symbols, canvas: canvasPanel, log });
 
   context.subscriptions.push(
@@ -78,6 +118,12 @@ export function activate(context: vscode.ExtensionContext): LspUmlApi {
     vscode.commands.registerCommand('lsp-uml.openInCanvas', (resource?: vscode.Uri) =>
       canvas.run(resource),
     ),
+    // Live update: both act on the diagram currently in the preview panel, so
+    // neither takes a resource argument.
+    vscode.commands.registerCommand('lsp-uml.refreshDiagram', () => liveUpdate.refreshDiagram()),
+    vscode.commands.registerCommand('lsp-uml.togglePinDiagram', () =>
+      liveUpdate.togglePinDiagram(),
+    ),
   );
 
   return {
@@ -89,6 +135,10 @@ export function activate(context: vscode.ExtensionContext): LspUmlApi {
     },
     get lastCanvas() {
       return canvas.lastCanvas;
+    },
+    expandCanvasEntity: (entityId: string) => canvas.expand(entityId),
+    get activeSession() {
+      return sessions.active?.snapshot();
     },
   };
 }

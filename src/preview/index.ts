@@ -8,7 +8,7 @@
  * The composition root needs only `createPlantumlPreview`.
  */
 
-export type { PlantumlPreview, PreviewHtmlParams } from './types';
+export type { PlantumlPreview, PreviewHtmlParams, PreviewSubscription } from './types';
 export type { PreviewInbound, PreviewOutbound } from './protocol';
 export { isPreviewOutbound } from './protocol';
 export { escapeHtml, renderPreviewHtml } from './html';

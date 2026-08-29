@@ -3,18 +3,34 @@ import { describe, expect, it } from 'vitest';
 import { modelMessage, themeMessage } from '../../../src/canvasBridge/protocol';
 import { COMPLETENESS_FULL, createModel, makeEntityId } from '../../../src/ir';
 import type { UmlModel } from '../../../src/ir';
-import { INITIAL_STATE, isEmpty, reduce } from './state';
+import { gridLayout, planLayout } from './graph';
+import {
+  INITIAL_STATE,
+  initialState,
+  isCollapsed,
+  isEmpty,
+  reduce,
+  withCollapsedToggled,
+  withLayout,
+} from './state';
 
 const URI = 'file:///work/src/library.ts';
 
-function modelWith(names: readonly string[]): UmlModel {
+function modelWith(names: readonly string[], members = 0): UmlModel {
   return createModel({
     entities: names.map((name) => ({
       id: makeEntityId(URI, name),
       name,
       qualifiedName: name,
       kind: 'class' as const,
-      members: [],
+      members: Array.from({ length: members }, (_, index) => ({
+        name: `m${index}`,
+        kind: 'method' as const,
+        location: {
+          uri: URI,
+          range: { start: { line: index + 2, character: 2 }, end: { line: index + 2, character: 9 } },
+        },
+      })),
       location: {
         uri: URI,
         range: { start: { line: 0, character: 0 }, end: { line: 1, character: 0 } },
@@ -86,5 +102,114 @@ describe('isEmpty', () => {
     expect(isEmpty(INITIAL_STATE)).toBe(true);
     expect(isEmpty(reduce(INITIAL_STATE, themeMessage('light')))).toBe(true);
     expect(isEmpty(reduce(INITIAL_STATE, modelMessage(modelWith([]), 1)))).toBe(false);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Card 10: layout phase and collapse persistence
+// ---------------------------------------------------------------------------
+
+const BOOK = makeEntityId(URI, 'Book');
+
+describe('reduce — layout phase', () => {
+  it('starts idle and asks for a layout as soon as a model lands', () => {
+    expect(INITIAL_STATE.layout).toBe('idle');
+    expect(reduce(INITIAL_STATE, modelMessage(modelWith(['Book']), 1)).layout).toBe('laying-out');
+  });
+
+  it('draws a new model on the previous layout so nothing jumps to the origin', () => {
+    // The whole point of pinning: an expansion re-sends the *enlarged* model,
+    // and everything the user was already looking at must stay put while elk
+    // places the newcomers (features/canvas-interaction.feature).
+    const first = reduce(INITIAL_STATE, modelMessage(modelWith(['Book']), 1));
+    const laid = withLayout(first, { [BOOK]: { x: 120, y: 240 } }, 'ready');
+
+    const second = reduce(laid, modelMessage(modelWith(['Book', 'Shelf']), 2));
+    const book = second.graph.nodes.find((node) => node.id === BOOK);
+    expect(book?.position).toEqual({ x: 120, y: 240 });
+    expect(second.layout).toBe('laying-out');
+    // ...and the next plan pins Book and places Shelf alone.
+    const plan = planLayout(second.graph, second.positions);
+    expect(plan.mode).toBe('incremental');
+    expect(plan.nodes).toHaveLength(1);
+  });
+
+  it('rebuilds the graph against the collapsed set the user restored', () => {
+    const restored = initialState([BOOK]);
+    const next = reduce(restored, modelMessage(modelWith(['Book'], 4), 1));
+    const node = next.graph.nodes[0];
+    expect(node?.data.collapsed).toBe(true);
+    // The collapsed height is what elk is told about, so a restored-collapsed
+    // canvas is laid out at the size it is actually drawn.
+    expect(planLayout(next.graph).nodes[0]?.height).toBe(node?.height);
+  });
+});
+
+describe('withLayout', () => {
+  it('positions the graph, records the positions, and marks the phase ready', () => {
+    const shown = reduce(INITIAL_STATE, modelMessage(modelWith(['Book']), 1));
+    const laid = withLayout(shown, { [BOOK]: { x: 5, y: 6 } }, 'ready');
+    expect(laid.layout).toBe('ready');
+    expect(laid.layoutNote).toBeUndefined();
+    expect(laid.positions).toEqual({ [BOOK]: { x: 5, y: 6 } });
+    expect(laid.graph.nodes[0]?.position).toEqual({ x: 5, y: 6 });
+  });
+
+  it('keeps the reason when it had to fall back to the grid', () => {
+    const shown = reduce(INITIAL_STATE, modelMessage(modelWith(['Book']), 1));
+    const laid = withLayout(shown, gridLayout(shown.graph.nodes), 'fallback', 'no Worker');
+    expect(laid.layout).toBe('fallback');
+    expect(laid.layoutNote).toBe('no Worker');
+  });
+});
+
+describe('withCollapsedToggled', () => {
+  it('toggles one entity in and out of the collapsed set', () => {
+    const shown = reduce(INITIAL_STATE, modelMessage(modelWith(['Book'], 3), 1));
+    expect(isCollapsed(shown, BOOK)).toBe(false);
+
+    const shut = withCollapsedToggled(shown, BOOK);
+    expect(shut.collapsed).toEqual([BOOK]);
+    expect(isCollapsed(shut, BOOK)).toBe(true);
+
+    const open = withCollapsedToggled(shut, BOOK);
+    expect(open.collapsed).toEqual([]);
+  });
+
+  it('shrinks the node without re-running layout or moving anything', () => {
+    const shown = withLayout(
+      reduce(INITIAL_STATE, modelMessage(modelWith(['Book'], 3), 1)),
+      { [BOOK]: { x: 40, y: 80 } },
+      'ready',
+    );
+    const shut = withCollapsedToggled(shown, BOOK);
+
+    expect(shut.layout).toBe('ready');
+    expect(shut.positions).toEqual(shown.positions);
+    expect(shut.graph.nodes[0]?.position).toEqual({ x: 40, y: 80 });
+    expect(shut.graph.nodes[0]?.height).toBeLessThan(shown.graph.nodes[0]?.height ?? 0);
+  });
+
+  it('still records the intent before any model has arrived', () => {
+    const shut = withCollapsedToggled(INITIAL_STATE, BOOK);
+    expect(shut.collapsed).toEqual([BOOK]);
+    expect(shut.graph).toBe(INITIAL_STATE.graph);
+  });
+
+  it('survives into the next model, because collapse is by entity id', () => {
+    const shut = withCollapsedToggled(
+      reduce(INITIAL_STATE, modelMessage(modelWith(['Book'], 2), 1)),
+      BOOK,
+    );
+    const next = reduce(shut, modelMessage(modelWith(['Book', 'Shelf'], 2), 2));
+    expect(next.graph.nodes.find((node) => node.id === BOOK)?.data.collapsed).toBe(true);
+    expect(next.graph.nodes.find((node) => node.id !== BOOK)?.data.collapsed).toBe(false);
+  });
+});
+
+describe('initialState', () => {
+  it('seeds the collapsed set from what the webview persisted', () => {
+    expect(initialState([BOOK]).collapsed).toEqual([BOOK]);
+    expect(INITIAL_STATE.collapsed).toEqual([]);
   });
 });

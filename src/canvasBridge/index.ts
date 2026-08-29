@@ -8,6 +8,7 @@
 export type {
   CanvasInbound,
   CanvasModelMessage,
+  CanvasExpandEntityMessage,
   CanvasOutbound,
   CanvasPersistedState,
   CanvasReadyMessage,
@@ -20,6 +21,7 @@ export type {
 
 export {
   CANVAS_PROTOCOL_VERSION,
+  expandEntityMessage,
   isCanvasInbound,
   isCanvasOutbound,
   modelMessage,

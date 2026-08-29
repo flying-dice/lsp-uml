@@ -1,48 +1,177 @@
 <!--
-  The placeholder entity node: name, kind badge, member count, and a "partial"
-  badge when the harvest could not finish an axis of this entity.
+  The UML class box.
 
-  Card 09 scope only. Card 10 turns this into the real UML class shape —
-  compartments, members with visibility markers, expand/collapse
-  (features/canvas-interaction.feature) — which is exactly why the node is
-  already a custom component rather than a built-in `default` node: swapping the
-  body out later touches this file and nothing else.
+  Three compartments' worth of UML in a svelte-flow node: a stereotype+name
+  header, a rule, and a members compartment with a visibility glyph, a
+  kind glyph, the member name and whatever signature text the language server
+  gave us. Static members are underlined and abstract ones italic, per UML.
+
+  The component is deliberately logic-thin (docs/11-canvas-architecture.md): the
+  member rows, the truncation, the sizes and the "what is partial" sentences are
+  all computed in `graph.ts` and arrive as plain data, which is what makes them
+  testable under vitest. What is left here is markup and four click handlers,
+  each of which delegates to the context object from `actions.ts`.
+
+  Every handler calls `stopPropagation`, because svelte-flow's own node-click
+  handler sits on the wrapper: without it, clicking "collapse" would also fire
+  "go to source" for the whole entity.
 -->
 <script lang="ts">
   import { Handle, Position, type NodeProps } from '@xyflow/svelte';
 
   import { Badge } from '../lib/components/ui/badge';
-  import { NODE_WIDTH } from '../graph';
-  import type { EntityNodeData } from '../graph';
+  import {
+    KIND_STEREOTYPES,
+    MEMBER_GLYPHS,
+    VISIBILITY_GLYPHS,
+    VISIBILITY_TITLES,
+    getCanvasActions,
+  } from '../actions';
+  import { memberLine } from '../graph';
+  import type { CanvasMember, EntityNodeData } from '../graph';
 
   let { data, selected }: NodeProps & { data: EntityNodeData } = $props();
+
+  const actions = getCanvasActions();
+
+  const stereotype = $derived(KIND_STEREOTYPES[data.kind] ?? '');
+  const hidden = $derived(data.memberCount - data.visibleMembers);
+
+  function onHeader(event: MouseEvent): void {
+    event.stopPropagation();
+    actions.select(data.entityId);
+    actions.reveal(data.location);
+  }
+
+  function onMember(event: MouseEvent, member: CanvasMember): void {
+    event.stopPropagation();
+    actions.select(data.entityId);
+    actions.reveal(member.location);
+  }
+
+  function onToggle(event: MouseEvent): void {
+    event.stopPropagation();
+    actions.toggleCollapsed(data.entityId);
+  }
+
+  function onExpand(event: MouseEvent): void {
+    event.stopPropagation();
+    actions.expandEntity(data.entityId);
+  }
 </script>
 
 <!--
-  Handles are what svelte-flow anchors edges to. They are invisible here
-  (`!opacity-0`) because this scaffold does not support drawing connections —
-  an edge still needs a source and a target to route between.
+  Four source and four target handles, all invisible: the canvas does not
+  support drawing connections, but an edge still needs somewhere to leave from
+  and arrive at, and `chooseHandles` (graph.ts) picks the pair that makes the
+  shortest, most readable run once elk has placed the boxes.
 -->
-<Handle type="target" position={Position.Top} class="!opacity-0" />
+{#each [['top', Position.Top], ['bottom', Position.Bottom], ['left', Position.Left], ['right', Position.Right]] as const as [name, position] (name)}
+  <Handle type="source" id="s-{name}" {position} class="!opacity-0" />
+  <Handle type="target" id="t-{name}" {position} class="!opacity-0" />
+{/each}
 
 <div
-  class="flex flex-col gap-1 rounded-[var(--radius-vscode)] border bg-card px-3 py-2 text-card-foreground shadow-sm"
+  class="uml-node flex flex-col overflow-hidden rounded-[var(--radius-vscode)] border bg-card text-card-foreground shadow-sm"
   class:border-border={!selected}
   class:border-accent={selected}
-  style="width: {NODE_WIDTH}px"
+  class:ring-1={selected}
+  style="width: {data.width}px; height: {data.height}px"
+  data-entity-id={data.entityId}
+  data-kind={data.kind}
+  data-collapsed={data.collapsed}
 >
-  <div class="flex items-center justify-between gap-2">
-    <span class="truncate font-medium" title={data.qualifiedName}>{data.name}</span>
-    <Badge variant="secondary">{data.kind}</Badge>
-  </div>
-  <div class="flex items-center gap-1.5 text-[11px] text-muted-foreground">
-    <span>{data.memberCount} {data.memberCount === 1 ? 'member' : 'members'}</span>
-    {#if data.partial}
-      <Badge variant="warning" title="The harvest could not complete every axis for this type">
-        partial
-      </Badge>
-    {/if}
-  </div>
-</div>
+  <!-- Header: stereotype, name, kind, and the two node actions. -->
+  <div
+    class="uml-header flex h-[34px] shrink-0 items-center gap-1.5 px-2"
+    role="button"
+    tabindex="0"
+    title={`${data.qualifiedName}\nClick to open the declaration`}
+    onclick={onHeader}
+    onkeydown={(event) => {
+      if (event.key === 'Enter') {
+        onHeader(event as unknown as MouseEvent);
+      }
+    }}
+  >
+    <button
+      type="button"
+      class="uml-toggle shrink-0 rounded px-1 text-[10px] leading-none text-muted-foreground hover:text-foreground"
+      title={data.collapsed ? 'Show members' : 'Hide members'}
+      aria-label={data.collapsed ? 'Show members' : 'Hide members'}
+      aria-expanded={!data.collapsed}
+      onclick={onToggle}
+    >
+      {data.collapsed ? '▸' : '▾'}
+    </button>
 
-<Handle type="source" position={Position.Bottom} class="!opacity-0" />
+    <span class="flex min-w-0 flex-col leading-tight">
+      {#if stereotype !== ''}
+        <span class="truncate text-[9px] tracking-wide text-muted-foreground">{stereotype}</span>
+      {/if}
+      <span
+        class="uml-name truncate text-[12px] font-semibold"
+        class:italic={data.kind === 'interface'}>{data.name}</span
+      >
+    </span>
+
+    <span class="ml-auto flex shrink-0 items-center gap-1">
+      {#if data.partial}
+        <Badge variant="warning" title={data.partialReasons.join('\n')}>partial</Badge>
+      {/if}
+      <button
+        type="button"
+        class="uml-expand rounded border border-border px-1 py-0.5 text-[9px] leading-none text-muted-foreground hover:border-accent hover:text-accent"
+        title="Expand Related Types — harvest this type's file and merge what it finds"
+        aria-label="Expand Related Types"
+        onclick={onExpand}
+      >
+        ＋
+      </button>
+    </span>
+  </div>
+
+  {#if !data.collapsed}
+    <!-- The compartment rule: a real UML separator, not a gap. -->
+    <div class="uml-separator h-px shrink-0 bg-border"></div>
+
+    <div class="uml-members flex flex-col overflow-hidden py-[5px]">
+      {#each data.members as member (member.name + member.location.range.start.line)}
+        <button
+          type="button"
+          class="uml-member flex h-[18px] w-full shrink-0 items-center gap-1 px-2 text-left text-[11px] hover:bg-muted"
+          data-member={member.name}
+          title={`${memberLine(member)}\n${VISIBILITY_TITLES[member.visibility] ?? ''}\nClick to open the declaration`}
+          onclick={(event) => onMember(event, member)}
+        >
+          <span class="uml-visibility w-[7px] shrink-0 text-center text-muted-foreground"
+            >{VISIBILITY_GLYPHS[member.visibility] ?? ''}</span
+          >
+          <span class="uml-member-kind w-[9px] shrink-0 text-center text-muted-foreground"
+            >{MEMBER_GLYPHS[member.kind] ?? '•'}</span
+          >
+          <span
+            class="truncate"
+            class:underline={member.isStatic}
+            class:italic={member.isAbstract}>{member.name}</span
+          >
+          {#if member.detail}
+            <span class="truncate text-muted-foreground">{member.detail}</span>
+          {/if}
+        </button>
+      {/each}
+
+      {#if hidden > 0}
+        <span class="flex h-[18px] shrink-0 items-center px-2 text-[11px] text-muted-foreground">
+          + {hidden} more
+        </span>
+      {/if}
+
+      {#if data.members.length === 0}
+        <span class="flex h-[18px] shrink-0 items-center px-2 text-[11px] text-muted-foreground">
+          {data.partialReasons.length > 0 ? 'no members harvested' : 'no members'}
+        </span>
+      {/if}
+    </div>
+  {/if}
+</div>

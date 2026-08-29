@@ -39,8 +39,9 @@ describe('createBridge — outbound', () => {
     bridge.ready();
     bridge.revealLocation(LOCATION);
     bridge.persist({ viewport: { x: 1, y: 2, zoom: 0.5 } });
+    bridge.expandEntity('file:///work/src/library.ts#Book');
 
-    expect(api.sent).toHaveLength(3);
+    expect(api.sent).toHaveLength(4);
     for (const message of api.sent) {
       // The host's own guard is the acceptance criterion, and it must survive
       // the structured clone postMessage performs.
@@ -48,6 +49,10 @@ describe('createBridge — outbound', () => {
     }
     expect(api.sent[0]).toEqual({ protocolVersion: CANVAS_PROTOCOL_VERSION, type: 'ready' });
     expect(api.sent[1]).toMatchObject({ type: 'revealLocation', location: LOCATION });
+    expect(api.sent[3]).toMatchObject({
+      type: 'expandEntity',
+      entityId: 'file:///work/src/library.ts#Book',
+    });
   });
 });
 
@@ -83,8 +88,24 @@ describe('createBridge — persist', () => {
 
 describe('createBridge — restore', () => {
   it('restores a well-formed persisted state', () => {
-    const stored = { viewport: { x: -40, y: 12, zoom: 1.5 }, selectedEntityId: 'x#Y' };
+    const stored = {
+      viewport: { x: -40, y: 12, zoom: 1.5 },
+      selectedEntityId: 'x#Y',
+      collapsedEntityIds: ['x#Y', 'x#Z'],
+    };
     expect(createBridge(fakeApi(stored)).restored).toEqual(stored);
+  });
+
+  it('round-trips the collapsed set, which is what makes collapse survive a hide', () => {
+    // features/canvas-interaction.feature's collapse scenario, end to end on
+    // this side: the canvas persists the set, the host's guard accepts it, and
+    // a fresh webview reads it back.
+    const api = fakeApi();
+    const bridge = createBridge(api);
+    bridge.persist({ collapsedEntityIds: ['a#B'] });
+
+    expect(isCanvasOutbound(JSON.parse(JSON.stringify(api.sent.at(-1))))).toBe(true);
+    expect(createBridge(fakeApi(api.stored)).restored.collapsedEntityIds).toEqual(['a#B']);
   });
 
   it('starts empty when there is nothing persisted', () => {
@@ -99,6 +120,8 @@ describe('createBridge — restore', () => {
     expect(createBridge(fakeApi({ viewport: { x: 1, y: 2 } })).restored).toEqual({});
     expect(createBridge(fakeApi({ viewport: { x: 1, y: 2, zoom: 'big' } })).restored).toEqual({});
     expect(createBridge(fakeApi({ selectedEntityId: 42 })).restored).toEqual({});
+    expect(createBridge(fakeApi({ collapsedEntityIds: 'x#Y' })).restored).toEqual({});
+    expect(createBridge(fakeApi({ collapsedEntityIds: ['x#Y', 7] })).restored).toEqual({});
     // A partially valid blob keeps the valid half.
     expect(createBridge(fakeApi({ viewport: null, selectedEntityId: 'x#Y' })).restored).toEqual({
       selectedEntityId: 'x#Y',

@@ -48,7 +48,7 @@ import type { CanvasThemeKind } from '../canvasBridge';
 import { isCanvasOutbound, modelMessage, themeMessage } from '../canvasBridge';
 import type { SourceLocation, UmlModel } from '../ir';
 import { renderCanvasHtml } from './html';
-import type { CanvasPanel } from './types';
+import type { CanvasPanel, CanvasPanelHandlers } from './types';
 
 const VIEW_TYPE = 'lsp-uml.canvas';
 
@@ -57,8 +57,11 @@ const MEDIA_ROOT = ['out', 'media', 'canvas'];
 const SCRIPT_ASSET = [...MEDIA_ROOT, 'canvas.js'];
 const STYLE_ASSET = [...MEDIA_ROOT, 'canvas.css'];
 
-export function createCanvasPanel(context: vscode.ExtensionContext): CanvasPanel {
-  const canvas = new CanvasWebviewPanel(context.extensionUri);
+export function createCanvasPanel(
+  context: vscode.ExtensionContext,
+  handlers: CanvasPanelHandlers = {},
+): CanvasPanel {
+  const canvas = new CanvasWebviewPanel(context.extensionUri, handlers);
   context.subscriptions.push(canvas);
   return canvas;
 }
@@ -74,7 +77,10 @@ class CanvasWebviewPanel implements CanvasPanel, vscode.Disposable {
    */
   private revision = 0;
 
-  constructor(private readonly extensionUri: vscode.Uri) {}
+  constructor(
+    private readonly extensionUri: vscode.Uri,
+    private readonly handlers: CanvasPanelHandlers,
+  ) {}
 
   show(model: UmlModel, title: string): void {
     this.setModel(model);
@@ -183,6 +189,12 @@ class CanvasWebviewPanel implements CanvasPanel, vscode.Disposable {
         // Persisted webview-side through setState; the host keeps no copy, so
         // that a closed-and-reopened panel starts from a clean viewport rather
         // than from wherever the last one happened to be.
+        return;
+      case 'expandEntity':
+        // Deliberately delegated rather than handled: harvesting is the use
+        // case's job and the port is the use case's dependency (src/canvas/types.ts).
+        // The answer arrives back here as an ordinary `update`.
+        this.handlers.onExpandEntity?.(message.entityId);
         return;
     }
   }

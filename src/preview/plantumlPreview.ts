@@ -42,7 +42,7 @@ import * as vscode from 'vscode';
 
 import { renderPreviewHtml } from './html';
 import { isPreviewOutbound } from './protocol';
-import type { PlantumlPreview } from './types';
+import type { PlantumlPreview, PreviewSubscription } from './types';
 
 const VIEW_TYPE = 'lsp-uml.plantumlPreview';
 
@@ -63,8 +63,18 @@ class PlantumlPreviewPanel implements PlantumlPreview, vscode.Disposable {
   private source = '';
   /** The source currently baked into `webview.html`, to spot a stale reload. */
   private renderedSource: string | undefined;
+  /**
+   * Panel-close listeners. Held here rather than on the panel because they
+   * outlive it: a diagram session subscribes once and must still hear about the
+   * *next* panel this preview opens.
+   */
+  private readonly closeListeners = new Set<() => void>();
 
   constructor(private readonly extensionUri: vscode.Uri) {}
+
+  get isOpen(): boolean {
+    return this.panel !== undefined;
+  }
 
   show(source: string, title: string): void {
     this.source = source;
@@ -97,6 +107,21 @@ class PlantumlPreviewPanel implements PlantumlPreview, vscode.Disposable {
     this.deliver();
   }
 
+  setTitle(title: string): void {
+    if (this.panel !== undefined) {
+      this.panel.title = title;
+    }
+  }
+
+  onDidDispose(listener: () => void): PreviewSubscription {
+    this.closeListeners.add(listener);
+    return {
+      dispose: () => {
+        this.closeListeners.delete(listener);
+      },
+    };
+  }
+
   /**
    * Push the current source over the bridge. Hidden panels are skipped: they
    * reload from `webview.html`, and `onDidChangeViewState` rewrites it when
@@ -119,11 +144,15 @@ class PlantumlPreviewPanel implements PlantumlPreview, vscode.Disposable {
   }
 
   dispose(): void {
+    // Disposing the panel fires `onDidDispose`, which is what notifies the
+    // close listeners; they are cleared afterwards because this instance is
+    // gone for good.
     this.panel?.dispose();
     this.panel = undefined;
     for (const disposable of this.disposables.splice(0)) {
       disposable.dispose();
     }
+    this.closeListeners.clear();
   }
 
   private createPanel(title: string): vscode.WebviewPanel {
@@ -144,6 +173,11 @@ class PlantumlPreviewPanel implements PlantumlPreview, vscode.Disposable {
       panel.onDidDispose(() => {
         this.panel = undefined;
         this.renderedSource = undefined;
+        // A copy: a listener that unsubscribes itself (a diagram session does)
+        // would otherwise mutate the set mid-iteration.
+        for (const listener of [...this.closeListeners]) {
+          listener();
+        }
       }),
       panel.webview.onDidReceiveMessage((message: unknown) => {
         this.handleMessage(message);

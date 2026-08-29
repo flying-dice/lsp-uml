@@ -31,16 +31,28 @@
  * ## Trust
  *
  * Webview → host messages are the real trust boundary: `revealLocation` makes
- * the host open a document, so {@link isCanvasOutbound} validates it field by
- * field. Host → webview messages are checked for *shape* only — `model` is a
- * `UmlModel` the host just built, and deep-validating a few thousand entities on
- * every delivery would cost more than it could ever catch.
+ * the host open a document and `expandEntity` makes it re-harvest a file, so
+ * {@link isCanvasOutbound} validates them field by field. Host → webview
+ * messages are checked for *shape* only — `model` is a `UmlModel` the host just
+ * built, and deep-validating a few thousand entities on every delivery would
+ * cost more than it could ever catch.
+ *
+ * ## Version history
+ *
+ * - **1** — card 09's scaffold: `model`/`theme` in, `ready`/`revealLocation`/
+ *   `stateChanged` out.
+ * - **2** — card 10: adds the `expandEntity` outbound message
+ *   (features/canvas-interaction.feature, "Pull in related types on demand") and
+ *   `collapsedEntityIds` to {@link CanvasPersistedState} so per-node
+ *   expand/collapse survives a hide. Both are additive, but a v1 webview
+ *   restored into a v2 host would persist a state the host's guard rejects, so
+ *   the version moves.
  */
 
 import type { SourceLocation, UmlModel } from '../ir';
 
 /** Bumped when a message shape below changes incompatibly. */
-export const CANVAS_PROTOCOL_VERSION = 1;
+export const CANVAS_PROTOCOL_VERSION = 2;
 
 /**
  * The active VS Code colour theme, mapped from `vscode.ColorThemeKind`. The
@@ -64,6 +76,13 @@ export interface CanvasViewport {
 export interface CanvasPersistedState {
   readonly viewport?: CanvasViewport;
   readonly selectedEntityId?: string;
+  /**
+   * Entities whose member compartment the user collapsed
+   * (features/canvas-interaction.feature, "Expand and collapse members").
+   * Collapsed is the exception, so the *set of exceptions* is what is stored:
+   * an entity that arrives in a later model is expanded by default.
+   */
+  readonly collapsedEntityIds?: readonly string[];
 }
 
 // ---------------------------------------------------------------------------
@@ -111,10 +130,28 @@ export interface CanvasStateChangedMessage {
   readonly state: CanvasPersistedState;
 }
 
+/**
+ * "Harvest the file this entity came from and merge what you find into the
+ * model I am showing" — features/canvas-interaction.feature's "Pull in related
+ * types on demand".
+ *
+ * The payload is an {@link import('../ir').EntityId}, i.e. `<uri>#<qualifiedName>`,
+ * and it is deliberately the *only* thing the webview gets to say. The host
+ * decides what harvesting it implies, runs it through the `SymbolSource` port,
+ * merges with `mergeModels`, and answers with an ordinary `model` message at a
+ * new revision. The canvas never names a file, a scope, or a provider command.
+ */
+export interface CanvasExpandEntityMessage {
+  readonly protocolVersion: number;
+  readonly type: 'expandEntity';
+  readonly entityId: string;
+}
+
 export type CanvasOutbound =
   | CanvasReadyMessage
   | CanvasRevealLocationMessage
-  | CanvasStateChangedMessage;
+  | CanvasStateChangedMessage
+  | CanvasExpandEntityMessage;
 
 // ---------------------------------------------------------------------------
 // Guards
@@ -163,11 +200,18 @@ function isViewportLike(value: unknown): boolean {
   );
 }
 
+function isStringArray(value: unknown): value is readonly string[] {
+  return Array.isArray(value) && value.every((item) => typeof item === 'string');
+}
+
 function isPersistedStateLike(value: unknown): value is CanvasPersistedState {
   if (!isRecord(value)) {
     return false;
   }
   if (value.viewport !== undefined && !isViewportLike(value.viewport)) {
+    return false;
+  }
+  if (value.collapsedEntityIds !== undefined && !isStringArray(value.collapsedEntityIds)) {
     return false;
   }
   return value.selectedEntityId === undefined || typeof value.selectedEntityId === 'string';
@@ -198,6 +242,10 @@ export function isCanvasOutbound(value: unknown): value is CanvasOutbound {
       return isSourceLocationLike(value.location);
     case 'stateChanged':
       return isPersistedStateLike(value.state);
+    case 'expandEntity':
+      // Non-empty because the host splits it into a URI it will open
+      // (`parseEntityId`); an empty string could only ever be a bug.
+      return typeof value.entityId === 'string' && value.entityId.length > 0;
     default:
       return false;
   }
@@ -228,4 +276,8 @@ export function revealLocationMessage(location: SourceLocation): CanvasRevealLoc
 
 export function stateChangedMessage(state: CanvasPersistedState): CanvasStateChangedMessage {
   return { protocolVersion: CANVAS_PROTOCOL_VERSION, type: 'stateChanged', state };
+}
+
+export function expandEntityMessage(entityId: string): CanvasExpandEntityMessage {
+  return { protocolVersion: CANVAS_PROTOCOL_VERSION, type: 'expandEntity', entityId };
 }

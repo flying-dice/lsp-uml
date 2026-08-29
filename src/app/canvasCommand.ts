@@ -24,6 +24,24 @@
  * `meta.notes` into the picture, the canvas carries the whole `UmlModel` across
  * the bridge and shows the caveats in its own top bar (webview/canvas). The
  * output channel gets the full text either way.
+ *
+ * ## On-demand expansion (card 10)
+ *
+ * {@link CanvasCommand.expand} is the host end of the canvas's `expandEntity`
+ * message — features/canvas-interaction.feature's "Pull in related types on
+ * demand". It is here rather than in `src/canvas/` for a boundary reason: the
+ * `SymbolSource` port is this use case's dependency, and a webview panel is a
+ * delivery adapter that must not harvest. The panel forwards the id, this
+ * decides what harvesting it means, and the enlarged model goes back out
+ * through the same `CanvasPanel.update` any other model would use.
+ *
+ * "Related types" is deliberately read as "everything in the file that type was
+ * declared in". An entity id is `<uri>#<qualifiedName>` (src/ir/model.ts:189-191),
+ * so the file is already in hand, and a single-document harvest resolves the
+ * supertypes, implementations and members that live alongside it. Chasing
+ * individual relationship endpoints one at a time would be more precise and far
+ * more provider round-trips, for a diagram the user is about to widen again
+ * anyway.
  */
 
 import * as vscode from 'vscode';
@@ -31,6 +49,7 @@ import * as vscode from 'vscode';
 import type { CanvasPanel } from '../canvas';
 import type { HarvestOptions, SymbolSource } from '../harvest';
 import type { HarvestScope, UmlModel } from '../ir';
+import { mergeModels, parseEntityId } from '../ir';
 
 export interface CanvasCommandDeps {
   readonly symbols: SymbolSource;
@@ -56,6 +75,15 @@ export interface CanvasCommand {
    * Never rejects: every failure mode ends in a message the user can act on.
    */
   run(resource?: vscode.Uri): Promise<void>;
+  /**
+   * Harvest the file behind `entityId` and merge what it finds into the model
+   * the canvas is showing — the handler for the webview's `expandEntity`.
+   *
+   * A no-op when nothing has been opened on the canvas yet, or when `entityId`
+   * is not a well-formed entity id. Never rejects, for the same reason `run`
+   * does not: a weak language server is a sparser answer, not a failure.
+   */
+  expand(entityId: string): Promise<void>;
   /**
    * The most recent model handed to the canvas, exposed through the extension's
    * activation API so the end-to-end suite can assert on what the command
@@ -123,8 +151,43 @@ export function createCanvasCommand(deps: CanvasCommandDeps): CanvasCommand {
     lastCanvas = { title: target.title, model };
   }
 
+  async function expand(entityId: string): Promise<void> {
+    const opened = lastCanvas;
+    if (opened === undefined) {
+      return;
+    }
+    const parsed = parseEntityId(entityId);
+    if (parsed === undefined) {
+      deps.log.appendLine(`[warn] canvas expand: not an entity id: ${entityId}`);
+      return;
+    }
+
+    let harvested: UmlModel;
+    try {
+      harvested = await deps.symbols.harvestDocument(parsed.uri);
+    } catch (error) {
+      deps.log.appendLine(`[error] canvas expand ${parsed.qualifiedName}: ${describeError(error)}`);
+      return;
+    }
+
+    // `mergeModels` is a pure fold that keeps first-seen order (src/ir/model.ts:304-329),
+    // which is what lets the webview pin every node it already has: the ids and
+    // the order of the existing entities are untouched, so only the newcomers
+    // need placing.
+    const merged = mergeModels(opened.model, harvested);
+    const added = merged.entities.length - opened.model.entities.length;
+    deps.log.appendLine(
+      `[${merged.meta.generatedAt}] canvas expand ${parsed.qualifiedName}: ` +
+        `+${added} entities, ${merged.relationships.length} relationships total`,
+    );
+
+    lastCanvas = { title: opened.title, model: merged };
+    deps.canvas.update(merged);
+  }
+
   return {
     run,
+    expand,
     get lastCanvas() {
       return lastCanvas;
     },

@@ -45,12 +45,30 @@ import type { CallGraphOptions, CallGraphSource, ResolvedCallable } from '../har
 import type { CallGraph, Position } from '../ir';
 import type { PlantumlPreview } from '../preview';
 import { emitSequenceDiagram } from '../render';
+import type { DiagramSessionRegistry, RefreshOutcome, RefreshRequest } from './diagramSession';
+import {
+  PREVIEW_SESSION_ID,
+  contributingUrisOfGraph,
+  createDiagramSession,
+} from './diagramSession';
+import { refreshOnSaveEnabled } from './liveUpdate';
+import { createPreviewTarget } from './previewTarget';
 
 export interface SequenceDiagramDeps {
   readonly calls: CallGraphSource;
   readonly preview: PlantumlPreview;
   /** The `LSP UML` output channel; owned and disposed by the composition root. */
   readonly log: vscode.OutputChannel;
+  /**
+   * Where this run's diagram session is registered (boards/project-backlog/08).
+   * A sequence session's contributing files are its participants' declarations
+   * and its call sites; a refresh re-walks from the *same* cursor position, so a
+   * refactor that moves the callable a few lines still resolves to it (the walk
+   * finds the *enclosing* callable), while one that deletes it degrades to the
+   * command's own `no-callable` path — reported as a failed refresh that keeps
+   * the last diagram rather than blanking the panel.
+   */
+  readonly sessions: DiagramSessionRegistry;
 }
 
 /** What the last successful run handed to the preview. */
@@ -166,8 +184,9 @@ export function createSequenceDiagramCommand(
     logRun(deps.log, callable, graph);
 
     const source = emitSequenceDiagram(graph, { title });
-    deps.preview.show(source, `Sequence — ${title}`);
+    deps.preview.show(source, sequenceTitle(title));
     lastSequenceDiagram = { title, source, graph };
+    startSession(title, uri, position, graph);
 
     if (graph.calls.length === 0) {
       // A real answer, and a useful one — but it deserves a word, because an
@@ -188,12 +207,87 @@ export function createSequenceDiagramCommand(
     }
   }
 
+  function startSession(
+    title: string,
+    uri: string,
+    position: Position,
+    graph: CallGraph,
+  ): void {
+    deps.sessions.adopt(
+      createDiagramSession({
+        id: PREVIEW_SESSION_ID,
+        kind: 'sequence',
+        title: sequenceTitle(title),
+        target: createPreviewTarget(deps.preview),
+        contributingUris: contributingUrisOfGraph(graph),
+        // No `scope`: a call walk has no directory it owns, so only the files it
+        // actually reached count as contributors.
+        refreshOnSave: refreshOnSaveEnabled,
+        regenerate: (request) => regenerateFor(uri, position, request),
+        log: (line) => {
+          deps.log.appendLine(line);
+        },
+      }),
+    );
+  }
+
+  /**
+   * Re-walk from the same cursor, with the settings as they are *now* (a user
+   * who raises `maxDepth` and saves gets the deeper diagram, exactly as
+   * re-running the command would). Quiet: no progress notification on a save.
+   */
+  async function regenerateFor(
+    uri: string,
+    position: Position,
+    request: RefreshRequest,
+  ): Promise<RefreshOutcome> {
+    let outcome: Awaited<ReturnType<CallGraphSource['harvestCallGraph']>>;
+    try {
+      outcome = await deps.calls.harvestCallGraph(uri, position, {
+        ...readOptions(),
+        cancellation: request.cancellation,
+      });
+    } catch (error) {
+      deps.log.appendLine(`[error] refresh sequence diagram: ${describeError(error)}`);
+      return { status: 'failed', detail: 'could not re-walk the call graph' };
+    }
+
+    if (request.cancellation.isCancellationRequested) {
+      return { status: 'cancelled' };
+    }
+
+    if (outcome.status === 'no-callable') {
+      // The callable the diagram is about is gone (renamed, deleted, or the
+      // edit moved it out from under the recorded position). Keep the last
+      // diagram and say so, rather than blanking the panel.
+      return { status: 'empty', detail: 'no callable at the position this diagram came from' };
+    }
+    if (outcome.status === 'unsupported') {
+      return { status: 'failed', detail: 'the language server stopped answering call hierarchy' };
+    }
+
+    const { callable, graph } = outcome;
+    logRun(deps.log, callable, graph);
+    const source = emitSequenceDiagram(graph, { title: callable.qualifiedName });
+    lastSequenceDiagram = { title: callable.qualifiedName, source, graph };
+    return {
+      status: 'ok',
+      payload: { kind: 'plantuml', source },
+      contributingUris: contributingUrisOfGraph(graph),
+    };
+  }
+
   return {
     run,
     get lastSequenceDiagram() {
       return lastSequenceDiagram;
     },
   };
+}
+
+/** The panel title, before a session appends any `(stale)` / `(pinned)` suffix. */
+function sequenceTitle(title: string): string {
+  return `Sequence — ${title}`;
 }
 
 // ---------------------------------------------------------------------------

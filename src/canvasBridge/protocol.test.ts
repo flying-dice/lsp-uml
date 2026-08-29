@@ -4,6 +4,7 @@ import { COMPLETENESS_FULL, createModel, makeEntityId } from '../ir';
 import type { SourceLocation, UmlModel } from '../ir';
 import {
   CANVAS_PROTOCOL_VERSION,
+  expandEntityMessage,
   isCanvasInbound,
   isCanvasOutbound,
   modelMessage,
@@ -56,7 +57,9 @@ describe('canvas protocol — constructors round-trip through their own guard', 
       readyMessage(),
       revealLocationMessage(LOCATION),
       stateChangedMessage({ viewport: { x: -10, y: 4.5, zoom: 1.25 }, selectedEntityId: 'x#Y' }),
+      stateChangedMessage({ collapsedEntityIds: ['x#Y', 'x#Z'] }),
       stateChangedMessage({}),
+      expandEntityMessage('file:///work/src/library.ts#Book'),
     ];
     for (const message of messages) {
       expect(isCanvasOutbound(JSON.parse(JSON.stringify(message)))).toBe(true);
@@ -67,6 +70,14 @@ describe('canvas protocol — constructors round-trip through their own guard', 
   it('stamps the current protocol version on everything it builds', () => {
     expect(modelMessage(sampleModel(), 0).protocolVersion).toBe(CANVAS_PROTOCOL_VERSION);
     expect(readyMessage().protocolVersion).toBe(CANVAS_PROTOCOL_VERSION);
+    expect(expandEntityMessage('x#Y').protocolVersion).toBe(CANVAS_PROTOCOL_VERSION);
+  });
+
+  it('is at version 2 — card 10 added expandEntity and collapsedEntityIds', () => {
+    // Pinned deliberately: both guards reject a mismatch, so this constant is
+    // the contract between a shipped webview and a shipped host. Changing it
+    // without changing a message shape would drop messages for no reason.
+    expect(CANVAS_PROTOCOL_VERSION).toBe(2);
   });
 });
 
@@ -130,8 +141,19 @@ describe('isCanvasOutbound', () => {
     expect(isCanvasOutbound({ ...good, state: { viewport: { x: 0, y: 0 } } })).toBe(false);
     expect(isCanvasOutbound({ ...good, state: { selectedEntityId: 42 } })).toBe(false);
     expect(isCanvasOutbound({ ...good, state: null })).toBe(false);
+    expect(isCanvasOutbound({ ...good, state: { collapsedEntityIds: [] } })).toBe(true);
+    expect(isCanvasOutbound({ ...good, state: { collapsedEntityIds: ['a', 2] } })).toBe(false);
+    expect(isCanvasOutbound({ ...good, state: { collapsedEntityIds: 'a' } })).toBe(false);
     // Unknown extra keys are tolerated — a newer webview may persist more.
     expect(isCanvasOutbound({ ...good, state: { future: true } })).toBe(true);
+  });
+
+  it('validates expandEntity — it makes the host re-harvest a file', () => {
+    const good = expandEntityMessage('file:///work/src/library.ts#Book');
+    expect(isCanvasOutbound(good)).toBe(true);
+    expect(isCanvasOutbound({ ...good, entityId: '' })).toBe(false);
+    expect(isCanvasOutbound({ ...good, entityId: 42 })).toBe(false);
+    expect(isCanvasOutbound({ ...good, entityId: undefined })).toBe(false);
   });
 
   it('rejects non-objects and unknown types', () => {

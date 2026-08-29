@@ -1,11 +1,14 @@
 # Canvas architecture
 
 The interactive canvas is the second render target (decisions/04). This page
-covers the *scaffold* delivered by
-`boards/project-backlog/09-canvas-webview-scaffold.md`: how it is built, how the
-two halves talk, what the CSP allows, and what card 10 adds on top. For the
-diagram semantics themselves, see `docs/07-ir-reference.md` — the canvas
-consumes the UML IR and nothing else.
+covers how it is built, how the two halves talk, what the CSP allows, and what
+the renderer actually draws. For the diagram semantics themselves, see
+`docs/07-ir-reference.md` — the canvas consumes the UML IR and nothing else.
+
+The scaffold came from `boards/project-backlog/09-canvas-webview-scaffold.md`;
+the renderer on top of it from
+`boards/project-backlog/10-canvas-renderer-ir.md`. Where the two differ, the
+**as-built** section at the end of this page is the current truth.
 
 ## The shape
 
@@ -23,7 +26,8 @@ consumes the UML IR and nothing else.
         │  createWebviewPanel                              │  reduce()
         ▼                                                  ▼
   src/canvas/html.ts  ──── writes ────►  out/media/canvas/{canvas.js,canvas.css}
-     (nonce + CSP shell)                   built by webview/canvas/build.mjs
+     (nonce + CSP shell)                   + elk-worker.js  (layout, decision 09)
+                                           built by webview/canvas/build.mjs
 ```
 
 Three rules hold this together, and all three are lint-enforced
@@ -47,7 +51,7 @@ before and then calls `buildCanvas()` from `webview/canvas/build.mjs`, so
 | `npm run typecheck` | `tsc --noEmit` (host) **and** `svelte-check` (canvas) |
 | `npm test` | vitest over `src/**` and `webview/**` pure logic |
 
-The canvas build is two passes producing two fixed filenames:
+The canvas build is three passes producing three fixed filenames:
 
 1. **`@tailwindcss/cli`** compiles `webview/canvas/src/app.css` →
    `out/media/canvas/canvas.css`. Tailwind v4 is CSS-first, so there is no
@@ -56,7 +60,14 @@ The canvas build is two passes producing two fixed filenames:
    declared *before* Tailwind's, so our utilities still win.
 2. **esbuild + `esbuild-svelte`** bundles `webview/canvas/src/main.ts` →
    `out/media/canvas/canvas.js`, one ES module, no code splitting, no dynamic
-   imports. ~270 KB minified.
+   imports. ~292 KB minified (~270 KB of app plus elkjs's ~20 KB `elk-api.js`
+   client).
+3. **A copy** of `elkjs/lib/elk-worker.min.js` →
+   `out/media/canvas/elk-worker.js`, ~1.5 MB. Not bundled, for the same reason
+   the PlantUML engine is not: it is already a finished, self-contained browser
+   script. Keeping it out of `canvas.js` is what stops every canvas open from
+   paying 1.5 MB for a layout that may never run — it is fetched on the first
+   layout and cached thereafter.
 
 Assets land under `out/media/` because `.vscodeignore` ships `out/` but excludes
 `node_modules/**` — the same reason the PlantUML engine lives there.
@@ -83,8 +94,7 @@ everything installed. Revisit if the canvas ever wants HMR or route splitting.
 | `esbuild-svelte` | 0.9.5 | peers `esbuild >=0.17`, `svelte <6` |
 | `svelte-check` | 4.7.6 | the canvas half of `npm run typecheck` |
 | `clsx` / `tailwind-merge` | 2.1.1 / 3.3.1 | the vendored shadcn `cn()` helper |
-
-`elkjs` is **not** installed yet — it arrives with card 10 (decision 06).
+| `elkjs` | 0.12.0 | auto-layout (decision 06); EPL-2.0, exact pin |
 
 ### Dev loop
 
@@ -103,7 +113,7 @@ need **Developer: Reload Window**.
 
 `src/canvasBridge/protocol.ts` — one file, imported by both sides, `vscode`-free
 so it compiles into the CommonJS host bundle, the browser bundle, and bare
-vitest. Every message carries `protocolVersion` (currently `1`) and both guards
+vitest. Every message carries `protocolVersion` (currently `2`) and both guards
 reject a mismatch.
 
 **Host → webview** (`isCanvasInbound`)
@@ -119,17 +129,48 @@ reject a mismatch.
 | --- | --- | --- |
 | `ready` | — | the panel replies with `theme` then `model` |
 | `revealLocation` | `{ location: SourceLocation }` | opens the document at the range in `ViewColumn.One` |
-| `stateChanged` | `{ state: { viewport?, selectedEntityId? } }` | webview-side persistence only; the host keeps no copy |
+| `stateChanged` | `{ state: { viewport?, selectedEntityId?, collapsedEntityIds? } }` | webview-side persistence only; the host keeps no copy |
+| `expandEntity` | `{ entityId }` | "Expand Related Types" — see below |
 
 Messages are built through constructors (`modelMessage`, `readyMessage`, …) so
 the version stamp cannot be forgotten at a new call site.
 
 **Validation is asymmetric on purpose.** Webview → host is the real trust
-boundary — `revealLocation` makes the host open a file — so it is validated
-field by field, down to `line`/`character` being finite numbers. Host → webview
-is a shape check only: `model` is a `UmlModel` the host just built, and
-deep-validating a few thousand entities on every delivery would cost more than
-it could catch.
+boundary — `revealLocation` makes the host open a file and `expandEntity` makes
+it re-harvest one — so it is validated field by field, down to
+`line`/`character` being finite numbers. Host → webview is a shape check only:
+`model` is a `UmlModel` the host just built, and deep-validating a few thousand
+entities on every delivery would cost more than it could catch.
+
+### Version history
+
+| Version | Change |
+| --- | --- |
+| 1 | card 09's scaffold: `model`/`theme` in, `ready`/`revealLocation`/`stateChanged` out |
+| 2 | card 10: `expandEntity` out, `collapsedEntityIds` added to the persisted state |
+
+### `expandEntity`, and where it is handled
+
+The webview sends nothing but an entity id. It does **not** name a file, a
+scope, or a provider command — that would put harvest vocabulary in the
+webview, across two boundaries at once. The chain is:
+
+```
+EntityNode.svelte  ──"＋"──► bridge.expandEntity(id)
+                                 │  expandEntity message
+                                 ▼
+   src/canvas/canvasPanel.ts ── handlers.onExpandEntity ──► src/app/canvasCommand.ts
+                                                              │  SymbolSource port
+                                                              ▼  mergeModels
+   webview  ◄──── model @ revision+1 ──── CanvasPanel.update
+```
+
+The panel forwards rather than acts because a delivery adapter must not
+harvest; `src/extension.ts` is the only place that knows both halves, and ties
+the knot. "Related types" is read as "everything in the file this type was
+declared in": an entity id is already `<uri>#<qualifiedName>`, and one
+document harvest resolves the neighbours in one round trip rather than chasing
+endpoints individually.
 
 ### Lifecycle
 
@@ -157,22 +198,31 @@ script-src 'nonce-…'
 
 - **No remote origin appears anywhere**, and there is **no `connect-src`** — the
   page cannot reach the network at all.
-- `script-src` is the nonce and nothing else. The bundle is self-contained, so
-  unlike the preview it needs neither `<cspSource>` (no ES-module sub-imports)
-  nor `'wasm-unsafe-eval'` (no WebAssembly).
+- `script-src` is the nonce plus `<cspSource>`, and `<cspSource>` pays for
+  exactly one thing: the elk layout worker. A VS Code webview's document
+  (`vscode-webview://…`) and its assets (`https://file+.vscode-resource…`) are
+  different origins, and `new Worker()` refuses a cross-origin script before CSP
+  is consulted — so the worker is started from a `blob:` shim that
+  `importScripts()` the real `elk-worker.js`, and `importScripts` inside a
+  `blob:` worker is governed by the *document's* `script-src`. See
+  decisions/10-canvas-elk-worker-loading.md. Still no `'wasm-unsafe-eval'`:
+  unlike the preview, nothing here is WebAssembly.
+- `worker-src <cspSource> blob:` — `blob:` for the shim that actually runs,
+  `<cspSource>` so a direct worker becomes legal the day VS Code stops serving
+  webview assets from a foreign origin. `blob:` appears in this directive and
+  nowhere else.
 - **The one concession is `'unsafe-inline'` in `style-src`**, and it is
   unavoidable: svelte-flow positions every node and the viewport with inline
   `style="transform: …"` attributes, which CSP counts as inline styles. Without
   it the graph renders as a pile of nodes at 0,0. Svelte components are compiled
   with `css: 'injected'`, which also produces nonce-less `<style>` elements.
   Note this is `style-src`, not `script-src` — no script can be injected by it.
-- **No `worker-src` yet.** Card 10 runs elkjs in a web worker (decision 06) and
-  will need `worker-src <cspSource> blob:` at that point. It is deliberately
-  absent until something actually needs it.
+Everything `<cspSource>` admits is a file this extension built: the panel's
+`localResourceRoots` is `out/media/canvas` and nothing else.
 
 The policy is asserted, directive by directive, in `src/canvas/html.test.ts` —
 including the negative assertions (no `connect-src`, no `*`, no remote origin,
-no `worker-src`).
+no `blob:` outside `worker-src`).
 
 ## Theming
 
@@ -186,14 +236,174 @@ what `features/canvas-interaction.feature`'s theme scenario asks for. Every
 mapping carries a literal fallback. The `theme` message exists for the few
 decisions CSS cannot make (svelte-flow's `colorMode`).
 
+## As built: the renderer (card 10)
+
+Card 09 stopped at a scaffold that boots, receives a real model, and clicks
+through to source. This is what card 10 put on top of it.
+
+### Auto-layout
+
+`elkjs` 0.12 `layered` (decision 06), in a worker (decision 09), with
+`elk.direction: UP` — IR inheritance edges run *from* the subtype *to* the
+supertype, and UML draws supertypes above subtypes, so the layering has to flow
+bottom-to-top for the picture to read the conventional way. The options are in
+`LAYOUT_OPTIONS` (`webview/canvas/src/elkClient.ts`), including
+`considerModelOrder`, without which two runs over the same model produce two
+different pictures.
+
+Everything decidable is a pure function in `graph.ts` and is unit-tested;
+`elkClient.ts` only constructs the worker and awaits a promise.
+
+- **Sizes are computed, not measured.** elk needs a box for every node before
+  anything renders, and svelte-flow needs that box to match or the edges anchor
+  wrongly. `estimateNodeSize()` derives it from the text that will go in
+  (header height + one row per member, width from character counts, clamped
+  190–340 px) and the component is pinned to exactly that size. A bad estimate
+  truncates with an ellipsis; it never overlaps. Compartments are capped at 14
+  rows with a "+N more" line, so a 300-member class cannot dwarf the diagram.
+- **Edge routing is svelte-flow's, not elk's.** We take elk's node *placement*
+  and let a `smoothstep` path connect the boxes. Consuming elk's `sections`
+  would mean re-projecting bend points through svelte-flow's viewport
+  transform, for a picture that orthogonal smoothstep routing over a layered
+  placement already approximates. Which pair of handles an edge uses is chosen
+  from the final geometry (`chooseHandles`), so a same-layer edge goes out of
+  the sides instead of looping around the box.
+- **Layout is async, and says so.** A `laying out…` pill and a top-bar badge
+  cover the window between "the model is on screen" and "elk has answered".
+- **Re-runs on every model.** A new `model` message puts the graph on the
+  *previous* layout's positions immediately and then re-plans, so nothing
+  flashes at the origin.
+- **Expansion is incremental.** `features/canvas-interaction.feature` asks that
+  "existing nodes keep their positions". They are held *exactly* where they are
+  and only the newcomers go through elk, as their own small graph, translated
+  into free space to the right of everything on screen. The honest trade-off:
+  the combined picture is not a globally optimal layered drawing, because a
+  globally optimal one would move every node — which is the thing the scenario
+  forbids. Collapsing a node does **not** re-run layout: it only ever makes the
+  box smaller, and the layout it sits in was computed for the larger one.
+- **Fallback.** If the worker cannot start at all, the canvas falls back to card
+  09's deterministic grid and the top bar says so, rather than rendering
+  nothing.
+
+### UML nodes
+
+`EntityNode.svelte` is a proper class box: a UML stereotype (`«interface»`,
+`«enumeration»`, `«struct»`, `«trait»`; a bare box *is* a class), an italic name
+for interfaces, a compartment rule, and one row per member with a visibility
+glyph (`+ − # ~`, and *nothing* for `unknown` — never guess `public`), a
+member-kind glyph, the name, and the server's `detail` text. Static members are
+underlined and abstract ones italic, per UML. Enum members are ordinary members
+of kind `enumMember` and list the same way.
+
+> **Not in the IR:** there is no entity-level `isAbstract`. `UmlMember` has one;
+> `UmlEntity` does not. Abstract *classes* therefore render like concrete ones.
+> Adding the flag is an IR change and needs its own decision.
+
+Per-node collapse is in the header chevron, and the collapsed set is persisted
+through `stateChanged`/`getState` as `collapsedEntityIds` — the *exceptions* are
+stored, so an entity that arrives in a later model is expanded by default.
+
+A partial entity is badged, and the badge's tooltip names each incomplete axis
+in its own sentence (`partialReasons()` in `graph.ts`) rather than saying
+"partial" twice.
+
+### UML edges
+
+| relationship | head | line |
+| --- | --- | --- |
+| inheritance | hollow triangle | solid |
+| implementation | hollow triangle | dashed |
+| association | open arrow | solid |
+| dependency | open arrow | dashed |
+
+The heads are two SVG markers defined in `components/UmlMarkers.svelte`; the
+dashes come from `edgeStyle()`. Two traps live here, both found by the headless
+check and both now asserted:
+
+1. **`markerEnd` on a svelte-flow `Edge` is a bare id, not `url(#id)`** — the
+   library wraps it for you. Passing the wrapped form yields
+   `url('#url(#uml-triangle)')`: valid syntax, no arrowhead, no error.
+2. **A marker's contents resolve CSS variables against the marker's own place in
+   the DOM**, not against the path that references it. The markers `<svg>` is a
+   sibling of `.svelte-flow`, so `--xy-edge-stroke` is out of scope there; the
+   stroke needs a `:root`-level fallback or every arrowhead silently vanishes
+   while the `<marker>` element still exists.
+
+**Labels are on demand.** `components/UmlEdge.svelte` draws the relationship
+word on hover or selection only. A thirty-type diagram has eighty edges, and
+eighty always-on "implements"/"uses" labels bury the picture they annotate —
+while UML already encodes the kind in the arrowhead and the line.
+
+### External stubs
+
+A `UmlRelationship` endpoint may point outside `model.entities`; card 09 dropped
+those edges. They are now drawn: the missing endpoint becomes a **ghost node**
+with a dashed border and an `«external»` stereotype, matching the PlantUML
+emitter's `<<external>>` convention. Its id is still a well-formed
+`<uri>#<qualifiedName>`, so it can be clicked through to its file *and* expanded
+— which is how a user grows the diagram outwards, one file at a time. Only an
+endpoint whose id cannot be parsed at all is still dropped, and the top bar
+counts both.
+
+### Interactions
+
+| Gesture | Effect |
+| --- | --- |
+| pan / zoom | svelte-flow; viewport persisted |
+| click a node header | `revealLocation` at the type's declaration |
+| click a member row | `revealLocation` at *that member's* line |
+| chevron | collapse/expand the members compartment; persisted |
+| `＋` on a node or a ghost | `expandEntity` → host harvests + merges → new model |
+| hover/select an edge | shows the relationship word |
+
+Node components reach these through a Svelte context (`actions.ts`) rather than
+through `node.data`: svelte-flow instantiates node components itself, and
+keeping callbacks out of `data` is what keeps `data` the plain, serialisable
+record `graph.ts` tests against. Every handler calls `stopPropagation`, or
+clicking "collapse" would also fire "go to source".
+
+### Still open
+
+- **`lsp-uml.defaultRenderer`.** `features/render-targets.feature`'s "Default
+  render target is a user setting" scenario is still `@proposed`, and
+  `lsp-uml.generateClassDiagram` still opens the PlantUML preview
+  unconditionally. Card 10 removes the *reason* it was blocked — the canvas is
+  now a peer of the preview rather than a scaffold — but wiring the setting is
+  its own piece of work.
+- **Entity-level `isAbstract`** in the IR (see above).
+- **Removing a node from the canvas** — `features/canvas-interaction.feature`'s
+  last scenario, still `@proposed`.
+- **Canvas-backed live-update sessions.** The canvas is not session-backed:
+  card 08's target adapter (`src/app/diagramSession.ts`) covers the PlantUML
+  preview only. `CanvasPanel.update(model)` is the seam a canvas target would
+  drive, and `expandEntity` already exercises it.
+
 ## Testing
+
+The split, and why it is where it is: the extension host can see that a webview
+tab exists but not what is inside it, so a test-electron suite can only prove
+the wiring. Everything the renderer actually *draws* is asserted where it can be
+asserted properly.
 
 | Layer | Covered by |
 | --- | --- |
 | protocol guards, both directions | `src/canvasBridge/protocol.test.ts` (vitest) |
-| CSP + document shell | `src/canvas/html.test.ts` (vitest) |
-| webview bridge, reducer, model→graph | `webview/canvas/src/*.test.ts` (vitest) |
+| CSP + document shell, including `worker-src` | `src/canvas/html.test.ts` (vitest) |
+| webview bridge and persistence | `webview/canvas/src/bridge.test.ts` (vitest) |
+| IR → nodes/edges, ghost nodes, sizing, layout planning | `webview/canvas/src/graph.test.ts` (vitest) |
+| layout phase, collapse, position pinning | `webview/canvas/src/state.test.ts` (vitest) |
 | command wiring, panel opens, assets ship | `src/test/integration/canvas.test.ts` (test-electron) |
+| elk worker ships, host-side expand + merge | `src/test/integration/canvasRender.test.ts` (test-electron, `canvasrender` prefix) |
+| rendered compartments, arrowheads, member clicks, elk in a real worker | a headless-Chromium harness (below) |
+
+**The headless harness is a scratch tool, not a committed suite.** It needs
+Playwright and a browser download — a heavy dependency for a repo whose CI story
+is `npm test` plus `@vscode/test-electron`. It serves the real
+`out/media/canvas/*` over HTTP behind the real CSP from `src/canvas/html.ts`,
+stubs `acquireVsCodeApi`, posts a corpus-shaped `UmlModel`, and drives the
+resulting DOM. It is the only layer that could have caught either of the two
+marker traps described above, so build one when touching edges, markers, or the
+worker.
 
 Svelte **components are not unit-tested**. Every behaviour worth asserting was
 deliberately pushed out of the components into `bridge.ts`, `state.ts` and
@@ -213,27 +423,3 @@ Lint and typecheck coverage of `webview/`, and why they differ:
   and the host is CommonJS-on-Node; one config cannot honestly be both) and then
   `svelte-check` against `webview/canvas/tsconfig.json`, which *does* read
   `.svelte` files, in strict mode, at `--threshold error`.
-
-## What card 10 inherits, and adds
-
-Card 09 stops at a scaffold that boots, receives a real model, and clicks
-through to source. Everything below is card 10's
-(`boards/project-backlog/10-canvas-renderer-ir.md`):
-
-- **Auto-layout.** `gridPosition()` in `webview/canvas/src/graph.ts` is a
-  placeholder square grid. Replace it with elkjs `layered` in a web worker
-  (decision 06) — and add `worker-src` to the CSP when you do.
-- **Real UML nodes.** `EntityNode.svelte` shows a name, a kind badge and a member
-  count. Card 10 gives it compartments, members with visibility markers, and
-  expand/collapse.
-- **Real edges.** Edges are default bezier edges with a word for a label; UML
-  arrowheads (hollow triangle for inheritance, dashed for implementation) are
-  card 10's.
-- **On-demand expansion.** "Expand Related Types" needs a fourth outbound
-  message and a host handler that re-harvests and merges.
-- **`lsp-uml.defaultRenderer`.** `features/render-targets.feature`'s
-  "Default render target is a user setting" scenario stays **`@proposed`** for
-  now, and `lsp-uml.generateClassDiagram` still opens the PlantUML preview
-  unconditionally. The setting only makes sense once the canvas is a peer of the
-  preview rather than a scaffold; wiring it now would let a user set
-  `defaultRenderer: canvas` and get a worse diagram than the default.

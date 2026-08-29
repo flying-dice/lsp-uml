@@ -33,9 +33,3 @@ Feature: Export a generated diagram
     Given the diagram is open on the interactive canvas with my custom node positions
     When I choose "Export Diagram" and select the "SVG" format
     Then the exported image preserves the canvas layout as displayed
-
-  @proposed
-  Scenario: Copy Mermaid source
-    When I choose "Copy Mermaid Source"
-    Then the clipboard contains a Mermaid class-diagram rendering of the same model
-    # Mermaid emission is under research (boards/project-backlog/15) — fidelity limits unknown

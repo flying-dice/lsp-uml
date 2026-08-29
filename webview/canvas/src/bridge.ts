@@ -19,6 +19,7 @@ import type {
   CanvasPersistedState,
 } from '../../../src/canvasBridge/protocol';
 import {
+  expandEntityMessage,
   isCanvasInbound,
   readyMessage,
   revealLocationMessage,
@@ -47,6 +48,13 @@ export interface CanvasBridge {
   /** Ask the host to open a source location in the editor. */
   revealLocation(location: SourceLocation): void;
   /**
+   * Ask the host to harvest this entity's file and merge the result into the
+   * model — features/canvas-interaction.feature's "Pull in related types on
+   * demand". The answer arrives as an ordinary `model` message at a new
+   * revision, so nothing here has to wait for it.
+   */
+  expandEntity(entityId: string): void;
+  /**
    * Persist a state patch through `setState` and mirror it to the host. The
    * merge is shallow and drops `undefined` values, so
    * `persist({ selectedEntityId: undefined })` clears the selection.
@@ -72,6 +80,10 @@ export function createBridge(api: VsCodeApi): CanvasBridge {
 
     revealLocation(location: SourceLocation): void {
       api.postMessage(revealLocationMessage(location));
+    },
+
+    expandEntity(entityId: string): void {
+      api.postMessage(expandEntityMessage(entityId));
     },
 
     persist(patch: Partial<CanvasPersistedState>): CanvasPersistedState {
@@ -103,7 +115,11 @@ function restoreState(api: VsCodeApi): CanvasPersistedState {
     return {};
   }
   const candidate = raw as Record<string, unknown>;
-  const restored: { viewport?: CanvasPersistedState['viewport']; selectedEntityId?: string } = {};
+  const restored: {
+    viewport?: CanvasPersistedState['viewport'];
+    selectedEntityId?: string;
+    collapsedEntityIds?: readonly string[];
+  } = {};
 
   const viewport = candidate.viewport;
   if (
@@ -117,6 +133,10 @@ function restoreState(api: VsCodeApi): CanvasPersistedState {
   }
   if (typeof candidate.selectedEntityId === 'string') {
     restored.selectedEntityId = candidate.selectedEntityId;
+  }
+  const collapsed = candidate.collapsedEntityIds;
+  if (Array.isArray(collapsed) && collapsed.every((id) => typeof id === 'string')) {
+    restored.collapsedEntityIds = collapsed as readonly string[];
   }
   return restored;
 }

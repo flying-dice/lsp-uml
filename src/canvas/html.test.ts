@@ -28,13 +28,25 @@ describe('renderCanvasHtml — content security policy', () => {
     expect(policy).toContain('style-src vscode-resource://abc &#39;unsafe-inline&#39;');
   });
 
-  it('admits only the nonce as a script source — the bundle is self-contained', () => {
+  it('admits the nonce plus the webview origin as script sources', () => {
     const policy = csp(html());
-    expect(policy).toContain('script-src &#39;nonce-NONCE123&#39;');
-    // Unlike the PlantUML preview there are no dynamic imports and no WASM, so
-    // neither the cspSource nor 'wasm-unsafe-eval' belongs in script-src.
-    expect(policy).not.toMatch(/script-src[^;]*vscode-resource/);
+    expect(policy).toContain('script-src &#39;nonce-NONCE123&#39; vscode-resource://abc');
+    // <cspSource> in script-src arrived with card 10 and pays for exactly one
+    // thing: the blob: shim worker `importScripts()`-ing elk-worker.js, which
+    // CSP governs through the *document's* script-src
+    // (decisions/09-canvas-elk-worker-loading.md). Still no WASM here, unlike
+    // the PlantUML preview.
     expect(policy).not.toContain('wasm-unsafe-eval');
+  });
+
+  it('opens worker-src for the elk layout worker, and only for it', () => {
+    const policy = csp(html());
+    expect(policy).toContain('worker-src vscode-resource://abc blob:');
+    // `blob:` is scoped to worker-src. A blob: script or style source would be
+    // a genuinely different (and much worse) posture.
+    expect(policy).not.toMatch(/script-src[^;]*blob:/);
+    expect(policy).not.toMatch(/style-src[^;]*blob:/);
+    expect(policy).not.toMatch(/img-src[^;]*blob:/);
   });
 
   it('never reaches the network: no connect-src, no remote origin anywhere', () => {
@@ -42,10 +54,6 @@ describe('renderCanvasHtml — content security policy', () => {
     expect(policy).not.toContain('connect-src');
     expect(policy).not.toMatch(/https?:\/\/(?!file\+)/);
     expect(policy).not.toContain('*');
-  });
-
-  it('does not yet open worker-src — card 10 adds it with elkjs', () => {
-    expect(csp(html())).not.toContain('worker-src');
   });
 });
 

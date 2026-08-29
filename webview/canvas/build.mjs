@@ -15,7 +15,7 @@
  * that, is already this repo's bundler (esbuild.mjs), already has the watch
  * story, and `esbuild-svelte` peers cleanly with everything installed.
  *
- * ## Two passes, two files
+ * ## Three passes, three files
  *
  * 1. **Tailwind** (`@tailwindcss/cli`) compiles `src/app.css` — which imports
  *    Tailwind v4, svelte-flow's stylesheet, and our VS Code theme-variable
@@ -24,6 +24,13 @@
  *    in `src/app.css`.
  * 2. **esbuild + esbuild-svelte** bundles `src/main.ts` into
  *    `out/media/canvas/canvas.js` as one ES module.
+ * 3. **A copy** of elkjs's own `elk-worker.min.js` to
+ *    `out/media/canvas/elk-worker.js` (decisions/06, decisions/09). It is not
+ *    bundled, for the same reason the PlantUML engine is not: it is already a
+ *    finished, self-contained browser script, and `elkjs/lib/elk-api.js` — the
+ *    ~10 KB half that *is* bundled into canvas.js — already speaks its
+ *    protocol. Keeping it out of canvas.js is what stops every canvas open from
+ *    paying 1.4 MB for a layout that may never run.
  *
  * The output is deliberately *self-contained*: `format: 'esm'`, no code
  * splitting, no dynamic imports, no `manifest.json` to resolve at run time.
@@ -45,7 +52,7 @@
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { dirname, join, resolve } from 'node:path';
-import { mkdir } from 'node:fs/promises';
+import { copyFile, mkdir } from 'node:fs/promises';
 
 import { context } from 'esbuild';
 import esbuildSvelte from 'esbuild-svelte';
@@ -66,7 +73,26 @@ const tailwindCli = join(repoRoot, 'node_modules', '@tailwindcss', 'cli', 'dist'
  */
 export async function buildCanvas({ watch = false, production = false } = {}) {
   await mkdir(outDir, { recursive: true });
-  await Promise.all([buildStyles({ watch, production }), buildScript({ watch, production })]);
+  await Promise.all([
+    buildStyles({ watch, production }),
+    buildScript({ watch, production }),
+    copyElkWorker(),
+  ]);
+}
+
+/**
+ * elkjs's prebuilt web worker, verbatim (decisions/09-canvas-elk-worker-loading).
+ * Renamed on the way so the webview asks for one stable filename regardless of
+ * which elkjs build we take it from; `elkClient.ts` resolves it relative to
+ * `canvas.js` through `import.meta.url`.
+ *
+ * There is nothing to watch: it changes only when the pinned elkjs version does.
+ */
+function copyElkWorker() {
+  return copyFile(
+    join(repoRoot, 'node_modules', 'elkjs', 'lib', 'elk-worker.min.js'),
+    join(outDir, 'elk-worker.js'),
+  );
 }
 
 function buildStyles({ watch, production }) {

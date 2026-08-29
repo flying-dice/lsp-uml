@@ -26,6 +26,24 @@ export interface CanvasHtmlParams {
  * — the two render targets are interchangeable delivery adapters, and
  * features/render-targets.feature expects to be able to swap between them.
  */
+/**
+ * The host-side reactions the panel cannot decide for itself.
+ *
+ * Only one so far, and it exists because of a boundary: the canvas asking to
+ * "Expand Related Types" means *harvesting*, and a webview panel is a delivery
+ * adapter that must not reach for the `SymbolSource` port (or, worse, a
+ * provider command). So the panel forwards the request and the composition root
+ * points it at the use case in `src/app/canvasCommand.ts`, which owns the port.
+ */
+export interface CanvasPanelHandlers {
+  /**
+   * The webview asked for `entityId`'s neighbourhood. Fire-and-forget: the
+   * enlarged model comes back through {@link CanvasPanel.update} at a new
+   * revision, like any other model.
+   */
+  readonly onExpandEntity?: (entityId: string) => void;
+}
+
 export interface CanvasPanel {
   /**
    * Create the panel if needed, reveal it beside the editor, retitle it and
