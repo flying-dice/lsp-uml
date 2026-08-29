@@ -40,3 +40,37 @@ export {
   mergeModels,
   parseEntityId,
 } from './model';
+
+/**
+ * The call graph — the sequence-diagram IR
+ * (decisions/08-sequence-call-model.md). A sibling of `UmlModel`, deliberately
+ * not folded into it: a message list is ordered and keeps duplicates, which are
+ * exactly the invariants `mergeModels` breaks.
+ */
+export type {
+  Call,
+  CallGraph,
+  CallGraphMeta,
+  CallMarker,
+  CallNode,
+  CallNodeId,
+  CallParticipant,
+  CreateCallGraphInput,
+  ParticipantId,
+  ParticipantKind,
+} from './callGraph';
+
+export {
+  callsFrom,
+  createCallGraph,
+  findCallNode,
+  findParticipant,
+  isExternalParticipantId,
+  makeCallNodeId,
+  makeExternalParticipantId,
+  makeParticipantId,
+  participantOf,
+  participantsInFirstUseOrder,
+  qualifiedCallName,
+  withoutExternals,
+} from './callGraph';

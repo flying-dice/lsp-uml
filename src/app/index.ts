@@ -8,3 +8,13 @@
 
 export type { ClassDiagramCommand, ClassDiagramDeps, GeneratedDiagram } from './classDiagramCommand';
 export { createClassDiagramCommand } from './classDiagramCommand';
+
+export type { CanvasCommand, CanvasCommandDeps, OpenedCanvas } from './canvasCommand';
+export { createCanvasCommand } from './canvasCommand';
+
+export type {
+  GeneratedSequenceDiagram,
+  SequenceDiagramCommand,
+  SequenceDiagramDeps,
+} from './sequenceDiagramCommand';
+export { createSequenceDiagramCommand } from './sequenceDiagramCommand';

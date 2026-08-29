@@ -1,0 +1,100 @@
+/*
+ * The canvas stylesheet, compiled by `@tailwindcss/cli` (webview/canvas/build.mjs)
+ * into out/media/canvas/canvas.css.
+ *
+ * ## Layer order
+ *
+ * svelte-flow's stylesheet is imported into its own `xyflow` layer, declared
+ * *before* Tailwind's layers so that any Tailwind utility we put on a
+ * `.svelte-flow__*` element wins. Unlayered CSS beats every layer in the
+ * cascade, so importing it plainly would let svelte-flow's defaults override
+ * our theme classes.
+ *
+ * ## Theming (decision 04, docs/05-research-rendering.md §B.3)
+ *
+ * VS Code injects a large set of `--vscode-*` custom properties into every
+ * webview and rewrites them live when the colour theme changes. Mapping the
+ * shadcn token names onto those variables inside `@theme` is what makes the
+ * canvas follow the editor theme with no JS and no reload — which is exactly
+ * what features/canvas-interaction.feature's "Canvas follows the VS Code theme"
+ * scenario asks for. Every mapping carries a literal fallback so the page is
+ * still legible if it is ever rendered outside a webview.
+ *
+ * Automatic source detection is switched off (`source(none)`) and replaced with
+ * one explicit `@source`: the default scan walks up to the git root and would
+ * pull class-like strings out of `corpus/`, `docs/` and the boards.
+ */
+
+@layer xyflow, theme, base, components, utilities;
+
+@import '@xyflow/svelte/dist/style.css' layer(xyflow);
+@import 'tailwindcss' source(none);
+
+@source './**/*.{svelte,ts}';
+
+@theme {
+  --color-background: var(--vscode-editor-background, #1e1e1e);
+  --color-foreground: var(--vscode-editor-foreground, #cccccc);
+  --color-muted: var(--vscode-editorWidget-background, #252526);
+  --color-muted-foreground: var(--vscode-descriptionForeground, #9d9d9d);
+  --color-card: var(--vscode-editorWidget-background, #252526);
+  --color-card-foreground: var(--vscode-editor-foreground, #cccccc);
+  --color-border: var(--vscode-editorWidget-border, #454545);
+  --color-accent: var(--vscode-textLink-foreground, #3794ff);
+  --color-accent-foreground: var(--vscode-button-foreground, #ffffff);
+  --color-primary: var(--vscode-button-background, #0e639c);
+  --color-primary-foreground: var(--vscode-button-foreground, #ffffff);
+  --color-secondary: var(--vscode-button-secondaryBackground, #3a3d41);
+  --color-secondary-foreground: var(--vscode-button-secondaryForeground, #cccccc);
+  --color-ring: var(--vscode-focusBorder, #007fd4);
+  --color-warning: var(--vscode-editorWarning-foreground, #cca700);
+
+  --font-sans: var(--vscode-font-family, system-ui, sans-serif);
+  --font-mono: var(--vscode-editor-font-family, ui-monospace, monospace);
+
+  --radius-vscode: 4px;
+}
+
+@layer base {
+  html,
+  body {
+    height: 100%;
+  }
+
+  body {
+    margin: 0;
+    background-color: var(--color-background);
+    color: var(--color-foreground);
+    font-family: var(--font-sans);
+    font-size: var(--vscode-font-size, 13px);
+    overflow: hidden;
+  }
+
+  #canvas-root {
+    height: 100vh;
+    display: flex;
+    flex-direction: column;
+  }
+}
+
+@layer components {
+  /*
+   * svelte-flow paints its own background/edge colours from CSS variables of
+   * its own; pointing them at the VS Code palette keeps the graph itself inside
+   * the theme rather than only the chrome around it.
+   */
+  .svelte-flow {
+    --xy-background-color: var(--color-background);
+    --xy-edge-stroke: var(--color-muted-foreground);
+    --xy-edge-stroke-selected: var(--color-accent);
+    --xy-edge-label-background-color: var(--color-muted);
+    --xy-edge-label-color: var(--color-foreground);
+    --xy-controls-button-background-color: var(--color-muted);
+    --xy-controls-button-background-color-hover: var(--color-secondary);
+    --xy-controls-button-color: var(--color-foreground);
+    --xy-controls-button-border-color: var(--color-border);
+    --xy-attribution-background-color: transparent;
+    --xy-selection-background-color: color-mix(in srgb, var(--color-accent) 12%, transparent);
+    --xy-selection-border: 1px dashed var(--color-accent);
+  }
+}

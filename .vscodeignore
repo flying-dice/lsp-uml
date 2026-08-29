@@ -2,6 +2,8 @@
 .vscode-test/**
 .github/**
 src/**
+# The canvas webview's *source*. Its build output (out/media/canvas/) ships.
+webview/**
 out/test/**
 out/**/*.map
 node_modules/**

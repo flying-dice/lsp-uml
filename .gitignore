@@ -4,3 +4,14 @@ out/
 .vscode-test/
 .DS_Store
 coverage/
+
+# Build output the language servers create inside the fixtures while
+# `npm run test:matrix` runs: jdtls compiles corpus/java, and rust-analyzer
+# runs `cargo metadata` over corpus/rust. docs/06-test-corpus.md keeps the
+# corpus to fixtures only — no build output, no lockfiles — so these never get
+# committed even though a matrix run regenerates them locally.
+corpus/*/target/
+corpus/rust/Cargo.lock
+# …and the empty workspace-settings file VS Code drops into each root of the
+# generated multi-root matrix workspace.
+corpus/*/.vscode/

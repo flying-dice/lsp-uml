@@ -6,9 +6,9 @@ A VS Code extension that harvests information from the **active language server*
 
 ## Project state
 
-**Implementation phase (green-lit 2026-08-30, targeting v0.1.0, TypeScript-first).** The scaffolding gate (`boards/project-backlog/03-scaffold-extension-workspace.md`) is lifted. The repo root *is* the extension package: `npm run build | watch | typecheck | lint | test | test:integration`. Real code lives in `src/extension.ts` (composition root), `src/ir/` (the UML IR — see `docs/07-ir-reference.md`), `src/harvest/`, and `src/render/plantuml/`. `webview/` is still planned, not real.
+**Implementation phase (green-lit 2026-08-30, targeting v0.1.0, TypeScript-first).** The scaffolding gate (`boards/project-backlog/03-scaffold-extension-workspace.md`) is lifted. The repo root *is* the extension package: `npm run build | watch | typecheck | lint | test | test:integration | test:matrix`. Real code lives in `src/extension.ts` (composition root), `src/ir/` (the UML IR — see `docs/07-ir-reference.md`), `src/harvest/`, and `src/render/plantuml/`. `webview/canvas/` is the Svelte + svelte-flow canvas app (card 09 scaffold — see `docs/11-canvas-architecture.md`), built by `npm run build` alongside the extension and talking to the host only through `src/canvasBridge/`.
 
-**Carve-out (product-owner approved, 2026-08-29):** `corpus/` holds per-language test fixture projects (mirrored library-lending domain — see `docs/06-test-corpus.md`). It is test *data* for validating language servers, exempt from the no-bootstrapping gate. Never add a per-language parser — where a language server exposes less, diagrams show less (zero-parser rule).
+**Carve-out (product-owner approved, 2026-08-29):** `corpus/` holds per-language test fixture projects (mirrored library-lending domain — see `docs/06-test-corpus.md`). It is test *data* for validating language servers, exempt from the no-bootstrapping gate. Never add a per-language parser — where a language server exposes less, diagrams show less (zero-parser rule). What each server actually yields from those fixtures is measured by `npm run test:matrix` and published in `docs/10-language-matrix.md`.
 
 ## How work happens
 

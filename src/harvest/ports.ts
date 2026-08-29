@@ -25,7 +25,7 @@
  *   "still empty is degraded, not failed", expressed as a type.
  */
 
-import type { HarvestScope, UmlModel } from '../ir';
+import type { CallGraph, HarvestScope, Position, SourceLocation, UmlModel } from '../ir';
 
 /**
  * The one thing we need from a cancellation token. `vscode.CancellationToken`
@@ -101,4 +101,92 @@ export interface SymbolSource {
    * same files harvested one at a time cannot.
    */
   harvestScope(scope: HarvestScope, options?: HarvestOptions): Promise<UmlModel>;
+}
+
+// ---------------------------------------------------------------------------
+// The `CallGraphSource` port (decisions/08-sequence-call-model.md)
+// ---------------------------------------------------------------------------
+
+/**
+ * A second port, deliberately not a third method on {@link SymbolSource}.
+ *
+ * `SymbolSource`'s contract is "give me a `UmlModel`". A method returning a
+ * `CallGraph` would make it two ports wearing one name, and the class-diagram
+ * use case would depend on a capability it never exercises. Decision 08 records
+ * the reasoning; the practical consequence is that `SymbolSource`'s surface is
+ * unchanged and its adapter did not have to be touched.
+ *
+ * The failure policy is the same, and for the same reason: a server with no
+ * call-hierarchy provider is *degraded*, not broken. It yields
+ * {@link CallGraphOutcome} with `status: 'unsupported'` — never a rejection.
+ */
+
+/** The callable a sequence diagram is about. */
+export interface ResolvedCallable {
+  /** The callable's own name, e.g. `checkout`. */
+  readonly name: string;
+  /** Its container, e.g. `LendingService`; absent for a free function. */
+  readonly containerName?: string;
+  /** `LendingService.checkout`, or just `checkout` when there is no container. */
+  readonly qualifiedName: string;
+  /** The identifier's range — where provider commands must be aimed. */
+  readonly location: SourceLocation;
+}
+
+export interface CallGraphOptions {
+  readonly cancellation?: CancellationLike;
+  readonly onProgress?: (progress: HarvestProgress) => void;
+  /**
+   * How many levels of outgoing calls to expand. Depth 1 is "the calls this
+   * method makes"; calls at `maxDepth` are kept but marked truncated, because a
+   * silent stop would read as "this callee makes no calls". Clamped to 1..10.
+   */
+  readonly maxDepth?: number;
+  /**
+   * Keep callees outside the workspace (`lib.es5.d.ts`, `node_modules`, the
+   * standard library) as flagged external participants. Default `false`: a
+   * diagram of `Date.setDate` and `Array.push` buries the collaboration the user
+   * asked about.
+   */
+  readonly includeExternal?: boolean;
+  /** Provider calls in flight while expanding one level. Default 4. */
+  readonly maxConcurrency?: number;
+  /**
+   * Upper bound on messages. Exceeding it stops the walk and records why, rather
+   * than rendering a diagram no one can read. Default 300.
+   */
+  readonly maxCalls?: number;
+}
+
+/**
+ * Why a request for a sequence diagram did or did not produce one. Three
+ * outcomes because the UI owes the user three different sentences:
+ *
+ * - `'ok'` — a graph, possibly empty (a leaf function calls nothing) and
+ *   possibly with notes.
+ * - `'no-callable'` — the cursor is not inside a function or method. Nothing is
+ *   wrong; the user pointed at the wrong thing.
+ * - `'unsupported'` — the callable was found, but the active language server
+ *   returned no call-hierarchy item for it. This is
+ *   features/graceful-degradation.feature's case and must be *said*, not shown
+ *   as an empty diagram.
+ */
+export type CallGraphOutcome =
+  | { readonly status: 'ok'; readonly callable: ResolvedCallable; readonly graph: CallGraph }
+  | { readonly status: 'no-callable' }
+  | { readonly status: 'unsupported'; readonly callable: ResolvedCallable };
+
+export interface CallGraphSource {
+  /**
+   * Walk outgoing calls from the callable at `position`, depth-limited.
+   *
+   * Always resolves. `position` is a cursor, not necessarily an identifier: the
+   * implementation resolves the *enclosing* callable from the document's own
+   * symbols, so clicking anywhere in a method body works.
+   */
+  harvestCallGraph(
+    uri: string,
+    position: Position,
+    options?: CallGraphOptions,
+  ): Promise<CallGraphOutcome>;
 }

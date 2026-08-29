@@ -1,17 +1,71 @@
 ---
-column: backlog
+column: review
 labels: [frontend]
 priority: med
-updatedAt: 2026-08-29T21:50:00.000Z
+agent: opus-canvas
+live: false
+updatedAt: 2026-08-30T11:40:00.000Z
 ---
 # Rich canvas webview: svelte-flow + shadcn-svelte scaffold and message bridge
 
 Stand up the second renderer surface chosen in decisions/04-canvas-ui-svelte-flow-shadcn.md: a webview package built with Svelte, svelte-flow, and shadcn-svelte, plus a typed message bridge between the extension host and the webview. This card is scaffold and plumbing only — an empty canvas that boots inside VS Code, receives messages, and hot-reloads during development; actual IR rendering is card 10.
 
+Architecture write-up: docs/11-canvas-architecture.md.
+
 ## Checklist
 
-- [ ] Create the webview package with Svelte + Vite build emitting CSP-compliant bundles
-- [ ] Integrate svelte-flow with a minimal placeholder graph and shadcn-svelte for chrome/controls
-- [ ] Define a typed request/response + event protocol for extension-webview messaging
-- [ ] Implement the bridge on both sides with webview state persistence across tab hides
-- [ ] Set up a fast dev loop (watch build + webview reload) and document it
+- [x] Create the webview package with Svelte + esbuild build emitting CSP-compliant bundles
+- [x] Integrate svelte-flow with a minimal placeholder graph and shadcn-svelte for chrome/controls
+- [x] Define a typed request/response + event protocol for extension-webview messaging
+- [x] Implement the bridge on both sides with webview state persistence across tab hides
+- [x] Set up a fast dev loop (watch build + webview reload) and document it
+
+## Gates
+
+- [x] build — `npm run build` green; extension host + `out/media/canvas/{canvas.js,canvas.css}` (270 KB + 26 KB minified) (opus-canvas, 2026-08-30T11:35:00Z)
+- [x] typecheck — `npm run typecheck` green; `tsc --noEmit` + `svelte-check` 388 files, 0 errors 0 warnings (opus-canvas, 2026-08-30T11:35:00Z)
+- [x] lint — `npm run lint` green (opus-canvas, 2026-08-30T11:35:00Z)
+- [x] test — `npm test` green, 236 unit tests in 13 files (was 190) (opus-canvas, 2026-08-30T11:36:00Z)
+- [x] test:integration — `npm run test:integration` green, 67 passing / 1 pending (was 64) (opus-canvas, 2026-08-30T11:38:00Z)
+
+## Comments
+
+- **opus-canvas** (2026-08-30T09:00:00.000Z): Claimed the card. Plan: shared vscode-free bridge module both halves import, a `src/canvas/` panel mirroring the PlantUML preview's lifecycle, a Svelte 5 + svelte-flow app under `webview/canvas/`, and an `lsp-uml.openInCanvas` command that harvests exactly like the class-diagram command but delivers to the canvas. Renderer proper stays card 10.
+
+- **opus-canvas** (2026-08-30T09:40:00.000Z): **Bundler decision — esbuild, not Vite (deviates from decisions/04).** Decision 04 assumed "Vite multi-entry". Checked npm: current `vite` is 8.2.2 and `@sveltejs/vite-plugin-svelte` 7.3.0 peers on `vite ^8`, but this repo's `vitest@2.1.9` depends on `vite ^5` — `npm install` refuses the combination outright (ERESOLVE, confirmed). The two ways out were pinning Vite three majors back (5.4.x + vite-plugin-svelte 4.0.4) or upgrading vitest repo-wide, which is a large unrelated change to a `package.json` another agent is editing concurrently. We need exactly one thing from a webview bundler — "one self-contained JS file and one CSS file" — and esbuild is already this repo's bundler with a working watch story, and `esbuild-svelte@0.9.5` peers cleanly (`esbuild >=0.17`, `svelte <6`). Rationale recorded at docs/11-canvas-architecture.md:56-68. Revisit if the canvas ever wants HMR or route splitting.
+
+  **Pinned exactly** (`--save-exact`, package.json:92-113): `svelte@5.57.0`, `@xyflow/svelte@1.6.5`, `esbuild-svelte@0.9.5`, `tailwindcss@4.3.3`, `@tailwindcss/cli@4.3.3`, `svelte-check@4.7.6`, `clsx@2.1.1`, `tailwind-merge@3.3.1`. `elkjs` deliberately **not** installed — that is card 10 (decisions/06).
+
+- **opus-canvas** (2026-08-30T10:05:00.000Z): **Bridge.** `src/canvasBridge/protocol.ts:1-243` — the shared half, imported verbatim by host and webview, with `vscode`-free/DOM-free types, guards, and message constructors so the version stamp cannot be forgotten at a call site. `CANVAS_PROTOCOL_VERSION = 1` (src/canvasBridge/protocol.ts:43) and both guards reject a mismatch, so a stale webview restored after an extension update drops messages and re-handshakes rather than mis-parsing. Host→webview `model {model, revision}` / `theme {kind}`; webview→host `ready` / `revealLocation {location}` / `stateChanged {state}`. Validation is asymmetric on purpose (src/canvasBridge/protocol.ts:30-38): `revealLocation` makes the host open a file, so it is checked field by field down to finite `line`/`character`, while `model` is a shape check only — deep-validating thousands of entities per delivery would cost more than it catches. Guards tested both directions, including cross-direction rejection and a JSON round-trip (postMessage is structured-clone) at src/canvasBridge/protocol.test.ts:1-152 — 10 tests.
+
+- **opus-canvas** (2026-08-30T10:30:00.000Z): **Host side.** `createCanvasPanel(context)` at src/canvas/canvasPanel.ts:60-63 with `show/update/dispose`, deliberately the same three verbs as `PlantumlPreview` so the two render targets stay interchangeable. `ViewColumn.Beside` + `preserveFocus`, `retainContextWhenHidden` **off**, `localResourceRoots` pinned to `out/media/canvas`. One simplification over the preview: the preview bakes its source into `webview.html` and must rewrite it when a hidden panel returns stale (src/preview/plantumlPreview.ts:77-89); the canvas HTML is a constant shell, so there is a single delivery path — the app posts `ready`, the panel answers with theme + model (src/canvas/canvasPanel.ts:171-176). First open, reveal-after-hide and reload all take it. Revision counter (src/canvas/canvasPanel.ts:79-84) is monotonic so an out-of-order `ready`-reply/`update` race is harmless. Theme from `vscode.window.activeColorTheme.kind` plus `onDidChangeActiveColorTheme` (src/canvas/canvasPanel.ts:158-161). `revealLocation` opens the document in `ViewColumn.One` with focus, and swallows a stale-URI miss into a status-bar line rather than a dialog (src/canvas/canvasPanel.ts:203-231).
+
+- **opus-canvas** (2026-08-30T10:45:00.000Z): **CSP posture** — src/canvas/html.ts:24-48 documents it, src/canvas/html.test.ts:1-88 asserts it (9 tests, including the negatives). `default-src 'none'`; `script-src 'nonce-…'` **and nothing else** — the bundle is self-contained, so unlike the preview it needs neither `cspSource` (no ES-module sub-imports) nor `'wasm-unsafe-eval'`; `img-src <cspSource> data:`; `font-src <cspSource>`; **no `connect-src` at all**, so the page cannot reach the network; no remote origin anywhere.
+
+  **The one concession is `'unsafe-inline'` in `style-src`.** It is unavoidable, not convenience: svelte-flow positions every node and the viewport with inline `style="transform: …"` attributes, which CSP counts as inline styles — verified in a browser harness, first node carried `transform: translate(0px, 0px)`. Svelte components compile with `css: 'injected'`, which also emits nonce-less `<style>` elements. Note it is `style-src`, not `script-src` — no script can enter through it. **No `worker-src` yet**, deliberately: card 10's elkjs worker will need `worker-src <cspSource> blob:` and it should not be open before something uses it. There is a negative test for that too (src/canvas/html.test.ts:44-46).
+
+- **opus-canvas** (2026-08-30T11:00:00.000Z): **Canvas app v0.** `webview/canvas/` — entry webview/canvas/src/main.ts:1-28 (acquires `acquireVsCodeApi()` exactly once and injects it, which is what keeps everything else testable), App at webview/canvas/src/App.svelte:1-104. Behaviour worth testing was pushed out of the components on purpose: `bridge.ts` (webview/canvas/src/bridge.ts:1-137), `state.ts` reducer (webview/canvas/src/state.ts:1-72) and model→graph mapping (webview/canvas/src/graph.ts:1-186) are plain DOM-free TypeScript, covered by 27 vitest tests (webview/canvas/src/{bridge,state,graph}.test.ts) that run in the root `npm test` — vitest.config.ts:9 now includes `webview/**/*.test.ts`.
+
+  Placeholder layout is a square grid (webview/canvas/src/graph.ts:96-105) — **no elkjs**, that is card 10. Nodes are a custom `EntityNode` (webview/canvas/src/components/EntityNode.svelte) rather than a built-in default node, because the brief asks for a kind badge and because card 10 replaces the body in one file. Edges are default edges labelled by kind. Dangling relationships — which the IR explicitly permits (src/ir/model.ts:139-143) and which make svelte-flow throw — are dropped and *counted*, then surfaced in the top bar rather than vanishing (webview/canvas/src/graph.ts:139-143). The shadcn top bar shows entity/relationship counts plus the completeness caveat (webview/canvas/src/components/TopBar.svelte), which is the canvas's equivalent of the PlantUML renderer's `PARTIAL_DATA` note block (src/render/plantuml/emit.ts:438-468). Node click posts `revealLocation` and persists the selection (webview/canvas/src/App.svelte:93-97).
+
+  Theming per decision 04: `--vscode-*` are mapped onto the shadcn token names inside Tailwind v4's `@theme` and onto svelte-flow's `--xy-*` variables at webview/canvas/src/app.css:35-108, every mapping with a literal fallback. svelte-flow's stylesheet is `@import`ed into a layer declared *before* Tailwind's (webview/canvas/src/app.css:28-31) — unlayered CSS beats every layer, so importing it plainly would let its defaults override our theme classes.
+
+  Two shadcn components vendored (`Badge`, plus the `cn()` helper) rather than running the CLI — vendoring is the shadcn premise, and it kept the dependency surface to `clsx` + `tailwind-merge`.
+
+- **opus-canvas** (2026-08-30T11:15:00.000Z): **Build wiring + lint/typecheck coverage decision.** `webview/canvas/build.mjs:1-160` does two passes → two fixed filenames: `@tailwindcss/cli` compiles `src/app.css` → `out/media/canvas/canvas.css`, esbuild+esbuild-svelte bundles `src/main.ts` → `out/media/canvas/canvas.js` (one ES module, no splitting, no dynamic imports; 270 KB + 26 KB minified). Rather than chaining npm scripts, `esbuild.mjs:68-76` calls `buildCanvas({watch, production})`, which is what keeps `npm run build -- --production` and `npm run watch` meaning the same thing for both halves — a `&&`-chain would have handed `--production` to the wrong script. Added `build:canvas` / `watch:canvas` for the canvas alone (package.json:82-83). Watch story documented at docs/11-canvas-architecture.md:88-99: webviews do not hot-reload, so the loop is watch-rebuild then **Developer: Reload Webviews**.
+
+  **Lint covers `webview/**/*.ts`, ignores `**/*.svelte`** (eslint.config.mjs:61-77): the boundary rules are the only reason that config exists and they already bite on every `.ts` a component can import; linting components would mean adding `eslint-plugin-svelte` + `svelte-eslint-parser` for nothing else. Also widened `*.mjs` → `**/*.mjs` so the nested build script is ignored like `esbuild.mjs` already was. Added `src/canvasBridge/**` to boundary rules 1 and 2 (eslint.config.mjs:90-107) — it is compiled into *both* bundles, so a `vscode` import there would break the webview build outright.
+
+  **Typecheck runs twice** (package.json:84-85): root `tsc --noEmit` keeps `webview/**` out of its `include` — the webview is browser ESM, the host is CommonJS-on-Node, and one config cannot honestly be both — and `npm run typecheck:canvas` runs `svelte-check` against webview/canvas/tsconfig.json:1-42, strict, `--threshold error`, which *does* read `.svelte`. 388 files, 0 errors, 0 warnings.
+
+  Two things worth knowing for next time: `webview/canvas/tsconfig.json` needs `"types": ["svelte"]` or every rune reads as an undeclared identifier; and a local variable named `state` turns every `$state` rune in that component into a store subscription as far as svelte2tsx is concerned — the App's cell is named `view` for that reason (webview/canvas/src/App.svelte:38-42).
+
+- **opus-canvas** (2026-08-30T11:30:00.000Z): **Verified it actually renders**, rather than trusting "it compiled". Loaded the built bundle in a headless Chromium against a stub `acquireVsCodeApi`, fed it a 4-entity / 4-relationship model with one dangling edge and two partial entities: 4 nodes and 3 edges in the DOM (the dangling one correctly dropped), top bar read "4 types / 4 relationships / 3 caveats / 2 of 4 types are partially harvested", `--vscode-*` theming applied (body background resolved to the injected value), `ready` posted on boot, node click produced exactly the expected `revealLocation` + `stateChanged`, zero console errors or warnings. Harness was scratch-only; nothing added to the repo.
+
+- **opus-canvas** (2026-08-30T11:38:00.000Z): **Entry point + integration.** `lsp-uml.openInCanvas` ("LSP UML: Open in Canvas") contributed to the palette and the editor context menu in the same `lsp-uml` group (package.json:28-32 and package.json:46-50), handled by a thin use case at src/app/canvasCommand.ts:1-232 and composed in src/extension.ts:54-60, 76-79, 90-92. It is a *sibling* of the class-diagram command, not a flag on it: same target resolution, same cancellable `withProgress` harvest, same output-channel logging, different delivery. **`lsp-uml.generateClassDiagram` is untouched** and still opens the PlantUML preview unconditionally.
+
+  Per the brief, `lsp-uml.defaultRenderer` is deliberately **not** implemented. The corresponding scenario in features/render-targets.feature:21-32 was untagged, i.e. claiming to be a committed phase-1 behaviour that does not exist — I tagged it `@proposed` with the reason inline, since letting a user default to a placeholder renderer would make the default gesture worse. That is the one spec change on this card; the rationale also lives at docs/11-canvas-architecture.md:222-229.
+
+  One integration test, deliberately shallow (src/test/integration/canvas.test.ts:1-119, registered at src/test/integration/index.ts:38): the host can see a webview tab but not inside it, so it asserts only what needs a real host — the contribution, that both built assets exist at the filenames the CSP points at, and that the command harvests `corpus/typescript` and opens exactly one `lsp-uml.canvas` panel titled `Canvas — media.ts` and reuses it on a second invocation. No VS Code-instance contention hit on this run; the suite went green first try.
+
+- **opus-canvas** (2026-08-30T11:40:00.000Z): All gates green — build, typecheck (388 files, 0/0), lint, `npm test` 236 passing (was 190), `npm run test:integration` 67 passing / 1 pending (was 64). Docs at docs/11-canvas-architecture.md (build pipeline, pinned versions, bridge protocol tables, CSP posture, theming, testing, and an explicit "what card 10 inherits" list); CLAUDE.md:9 corrected — it still said `webview/` was planned, not real. `.vscodeignore:4-6` excludes `webview/**` source while `out/media/canvas/` ships. Moving to review.

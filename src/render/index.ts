@@ -6,5 +6,12 @@
  */
 
 export type { RenderArtifact, Renderer } from './types';
-export type { EmitClassDiagramOptions } from './plantuml';
-export { DEFAULT_HEADER, PLANTUML_MIME_TYPE, emitClassDiagram, plantumlRenderer } from './plantuml';
+export type { EmitClassDiagramOptions, EmitSequenceDiagramOptions } from './plantuml';
+export {
+  DEFAULT_HEADER,
+  DEFAULT_SEQUENCE_HEADER,
+  PLANTUML_MIME_TYPE,
+  emitClassDiagram,
+  emitSequenceDiagram,
+  plantumlRenderer,
+} from './plantuml';

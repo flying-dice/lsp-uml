@@ -1,0 +1,259 @@
+/**
+ * The interactive canvas panel (boards/project-backlog/09).
+ *
+ * ## Export surface — what `src/extension.ts` wires up
+ *
+ * ```ts
+ * import { createCanvasPanel } from './canvas';
+ *
+ * const canvas = createCanvasPanel(context); // registers itself for disposal
+ * canvas.show(model, 'Canvas — library.ts');
+ * canvas.update(nextModel);                  // no-op if nothing is open
+ * ```
+ *
+ * It is the sibling of `src/preview/plantumlPreview.ts` and deliberately mirrors
+ * it: same factory shape, same `show`/`update`/`dispose` verbs, same
+ * `ViewColumn.Beside`, same "no `retainContextWhenHidden`" policy. The two are
+ * interchangeable delivery adapters for one model
+ * (features/render-targets.feature).
+ *
+ * ## Why this module is not in `src/render/`
+ *
+ * Lint rule 1 (eslint.config.mjs) forbids `vscode` in `src/render/**`. A webview
+ * panel is a delivery mechanism, not a renderer — see the same note on
+ * src/preview/plantumlPreview.ts:22-27.
+ *
+ * ## Lifecycle, and why there is no "rewrite the HTML" dance
+ *
+ * The preview bakes its PlantUML source into `webview.html`, so it has to
+ * rewrite that HTML when a hidden panel comes back with stale content
+ * (src/preview/plantumlPreview.ts:77-89). The canvas does not: the HTML is a
+ * constant shell, and the model only ever arrives over the bridge. A webview
+ * that was torn down while hidden re-evaluates the shell on reveal, the app
+ * boots and posts `ready`, and this panel answers `ready` by sending the current
+ * theme and the current model. One code path covers first open, reveal after
+ * hide, and reload — which is also why `retainContextWhenHidden` stays off.
+ *
+ * ## Bridge
+ *
+ * Both directions go through `src/canvasBridge/protocol.ts` and nothing else
+ * (CLAUDE.md boundary 3). Every inbound message is validated by
+ * `isCanvasOutbound` before it is acted on — `revealLocation` opens a document,
+ * so it is a real trust boundary.
+ */
+
+import * as vscode from 'vscode';
+
+import type { CanvasThemeKind } from '../canvasBridge';
+import { isCanvasOutbound, modelMessage, themeMessage } from '../canvasBridge';
+import type { SourceLocation, UmlModel } from '../ir';
+import { renderCanvasHtml } from './html';
+import type { CanvasPanel } from './types';
+
+const VIEW_TYPE = 'lsp-uml.canvas';
+
+/** The Svelte app, built into `out/media/canvas/` by webview/canvas/build.mjs. */
+const MEDIA_ROOT = ['out', 'media', 'canvas'];
+const SCRIPT_ASSET = [...MEDIA_ROOT, 'canvas.js'];
+const STYLE_ASSET = [...MEDIA_ROOT, 'canvas.css'];
+
+export function createCanvasPanel(context: vscode.ExtensionContext): CanvasPanel {
+  const canvas = new CanvasWebviewPanel(context.extensionUri);
+  context.subscriptions.push(canvas);
+  return canvas;
+}
+
+class CanvasWebviewPanel implements CanvasPanel, vscode.Disposable {
+  private panel: vscode.WebviewPanel | undefined;
+  private readonly disposables: vscode.Disposable[] = [];
+  private model: UmlModel | undefined;
+  /**
+   * Monotonic, never reset. The webview drops any `model` message whose
+   * revision is not newer than the one it is showing, which is what makes
+   * out-of-order delivery (a `ready` reply racing an `update`) harmless.
+   */
+  private revision = 0;
+
+  constructor(private readonly extensionUri: vscode.Uri) {}
+
+  show(model: UmlModel, title: string): void {
+    this.setModel(model);
+
+    if (this.panel === undefined) {
+      this.panel = this.createPanel(title);
+      this.writeHtml(title);
+      // Nothing is sent here: the app announces `ready` once it has booted,
+      // and that is what triggers the first delivery.
+      return;
+    }
+
+    this.panel.title = title;
+    this.panel.reveal(vscode.ViewColumn.Beside, true);
+    this.deliverModel();
+  }
+
+  update(model: UmlModel): void {
+    if (this.panel === undefined) {
+      return;
+    }
+    this.setModel(model);
+    this.deliverModel();
+  }
+
+  dispose(): void {
+    this.panel?.dispose();
+    this.panel = undefined;
+    for (const disposable of this.disposables.splice(0)) {
+      disposable.dispose();
+    }
+  }
+
+  private setModel(model: UmlModel): void {
+    this.model = model;
+    this.revision += 1;
+  }
+
+  /**
+   * Push the current model over the bridge. A hidden webview has been torn
+   * down, so it is skipped — it will ask again with `ready` when it returns.
+   */
+  private deliverModel(): void {
+    const panel = this.panel;
+    if (panel === undefined || !panel.visible || this.model === undefined) {
+      return;
+    }
+    void panel.webview.postMessage(modelMessage(this.model, this.revision));
+  }
+
+  private deliverTheme(): void {
+    const panel = this.panel;
+    if (panel === undefined || !panel.visible) {
+      return;
+    }
+    void panel.webview.postMessage(themeMessage(themeKindOf(vscode.window.activeColorTheme.kind)));
+  }
+
+  private createPanel(title: string): vscode.WebviewPanel {
+    const panel = vscode.window.createWebviewPanel(
+      VIEW_TYPE,
+      title,
+      { viewColumn: vscode.ViewColumn.Beside, preserveFocus: true },
+      {
+        enableScripts: true,
+        // Deliberately no retainContextWhenHidden (decision 07's webview rules,
+        // docs/05-research-rendering.md §B.4): the page rebuilds from `ready`
+        // plus its own getState/setState, which is far cheaper than keeping a
+        // webview process alive per open canvas.
+        localResourceRoots: [vscode.Uri.joinPath(this.extensionUri, ...MEDIA_ROOT)],
+      },
+    );
+
+    this.disposables.push(
+      panel.onDidDispose(() => {
+        this.panel = undefined;
+      }),
+      panel.webview.onDidReceiveMessage((message: unknown) => {
+        this.handleMessage(message);
+      }),
+      // The webview reads --vscode-* variables for colours, so most of the
+      // theme follows automatically; the message exists so the canvas can make
+      // the few decisions CSS cannot (edge marker colours, minimap palette).
+      vscode.window.onDidChangeActiveColorTheme(() => {
+        this.deliverTheme();
+      }),
+    );
+
+    return panel;
+  }
+
+  private handleMessage(message: unknown): void {
+    if (!isCanvasOutbound(message)) {
+      return;
+    }
+    switch (message.type) {
+      case 'ready':
+        // The single delivery path — see the lifecycle note in the header.
+        this.deliverTheme();
+        this.deliverModel();
+        return;
+      case 'revealLocation':
+        void revealLocation(message.location);
+        return;
+      case 'stateChanged':
+        // Persisted webview-side through setState; the host keeps no copy, so
+        // that a closed-and-reopened panel starts from a clean viewport rather
+        // than from wherever the last one happened to be.
+        return;
+    }
+  }
+
+  private writeHtml(title: string): void {
+    const panel = this.panel;
+    if (panel === undefined) {
+      return;
+    }
+    const { webview } = panel;
+    webview.html = renderCanvasHtml({
+      nonce: createNonce(),
+      cspSource: webview.cspSource,
+      scriptUri: webview
+        .asWebviewUri(vscode.Uri.joinPath(this.extensionUri, ...SCRIPT_ASSET))
+        .toString(),
+      styleUri: webview
+        .asWebviewUri(vscode.Uri.joinPath(this.extensionUri, ...STYLE_ASSET))
+        .toString(),
+      title,
+    });
+  }
+}
+
+/**
+ * Open the document behind a canvas node and put the cursor on it.
+ *
+ * `preserveFocus: false` — the user asked to go to the source, so focus follows
+ * them there. `ViewColumn.One` keeps the editor where editors live rather than
+ * replacing the canvas that was clicked.
+ */
+async function revealLocation(location: SourceLocation): Promise<void> {
+  let uri: vscode.Uri;
+  try {
+    uri = vscode.Uri.parse(location.uri, true);
+  } catch {
+    return;
+  }
+
+  const { start, end } = location.range;
+  const range = new vscode.Range(start.line, start.character, end.line, end.character);
+
+  try {
+    const document = await vscode.workspace.openTextDocument(uri);
+    await vscode.window.showTextDocument(document, {
+      viewColumn: vscode.ViewColumn.One,
+      preserveFocus: false,
+      selection: range,
+    });
+  } catch {
+    // A stale model can point at a file that has since moved or been deleted.
+    // A notification per miss would be noise; the canvas simply does nothing.
+    void vscode.window.setStatusBarMessage('LSP UML: could not open that location', 3_000);
+  }
+}
+
+/** `vscode.ColorThemeKind` → the protocol's theme vocabulary. */
+function themeKindOf(kind: vscode.ColorThemeKind): CanvasThemeKind {
+  switch (kind) {
+    case vscode.ColorThemeKind.Light:
+      return 'light';
+    case vscode.ColorThemeKind.HighContrast:
+      return 'high-contrast';
+    case vscode.ColorThemeKind.HighContrastLight:
+      return 'high-contrast-light';
+    default:
+      return 'dark';
+  }
+}
+
+/** A fresh nonce per HTML write — reusing one would defeat the point. */
+function createNonce(): string {
+  return globalThis.crypto.randomUUID().replace(/-/g, '');
+}

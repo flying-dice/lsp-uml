@@ -18,6 +18,13 @@ Feature: Render targets for a generated diagram
     Then the clipboard contains valid PlantUML text for the diagram
     And the text is suitable for pasting into docs or pull requests
 
+  # Proposed until the canvas is a peer of the preview rather than a scaffold
+  # (boards/project-backlog/09 → 10). There is no `lsp-uml.defaultRenderer`
+  # setting today: `lsp-uml.generateClassDiagram` always opens the PlantUML
+  # preview, and `lsp-uml.openInCanvas` always opens the canvas. Letting a user
+  # set `canvas` while it is still a placeholder renderer would make the default
+  # gesture worse. See docs/11-canvas-architecture.md.
+  @proposed
   Scenario: Default render target is a user setting
     Given the setting "lsp-uml.defaultRenderer" is "plantuml"
     When I generate any diagram

@@ -1,39 +1,216 @@
+import * as cp from 'node:child_process';
+import * as fs from 'node:fs';
 import * as path from 'node:path';
 
-import { runTests } from '@vscode/test-electron';
+import { runTests, runVSCodeCommand } from '@vscode/test-electron';
+
+import { MATRIX_LANGUAGES, matrixExtensionIds } from './matrixLanguages';
 
 /**
  * Downloads (and caches) a VS Code build, then launches it with this repo as
  * the extension under development and `index.js` as the test entry point.
  *
- * The host opens `corpus/typescript/` as its workspace folder: the harvest
- * tests need a *real language server* answering provider commands, and
- * tsserver only indexes files that belong to an open workspace.
+ * ## Two modes, one runner
  *
- * Note `--disable-extensions` is deliberately absent — it switches off VS
- * Code's built-in TypeScript language features too, which would leave every
- * provider command returning `undefined` and make the harvest suite a
- * tautology. Isolation still holds: @vscode/test-electron runs with its own
- * `--extensions-dir`/`--user-data-dir` under `.vscode-test/`, so no
- * developer-installed extension is in the picture.
+ * **Default (`npm run test:integration`)** opens `corpus/typescript/`: the
+ * harvest tests need a *real language server* answering provider commands, and
+ * tsserver only indexes files that belong to an open workspace. It installs
+ * nothing, so it stays fast and works offline.
+ *
+ * **Matrix (`npm run test:matrix`, i.e. `LSP_UML_MATRIX=1`)** opens `corpus/`
+ * whole and, before launching, installs the language extensions of
+ * `matrixLanguages.ts` into a profile of its own
+ * (`.vscode-test/matrix-{extensions,user-data}`). The separate profile matters
+ * twice over: the default suite never sees a third-party extension, and the two
+ * runs do not fight over one user-data directory. Language-server warm-up
+ * (jdtls imports a Maven project on first run) is why this is a separate script
+ * rather than more cases in the default suite.
+ *
+ * Note `--disable-extensions` is deliberately absent from both — it switches off
+ * VS Code's built-in TypeScript language features too, which would leave every
+ * provider command returning `undefined` and make the harvest suite a tautology
+ * (docs/04-research-lsp-capabilities.md, spike correction 8).
  */
+
+const MATRIX = process.env.LSP_UML_MATRIX === '1';
+
+/**
+ * Install the matrix language extensions, skipping any already present.
+ *
+ * `--force` is *not* used: a reinstall costs a marketplace round trip per run,
+ * and this loop is on the critical path of every `test:matrix`. The directory
+ * check makes repeat runs offline-clean. A failure is logged and swallowed —
+ * the matrix suite skips a language whose server never answers, and "the
+ * extension could not be installed" is one honest way to arrive there.
+ */
+async function installMatrixExtensions(extensionsDir: string, userDataDir: string): Promise<void> {
+  const installed = fs.existsSync(extensionsDir) ? fs.readdirSync(extensionsDir) : [];
+  const isPresent = (id: string): boolean =>
+    installed.some((entry) => entry.toLowerCase().startsWith(`${id.toLowerCase()}-`));
+
+  for (const id of matrixExtensionIds()) {
+    if (isPresent(id)) {
+      console.log(`[matrix] ${id} already installed`);
+      continue;
+    }
+    console.log(`[matrix] installing ${id} …`);
+    try {
+      await runVSCodeCommand([
+        '--install-extension',
+        id,
+        `--extensions-dir=${extensionsDir}`,
+        `--user-data-dir=${userDataDir}`,
+      ]);
+      console.log(`[matrix] installed ${id}`);
+    } catch (error) {
+      console.error(`[matrix] could not install ${id}:`, error);
+    }
+  }
+
+  for (const language of MATRIX_LANGUAGES) {
+    if (language.blocked !== undefined) {
+      console.log(`[matrix] ${language.label}: not installed — ${language.blocked}`);
+    }
+  }
+}
+
+/**
+ * Settings the matrix profile needs, written straight into its user-data dir.
+ *
+ * Only one of these is load-bearing, and it cost a whole matrix run to find:
+ * **`java.server.launchMode`**. redhat.java defaults to `Hybrid`, which serves
+ * document symbols from a *syntax-only* server within a second or two while the
+ * real jdtls imports the project in the background. A readiness probe that
+ * waits for `documentSymbol` therefore succeeds far too early, and every
+ * hierarchy query then comes back empty — which reads exactly like "jdtls has
+ * no implementation provider" and is completely wrong. `Standard` makes the
+ * server answer nothing until it can answer everything.
+ *
+ * The rest are noise suppression: prompts and update checks would otherwise
+ * compete with the suite for the host's attention.
+ */
+const MATRIX_SETTINGS = {
+  'java.server.launchMode': 'Standard',
+  'java.configuration.updateBuildConfiguration': 'automatic',
+  'java.import.gradle.enabled': false,
+  'redhat.telemetry.enabled': false,
+  'telemetry.telemetryLevel': 'off',
+  'extensions.autoCheckUpdates': false,
+  'extensions.autoUpdate': false,
+  'update.mode': 'none',
+  'workbench.startupEditor': 'none',
+};
+
+/**
+ * Pylance will not start without an interpreter, and the test host has no
+ * settings of its own to inherit one from. Resolved from PATH rather than
+ * hard-coded so the setting is written only on machines that actually have a
+ * Python — elsewhere the language simply skips, which is the honest answer.
+ */
+function findPython(): string | undefined {
+  for (const candidate of ['python3', 'python']) {
+    const found = cp.spawnSync('which', [candidate], { encoding: 'utf8' });
+    const resolved = found.stdout.trim();
+    if (found.status === 0 && resolved.length > 0) {
+      return resolved;
+    }
+  }
+  return undefined;
+}
+
+/**
+ * Generate the multi-root workspace the matrix host opens.
+ *
+ * One root per fixture, rather than `corpus/` as a single root. Language
+ * servers look for their project file *at a workspace root* — `pom.xml`,
+ * `Cargo.toml`, `pyproject.toml`, `tsconfig.json` all sit at
+ * `corpus/<language>/` — and a server handed the parent directory has to guess.
+ * Pylance in particular logged "Unable to find workspace for given file" and
+ * never answered a single `documentSymbol` when `corpus/` was the only root.
+ *
+ * The file is generated into `.vscode-test/` rather than committed: `corpus/`
+ * is frozen fixture data (docs/06-test-corpus.md) and takes no harness files.
+ */
+function writeMatrixWorkspace(testRoot: string, corpus: string): string {
+  const workspaceFile = path.join(testRoot, 'matrix-corpus.code-workspace');
+  fs.writeFileSync(
+    workspaceFile,
+    `${JSON.stringify(
+      {
+        folders: MATRIX_LANGUAGES.map((language) => ({
+          name: language.folder,
+          path: path.join(corpus, language.folder),
+        })),
+      },
+      undefined,
+      2,
+    )}\n`,
+    'utf8',
+  );
+  return workspaceFile;
+}
+
+function writeMatrixSettings(userDataDir: string): void {
+  const settingsDir = path.join(userDataDir, 'User');
+  fs.mkdirSync(settingsDir, { recursive: true });
+
+  const python = findPython();
+  const settings: Record<string, unknown> = { ...MATRIX_SETTINGS };
+  if (python !== undefined) {
+    console.log(`[matrix] python interpreter: ${python}`);
+    settings['python.defaultInterpreterPath'] = python;
+  } else {
+    console.log('[matrix] no python on PATH — the Python row will skip');
+  }
+
+  fs.writeFileSync(
+    path.join(settingsDir, 'settings.json'),
+    `${JSON.stringify(settings, undefined, 2)}\n`,
+    'utf8',
+  );
+}
+
 async function main(): Promise<void> {
   const extensionDevelopmentPath = path.resolve(__dirname, '../../..');
   const extensionTestsPath = path.resolve(__dirname, './index.js');
-  const fixtureWorkspace = path.resolve(extensionDevelopmentPath, 'corpus/typescript');
+  const corpus = path.resolve(extensionDevelopmentPath, 'corpus');
+
+  const launchArgs = [
+    '--disable-gpu',
+    // Restricted mode disables language features, which would starve the
+    // provider commands the harvest suite exercises.
+    '--disable-workspace-trust',
+    '--skip-welcome',
+    '--skip-release-notes',
+  ];
+
+  if (MATRIX) {
+    if (process.env.LSP_UML_MATRIX_ONLY !== undefined) {
+      console.log(`[matrix] restricted to: ${process.env.LSP_UML_MATRIX_ONLY}`);
+    }
+    const testRoot = path.resolve(extensionDevelopmentPath, '.vscode-test');
+    const extensionsDir = path.join(testRoot, 'matrix-extensions');
+    const userDataDir = path.join(testRoot, 'matrix-user-data');
+    fs.mkdirSync(extensionsDir, { recursive: true });
+    fs.mkdirSync(userDataDir, { recursive: true });
+
+    await installMatrixExtensions(extensionsDir, userDataDir);
+    writeMatrixSettings(userDataDir);
+
+    launchArgs.unshift(writeMatrixWorkspace(testRoot, corpus));
+    launchArgs.push(`--extensions-dir=${extensionsDir}`, `--user-data-dir=${userDataDir}`);
+  } else {
+    launchArgs.unshift(path.join(corpus, 'typescript'));
+  }
 
   await runTests({
     extensionDevelopmentPath,
     extensionTestsPath,
-    launchArgs: [
-      fixtureWorkspace,
-      '--disable-gpu',
-      // Restricted mode disables language features, which would starve the
-      // provider commands the harvest suite exercises.
-      '--disable-workspace-trust',
-      '--skip-welcome',
-      '--skip-release-notes',
-    ],
+    launchArgs,
+    extensionTestsEnv: {
+      LSP_UML_MATRIX: MATRIX ? '1' : undefined,
+      LSP_UML_MATRIX_ONLY: process.env.LSP_UML_MATRIX_ONLY,
+    },
   });
 }
 

@@ -61,6 +61,8 @@ import type {
 } from '../../ir';
 import { parseEntityId } from '../../ir';
 
+import { AliasTable, compareStrings, sanitizeDetail, sanitizeText } from './text';
+
 // ---------------------------------------------------------------------------
 // Options
 // ---------------------------------------------------------------------------
@@ -176,18 +178,6 @@ export function emitClassDiagram(model: UmlModel, options: EmitClassDiagramOptio
 // ---------------------------------------------------------------------------
 // Entities
 // ---------------------------------------------------------------------------
-
-/**
- * Code-unit ordering, deliberately not `localeCompare`: collation treats `.`,
- * `<` and `_` as low-weight punctuation and varies with the host's ICU data,
- * which would make golden output environment-dependent.
- */
-function compareStrings(a: string, b: string): number {
-  if (a === b) {
-    return 0;
-  }
-  return a < b ? -1 : 1;
-}
 
 function compareEntities(a: UmlEntity, b: UmlEntity): number {
   return compareStrings(a.qualifiedName, b.qualifiedName) || compareStrings(a.id, b.id);
@@ -465,74 +455,4 @@ function completenessNote(model: UmlModel): string[] {
     ...bullets,
     'end note',
   ];
-}
-
-// ---------------------------------------------------------------------------
-// Escaping
-// ---------------------------------------------------------------------------
-
-/**
- * Make arbitrary text safe inside a quoted PlantUML label or on a member line:
- * collapse whitespace (newlines would end the statement), drop braces (a `}`
- * would close the class body early) and swap `"` for `'` (PlantUML has no
- * escape for a quote inside a quoted name).
- */
-function sanitizeText(value: string): string {
-  return value.replace(/[{}]/g, '').replace(/"/g, "'").replace(/\s+/g, ' ').trim();
-}
-
-function sanitizeDetail(detail: string | undefined): string | undefined {
-  if (detail === undefined) {
-    return undefined;
-  }
-  const cleaned = sanitizeText(detail);
-  return cleaned === '' ? undefined : cleaned;
-}
-
-// ---------------------------------------------------------------------------
-// Aliases
-// ---------------------------------------------------------------------------
-
-/**
- * PlantUML identifiers may not contain `.`, `<`, `>`, spaces and friends, so
- * each entity id gets a sanitized alias. Assignment order is the (sorted)
- * emission order, which makes the collision suffixes deterministic too.
- */
-class AliasTable {
-  private readonly used = new Set<string>();
-  private readonly byId = new Map<EntityId, string>();
-
-  assign(id: EntityId, base: string): string {
-    const existing = this.byId.get(id);
-    if (existing !== undefined) {
-      return existing;
-    }
-    const root = sanitizeAlias(base);
-    let alias = root;
-    let suffix = 2;
-    while (this.used.has(alias)) {
-      alias = `${root}_${suffix}`;
-      suffix += 1;
-    }
-    this.used.add(alias);
-    this.byId.set(id, alias);
-    return alias;
-  }
-
-  /** Every id reaching the emitter has been assigned; missing is a bug. */
-  require(id: EntityId): string {
-    const alias = this.byId.get(id);
-    if (alias === undefined) {
-      throw new Error(`No PlantUML alias assigned for entity id ${id}`);
-    }
-    return alias;
-  }
-}
-
-function sanitizeAlias(base: string): string {
-  const cleaned = base.replace(/[^A-Za-z0-9_]+/g, '_').replace(/^_+|_+$/g, '');
-  if (cleaned === '') {
-    return 'E';
-  }
-  return /^[0-9]/.test(cleaned) ? `E_${cleaned}` : cleaned;
 }

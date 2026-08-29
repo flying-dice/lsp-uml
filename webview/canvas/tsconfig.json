@@ -1,0 +1,43 @@
+{
+  // The canvas app's own tsconfig — the webview is a browser ES-module target,
+  // the extension host is CommonJS on Node, and one config cannot honestly be
+  // both. The root tsconfig.json therefore does not include webview/**; this
+  // one is what `npm run typecheck:canvas` (svelte-check) reads.
+  //
+  // It reaches up into ../../src for exactly two things: the shared bridge
+  // protocol and the IR types. Both are vscode-free by construction, which is
+  // what makes them importable from here at all (CLAUDE.md boundary 3).
+  "compilerOptions": {
+    "target": "ES2022",
+    "lib": ["ES2022", "DOM", "DOM.Iterable"],
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
+    // `svelte` publishes the rune globals ($state, $derived, $effect, $props)
+    // as ambient declarations; without it svelte-check reads every rune as an
+    // undeclared identifier. Deliberately nothing else — no `node`, no `mocha`:
+    // this code runs in a webview.
+    "types": ["svelte"],
+    "noEmit": true,
+    "sourceMap": true,
+    "strict": true,
+    "noImplicitOverride": true,
+    "noUncheckedIndexedAccess": true,
+    "noFallthroughCasesInSwitch": true,
+    "forceConsistentCasingInFileNames": true,
+    "skipLibCheck": true,
+    "isolatedModules": true,
+    "esModuleInterop": true,
+    "resolveJsonModule": true,
+    "verbatimModuleSyntax": true,
+    // Svelte 5 compiles `<script lang="ts">` by stripping types, so anything
+    // that would need emitted code is unavailable in a component.
+    "allowJs": true,
+    "checkJs": false
+  },
+  "include": [
+    "src/**/*.ts",
+    "src/**/*.svelte",
+    "../../src/canvasBridge/**/*.ts",
+    "../../src/ir/**/*.ts"
+  ]
+}

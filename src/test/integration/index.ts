@@ -7,16 +7,35 @@ import Mocha from 'mocha';
  * glob: esbuild bundles this file, so at run time there are no test files on
  * disk to discover. The import must stay dynamic — a static one would be
  * hoisted and would call `describe` before mocha has published its globals.
+ *
+ * Two disjoint suites, chosen by the runner (src/test/integration/runTests.ts):
+ *
+ *  - default — workspace `corpus/typescript/`, built-in language features only;
+ *  - matrix (`LSP_UML_MATRIX=1`) — workspace `corpus/`, third-party language
+ *    extensions installed. The default suites assert that the workspace folder
+ *    *is* `corpus/typescript`, so the two cannot share a host.
  */
 export async function run(): Promise<void> {
-  const mocha = new Mocha({ ui: 'bdd', color: true, timeout: 60_000 });
+  const matrix = process.env.LSP_UML_MATRIX === '1';
+  // A cold jdtls can take minutes to answer its first request; the per-suite
+  // timeouts in matrix.test.ts are what actually bound it.
+  const mocha = new Mocha({ ui: 'bdd', color: true, timeout: matrix ? 600_000 : 60_000 });
   mocha.suite.emit('pre-require', globalThis, 'integration', mocha);
 
-  await import('./extension.smoke.test');
-  await import('./lspProbe.test');
-  await import('./harvest.test');
-  await import('./preview.test');
-  await import('./commands.test');
+  if (matrix) {
+    await import('./matrix.test');
+  } else {
+    await import('./extension.smoke.test');
+    await import('./lspProbe.test');
+    await import('./harvest.test');
+    await import('./preview.test');
+    await import('./commands.test');
+    await import('./sequenceCommand.test');
+    await import('./canvas.test');
+    // Last on purpose: it closes every editor and asserts on a host with no
+    // active one, which would pull the rug from under the suites above.
+    await import('./degradation.test');
+  }
 
   const failures = await new Promise<number>((resolve) => {
     mocha.run(resolve);

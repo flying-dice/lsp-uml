@@ -213,3 +213,71 @@ Typed in `src/preview/protocol.ts`, and every inbound message is validated with
 | webview → host | `{ type: 'ready' }` |
 | webview → host | `{ type: 'copySource' }` |
 | webview → host | `{ type: 'renderFailed', message }` |
+
+# As-built: the sequence emitter (2026-08-30)
+
+Added by `boards/project-backlog/17-sequence-diagram-from-call-hierarchy.md`, per
+`decisions/08-sequence-call-model.md`. Everything above describes the *class* emitter; this is
+its sibling and shares its rules (pure, deterministic, `vscode`-free, IR-only input) but not its
+input type.
+
+**It does not consume a `UmlModel`.** A sequence diagram is an *ordered list of calls* where the
+same pair called twice is two messages — invariants the `UmlModel` breaks, since `mergeModels`
+deduplicates relationships by `kind|from|to` and relationships carry no call site. So decision 08
+adds a sibling structure, `CallGraph` (`src/ir/callGraph.ts`), and the emitter takes that:
+
+```ts
+emitSequenceDiagram(graph: CallGraph, options?: EmitSequenceDiagramOptions): string
+```
+
+The `Renderer<TOptions>` port is typed for `UmlModel`, so there is deliberately **no**
+`sequenceRenderer` in v0.1.0 — the command calls the emitter directly, as the preview and export
+paths already do for classes. Generalising `Renderer` over its input type is a later decision
+(it affects card 19's Mermaid emitter too).
+
+## Mapping
+
+| IR (`CallGraph`) | PlantUML |
+| --- | --- |
+| `CallParticipant` | `participant "<name>" as <alias>`, declared in **first-use order** |
+| `participant.isExternal` | `… <<external>>` |
+| `Call` | `A -> B : method()` |
+| a call whose callee was expanded | `activate B` … `deactivate B` |
+| `marker: 'recursion'` | a self-message plus `note right of B: recursive call — …` |
+| `marker: 'truncated'` | the message, then `...depth limit N reached — …...` |
+| `meta.notes` | a `PARTIAL_DATA` note block, as for class diagrams |
+| always | a `note across` stating the diagram reflects static call sites |
+
+First-use ordering is the one place this emitter diverges from the class emitter's
+sort-everything rule: the order is already meaningful *and* already deterministic, because the
+harvest walk assigns `Call.order` as a pre-order traversal with source-ordered siblings.
+
+## Honesty, concretely
+
+Three spec requirements are lines of output rather than things a reader must infer:
+
+- **Truncation keeps its message.** An arrow with no children below it would read as "this callee
+  calls nothing"; that is a different and false claim, so a depth-limited call is drawn *and*
+  followed by an explicit `...` gap naming the limit.
+- **Recursion is drawn once and labelled.** The walk marks and stops; the emitter never expands a
+  marked call, so a cycle cannot produce an infinite diagram.
+- **The static-data caveat is unconditional.** Static call hierarchy never observes a branch, a
+  loop, or dynamic dispatch, so the note is never untrue and is not gated on detecting a
+  conditional (which is not detectable without parsing — the zero-parser rule).
+
+Alias generation, escaping and code-unit ordering moved to `src/render/plantuml/text.ts` and are
+now shared by both emitters, so a name with a brace in it is sanitized identically in either
+diagram.
+
+## Where the data comes from
+
+`src/harvest/vscodeCallGraphSource.ts` behind the `CallGraphSource` port — a *second* port, not a
+third method on `SymbolSource` (decision 08). One trap worth recording: `provideOutgoingCalls`
+resolves its argument through VS Code's call-hierarchy session, so it must be handed the
+provider's own `CallHierarchyItem`. A structurally identical `new vscode.CallHierarchyItem(...)`
+type-checks and returns **zero calls for every node** — a walk that silently reports an entire
+codebase as calling nothing. The walk therefore carries the raw item alongside the plain
+projection; only the plain data crosses into the `vscode`-free `src/harvest/mapCalls.ts`.
+
+Settings: `lsp-uml.sequence.maxDepth` (default 3 — an interim value, see the card journal) and
+`lsp-uml.sequence.includeExternal` (default false).

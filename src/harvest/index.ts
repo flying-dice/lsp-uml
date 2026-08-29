@@ -17,14 +17,21 @@
  */
 
 export type {
+  CallGraphOptions,
+  CallGraphOutcome,
+  CallGraphSource,
   CancellationLike,
   HarvestOptions,
   HarvestProgress,
+  ResolvedCallable,
   SymbolSource,
 } from './ports';
 
 export type { VscodeSymbolSourceOptions } from './vscodeSymbolSource';
 export { VscodeSymbolSource } from './vscodeSymbolSource';
+
+export type { VscodeCallGraphSourceOptions } from './vscodeCallGraphSource';
+export { VscodeCallGraphSource } from './vscodeCallGraphSource';
 
 // Pure mapping surface — exported for tests and for any future non-VS Code
 // symbol source that wants to reuse the LSP-shape → IR translation.
@@ -44,3 +51,24 @@ export {
   toMemberKind,
   withCompletenessAxis,
 } from './mapSymbols';
+
+// The sequence-diagram mapping surface (decisions/08). Pure, like mapSymbols.
+export type {
+  DescribedCallable,
+  EnclosingCallable,
+  PlainCallHierarchyItem,
+  PlainOutgoingCall,
+  UnorderedCall,
+} from './mapCalls';
+export {
+  CallGraphBuilder,
+  decideMarker,
+  describeCallable,
+  fileNameOf,
+  findEnclosingCallable,
+  firstCallSite,
+  isCallableKind,
+  isWorkspaceUri,
+  orderCalls,
+  sortByCallSite,
+} from './mapCalls';

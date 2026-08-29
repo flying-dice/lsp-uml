@@ -1,6 +1,8 @@
 import { context } from 'esbuild';
 import { copyFile, mkdir } from 'node:fs/promises';
 
+import { buildCanvas } from './webview/canvas/build.mjs';
+
 const watch = process.argv.includes('--watch');
 const production = process.argv.includes('--production');
 
@@ -63,3 +65,12 @@ if (watch) {
     await c.dispose();
   }));
 }
+
+/**
+ * The canvas webview app (boards/project-backlog/09) — a browser ES module plus
+ * a stylesheet, so it needs its own esbuild+Tailwind pass rather than another
+ * entry in `bundles` above. Driving it from here rather than chaining npm
+ * scripts is what keeps `npm run build -- --production` and `npm run watch`
+ * meaning the same thing for both halves of the extension.
+ */
+await buildCanvas({ watch, production });

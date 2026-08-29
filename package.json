@@ -20,12 +20,32 @@
         "command": "lsp-uml.generateClassDiagram",
         "title": "Class Diagram",
         "category": "LSP UML"
+      },
+      {
+        "command": "lsp-uml.generateSequenceDiagram",
+        "title": "Sequence Diagram",
+        "category": "LSP UML"
+      },
+      {
+        "command": "lsp-uml.openInCanvas",
+        "title": "Open in Canvas",
+        "category": "LSP UML"
       }
     ],
     "menus": {
       "editor/context": [
         {
           "command": "lsp-uml.generateClassDiagram",
+          "group": "lsp-uml",
+          "when": "resourceScheme == file"
+        },
+        {
+          "command": "lsp-uml.generateSequenceDiagram",
+          "group": "lsp-uml",
+          "when": "resourceScheme == file"
+        },
+        {
+          "command": "lsp-uml.openInCanvas",
           "group": "lsp-uml",
           "when": "resourceScheme == file"
         }
@@ -37,27 +57,56 @@
           "when": "resourceScheme == file"
         }
       ]
+    },
+    "configuration": {
+      "title": "LSP UML",
+      "properties": {
+        "lsp-uml.sequence.maxDepth": {
+          "type": "integer",
+          "default": 3,
+          "minimum": 1,
+          "maximum": 10,
+          "markdownDescription": "How many levels of outgoing calls a sequence diagram expands. Calls at the limit are still drawn, marked as truncated — they are never silently dropped."
+        },
+        "lsp-uml.sequence.includeExternal": {
+          "type": "boolean",
+          "default": false,
+          "markdownDescription": "Show calls into code outside the workspace (`lib.es5.d.ts`, `node_modules`, the standard library) as participants marked `<<external>>`. Off by default, because `Date.setDate` and `Array.push` bury the collaboration you asked about."
+        }
+      }
     }
   },
   "scripts": {
     "build": "node esbuild.mjs",
     "watch": "node esbuild.mjs --watch",
-    "typecheck": "tsc --noEmit",
+    "build:canvas": "node webview/canvas/build.mjs",
+    "watch:canvas": "node webview/canvas/build.mjs --watch",
+    "typecheck": "tsc --noEmit && npm run typecheck:canvas",
+    "typecheck:canvas": "svelte-check --tsconfig ./webview/canvas/tsconfig.json --threshold error",
     "lint": "eslint .",
     "test": "vitest run",
     "test:integration": "npm run build && node out/test/integration/runTests.js",
+    "test:matrix": "npm run build && LSP_UML_MATRIX=1 node out/test/integration/runTests.js",
     "vscode:prepublish": "npm run build -- --production"
   },
   "devDependencies": {
     "@eslint/js": "^9.13.0",
     "@plantuml/core": "^1.2026.7",
+    "@tailwindcss/cli": "4.3.3",
     "@types/mocha": "^10.0.9",
     "@types/node": "^20.16.0",
     "@types/vscode": "^1.90.0",
     "@vscode/test-electron": "^3.1.0",
+    "@xyflow/svelte": "1.6.5",
+    "clsx": "2.1.1",
     "esbuild": "^0.24.0",
+    "esbuild-svelte": "0.9.5",
     "eslint": "^9.13.0",
     "mocha": "^10.7.3",
+    "svelte": "5.57.0",
+    "svelte-check": "4.7.6",
+    "tailwind-merge": "3.3.1",
+    "tailwindcss": "4.3.3",
     "typescript": "^5.6.3",
     "typescript-eslint": "^8.11.0",
     "vitest": "^2.1.4"
