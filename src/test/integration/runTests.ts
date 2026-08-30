@@ -35,6 +35,24 @@ import { matrixExtensionIds, selectedMatrixLanguages } from './matrixLanguages';
 const MATRIX = process.env.LSP_UML_MATRIX === '1';
 
 /**
+ * `npm run capture` — the screenshot harness (src/test/integration/capture.ts).
+ *
+ * A third mode rather than a flag on the default one, for the same reason the
+ * matrix is: it needs a *different workspace*. The default suites assert the
+ * folder is `corpus/typescript`; this one opens the repository itself, so
+ * tsserver indexes lsp-uml's own `src/` and the harvest has a real, large,
+ * service-shaped codebase to answer about.
+ */
+const CAPTURE = process.env.LSP_UML_CAPTURE !== undefined;
+
+/**
+ * `LSP_UML_CAPTURE=corpus` aims the same harness at `corpus/typescript` instead,
+ * so the gallery's smaller, legible figures come from the frozen fixture domain
+ * through the same live-server path. Anything else means "this repository".
+ */
+const CAPTURE_CORPUS = process.env.LSP_UML_CAPTURE === 'corpus';
+
+/**
  * ## Running inside a pre-baked conformance image (decisions/11)
  *
  * A per-language container ships the VS Code build and that language's
@@ -236,6 +254,13 @@ async function main(): Promise<void> {
 
     launchArgs.unshift(writeMatrixWorkspace(testRoot, corpus));
     launchArgs.push(`--extensions-dir=${extensionsDir}`, `--user-data-dir=${userDataDir}`);
+  } else if (CAPTURE) {
+    const workspace = CAPTURE_CORPUS
+      ? path.join(corpus, 'typescript')
+      : extensionDevelopmentPath;
+    console.log(`[capture] workspace: ${workspace}`);
+    console.log(`[capture] dumps: ${process.env.LSP_UML_CAPTURE_DIR ?? '(unset — suite skips)'}`);
+    launchArgs.unshift(workspace);
   } else {
     launchArgs.unshift(path.join(corpus, 'typescript'));
   }
@@ -263,6 +288,8 @@ async function main(): Promise<void> {
       LSP_UML_MATRIX_TOOLCHAINS: process.env.LSP_UML_MATRIX_TOOLCHAINS,
       LSP_UML_MATRIX_LANG: process.env.LSP_UML_MATRIX_LANG,
       LSP_UML_MATRIX_STRICT: process.env.LSP_UML_MATRIX_STRICT,
+      LSP_UML_CAPTURE: process.env.LSP_UML_CAPTURE,
+      LSP_UML_CAPTURE_DIR: process.env.LSP_UML_CAPTURE_DIR,
     },
   });
 }

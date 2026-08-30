@@ -125,6 +125,36 @@ describe('canvasrender: the canvas renders a harvested corpus file', function ()
     }
   });
 
+  /**
+   * The assertion above used to be the whole check, and it was not enough: it
+   * reads the model *in this process*, where a `vscode.Range`'s getters work.
+   * The canvas reads it in another one, after `webview.postMessage` has
+   * serialised it — and `vscode.Range.toJSON()` answers `[start, end]`, so
+   * `range.start` arrived `undefined` and the canvas threw on its first member
+   * row (boards/project-backlog/32, `makeSourceLocation` in src/ir/model.ts).
+   *
+   * Serialising here is the cheapest faithful stand-in for that hop: if the
+   * model does not survive `JSON.stringify`, it does not survive the bridge.
+   */
+  it('canvasrender: the harvested model survives the trip to the webview', () => {
+    const opened = api.lastCanvas;
+    assert.ok(opened, 'the previous test should have recorded a model');
+
+    const delivered = JSON.parse(JSON.stringify(opened.model)) as typeof opened.model;
+    for (const entity of delivered.entities) {
+      assert.ok(
+        Number.isFinite(entity.location.range.start.line),
+        `${entity.name}'s location did not survive serialisation: ${JSON.stringify(entity.location.range)}`,
+      );
+      for (const member of entity.members) {
+        assert.ok(
+          Number.isFinite(member.location.range.start.line),
+          `${entity.name}.${member.name}'s location did not survive serialisation: ${JSON.stringify(member.location.range)}`,
+        );
+      }
+    }
+  });
+
   it('canvasrender: expanding an entity merges a wider model into the same panel', async () => {
     // The host end of `expandEntity`. The webview cannot be driven from here,
     // so the use case is exercised through the command surface instead: harvest

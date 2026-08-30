@@ -199,6 +199,38 @@ export function makeEntityId(uri: string, qualifiedName: string): EntityId {
 }
 
 /**
+ * Build a {@link SourceLocation} that is **plain data all the way down**.
+ *
+ * This is not defensive tidying, it is the fix for a shipped bug
+ * (boards/project-backlog/32). `PlainDocumentSymbol` says a
+ * `vscode.DocumentSymbol` is *structurally* assignable to it, and it is — so the
+ * mapper used to store the provider's own `vscode.Range` object in the IR. In
+ * the extension host that is invisible: `range.start.line` reads fine through
+ * the getter, and `canvasRender.test.ts` asserted exactly that.
+ *
+ * A webview is a different process. `webview.postMessage` serialises, and
+ * `vscode.Range` carries a `toJSON` that answers `[start, end]` — measured, not
+ * assumed: a real host delivered `[{"line":3,…},{"line":7,…}]` to a real
+ * webview. So `range.start` arrived `undefined`, and the canvas threw on the
+ * first member row of any real harvest. Every picture that ever worked was a
+ * Storybook fixture, which is built from object literals and therefore fine.
+ *
+ * Rebuilding the four numbers here is the whole repair: the IR's contract
+ * already says it crosses the bridge unchanged (see this file's header), and
+ * this is what makes that true. Anything constructing a `SourceLocation` from
+ * provider output must come through here.
+ */
+export function makeSourceLocation(uri: string, range: Range): SourceLocation {
+  return {
+    uri,
+    range: {
+      start: { line: range.start.line, character: range.start.character },
+      end: { line: range.end.line, character: range.end.character },
+    },
+  };
+}
+
+/**
  * Split an id back into its parts, or `undefined` if it is not a well-formed
  * id. Splits on the LAST separator: a qualified name never contains `#`, but a
  * URI (fragments, encoded paths) may.

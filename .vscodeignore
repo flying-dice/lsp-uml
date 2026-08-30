@@ -30,3 +30,11 @@ scripts/**
 CLAUDE.md
 .storybook/**
 storybook-static/**
+
+# NOT excluded, on purpose: icon.png and images/**. The README is the listing
+# page VS Code's extension details view renders, and it points at the gallery
+# with relative paths — which only resolve if the PNGs are inside the vsix.
+# The repository is on a private GitLab, so an absolute URL is not an option.
+# Adding images/** here would silently blank out every screenshot on the
+# listing. `npx vsce ls` should show icon.png and the images/ gallery.
+# images/icon.svg is the icon's source, kept beside its output; it costs 3 KB.

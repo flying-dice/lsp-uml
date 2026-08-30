@@ -4,6 +4,106 @@ All notable changes to this extension are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project
 adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.3.1] - 2026-08-30
+
+The storefront release, and a bug it found. A first-time evaluator read the
+listing page cold, checked every claim in the prose against every pixel in the
+screenshots, and came back with six places where the two contradicted each other.
+Reconciling them meant deciding, from the code, which side was lying. Every time,
+it was the picture: the gallery had been built from Storybook fixtures and
+hand-shaped models, which are free to show things this extension does not
+produce. Rebuilding it from real harvests then exposed a real defect.
+
+### Fixed
+
+- **The canvas threw on every real harvest, and had done since it shipped.**
+  `PlainDocumentSymbol` notes that a `vscode.DocumentSymbol` is *structurally*
+  assignable to it, and it is, so the mapper stored the language server's own
+  `vscode.Range` objects straight into the IR. In the extension host that reads
+  perfectly: `range.start.line` goes through a getter and answers. A webview is a
+  different process, and `webview.postMessage` serialises. `vscode.Range` carries
+  a `toJSON` that answers `[start, end]`, so what arrived in the canvas was an
+  array, `range.start` was `undefined`, and the first member row it tried to draw
+  threw a `TypeError`. Measured, not deduced: a real host was made to deliver a
+  real harvested model to a real webview, and it delivered
+  `[{"line":3,…},{"line":7,…}]`.
+
+  Every layer's tests agreed with each other and none of them met the wire. The
+  unit tests build ranges as object literals, which serialise fine. The Storybook
+  run drives the built bundle, but on those same literals. The integration test
+  asserted `member.location.range.start.line` was finite *in the host*, where it
+  always was. The 3D view and the canvas sequence view read locations the same
+  way and were exposed to the same failure.
+
+  The harvest now builds every `SourceLocation` through `makeSourceLocation`,
+  which rebuilds the four numbers as plain data, so the IR really is what its
+  own header claims: a value that crosses the bridge unchanged. Guarded in two
+  places that would each have caught it: a unit test that maps a deliberately
+  wire-hostile Range (getters that work, a `toJSON` that lies) and requires the
+  output to survive `JSON.stringify`, and an integration test that serialises the
+  real harvested model before asserting on it.
+
+### Changed
+
+- **The screenshot gallery is now captured from real harvests, end to end.** The
+  0.3.0 gallery was assembled from Storybook fixtures and hand-shaped models, and
+  it showed six things the product does not do: `+`/`-`/`#` visibility glyphs and
+  an underlined static member (no provider command reports modifiers, so the
+  harvest records visibility as unknown and both renderers draw nothing); an
+  `<<external>>` stub on a class diagram (a subtype outside the harvested scope
+  is dropped, not stubbed, so a phase-1 harvest cannot produce one); an
+  `<<external>>` participant on a sequence diagram captioned as default output
+  (`lsp-uml.sequence.includeExternal` defaults false, and the emitter filters
+  them); a canvas header reading "3 of 10 partially harvested" (every type is
+  partial until associations exist, so a real harvest always reads N of N); and
+  two invented footer sentences that appear nowhere in the code.
+
+  All six shots are now rendered from models a live language server actually
+  produced. Four of them are the frozen corpus; the new hero is this extension
+  harvesting its own `src/` tree, 184 types, which is also the "does it work on
+  something real" question the review asked first.
+
+- **The README says what the harvest can and cannot do, accurately.** The
+  no-association-edges limit moved up into the opening paragraph, where
+  expectations get set, and now says precisely what is true: the harvest produces
+  inheritance and implementation edges, both renderers can draw associations and
+  dependencies and the 3D legend lists them, and nothing emits one. "Visibility
+  is unknown" is no longer hedged as a TypeScript quirk; it is every language.
+  The inheritance sentence now says what happens to an endpoint outside the
+  scope. The 3D view's two bounds (call flow from the first 50 callable members,
+  at most 150 types) are in the limitations section rather than only in the
+  changelog. The page leads with the canvas and its `＋` grow-outward loop, and
+  the PlantUML render is a section of its own rather than the front door.
+  Pointers into `docs/`, `boards/` and `decisions/` are gone, because a reader
+  of the marketplace listing does not have the repository; a support line and a
+  two-line Development section replace them, and the quick start no longer names
+  a version-pinned vsix.
+
+- **`npm run package` passes `--no-rewrite-relative-links`.** vsce's default is to
+  rewrite a README's relative image paths into absolute URLs at the repository it
+  can detect, and it refuses to package when it cannot detect one. Neither
+  behaviour is wanted here: the details view resolves relative paths against the
+  installed extension, and this repository is private, so an absolute URL would
+  404 for every reader. The flag keeps the paths relative, which is the only form
+  that works for a vsix handed round directly.
+
+- **The icon has a lighter plate and a rim.** It was dark navy on a dark
+  gradient, which is invisible in a VS Code dark sidebar. Same mark, checked at
+  128, 64, 32 and 24 px against both a dark and a light ground.
+
+### Added
+
+- **A screenshot capture pipeline, in two halves.** `npm run capture`
+  (`src/test/integration/capture.ts`) opens this repository, or the corpus, in a
+  real VS Code and dumps what the harvest actually produced as JSON;
+  `npm run shoot` (`scripts/shoot.mjs`) renders those dumps through the real
+  emitters and the real webview documents, CSP and all, in a headless Chromium.
+  The split is forced by the problem: only the extension host has a language
+  server, and only a browser can screenshot a webview. Neither half may invent
+  data for the other, which is what makes the gallery checkable. It is also what
+  found the range bug above, by being the first thing ever to put a real model in
+  front of the real canvas.
+
 ## [0.3.0] - 2026-08-30
 
 ### Added

@@ -31,7 +31,7 @@ import type {
   UmlModel,
   UmlRelationship,
 } from '../ir';
-import { createModel, makeEntityId } from '../ir';
+import { createModel, makeEntityId, makeSourceLocation } from '../ir';
 
 // ---------------------------------------------------------------------------
 // Input shapes
@@ -255,7 +255,7 @@ function toMember(symbol: PlainDocumentSymbol, uri: string, kind: MemberKind): U
     // reports them, so visibility is genuinely unknown. docs/07-ir-reference.md
     // forbids quietly promoting that to `public`.
     visibility: 'unknown',
-    location: { uri, range: symbol.range },
+    location: makeSourceLocation(uri, symbol.range),
   };
 }
 
@@ -443,7 +443,7 @@ export function mapDocument(
       qualifiedName: draft.qualifiedName,
       kind: draft.kind,
       members: draft.paired.map((entry) => entry.member),
-      location: { uri, range: draft.range },
+      location: makeSourceLocation(uri, draft.range),
       completeness: STRUCTURE_ONLY,
     });
   }

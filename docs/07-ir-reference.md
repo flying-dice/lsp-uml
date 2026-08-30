@@ -37,6 +37,8 @@ An endpoint may reference an entity that is **not** in `entities` — the target
 
 **`SourceLocation`** is `{ uri: string, range: { start, end } }` with zero-based `{ line, character }` positions, matching both LSP and VS Code. `uri` is a *string*, not a `vscode.Uri`, so the IR survives the postMessage bridge. Every entity and member carries one, which is what makes click-through-to-code work.
 
+**Build one with `makeSourceLocation(uri, range)`, never as an object literal over provider output.** "Survives the bridge" is a property that has to be constructed, not assumed: a `vscode.Range` is *structurally* a `Range` and type-checks perfectly, but it carries a `toJSON` answering `[start, end]`, so a model holding one arrives in a webview with `range.start === undefined`. That shipped in 0.3.0 and broke the canvas on every real harvest (0.3.1 fixed it). `makeSourceLocation` rebuilds the four numbers as plain data; `src/harvest/mapSymbols.test.ts` guards it with a Range whose getters work and whose serialisation lies.
+
 **`UmlModelMeta`** records `irVersion`, `generatedAt` (ISO 8601), and optionally `scope` (`file` \| `folder` \| `workspace`, plus its uri), `phases` (which of decision 07's harvest phases contributed), and `notes` (human-readable degradation messages to surface in the UI).
 
 ## Identity

@@ -1,115 +1,258 @@
 # LSP UML
 
-Generate UML **class** and **sequence** diagrams from whatever language server
-VS Code already has running. No per-language parser, no Java runtime, no
-PlantUML server, no network call.
+UML class and sequence diagrams drawn from the language server VS Code already
+has running. No per-language parser, no Java runtime, no PlantUML server, no
+network call.
 
-## The insight
+Your editor already understands your code. The outline view, "Go to
+Implementation" and the call hierarchy panel are all fed by a language server
+that has parsed and resolved the whole project. lsp-uml asks that server the
+same questions through VS Code's built-in provider commands, maps the answers
+into a small language-neutral model, and draws it. One *harvest* is one pass of
+that questioning over a scope you picked: a file, or a folder. That's the whole
+trick, and it's why one code path covers TypeScript, Java, Python, Go and
+anything else you have a language extension for.
 
-Your language server already understands your code. It knows every class,
-member, supertype, implementor and call site — that is what powers the outline
-view, "Go to Implementation" and the call-hierarchy panel. lsp-uml never parses
-a line of source: it asks VS Code's built-in **provider commands** for what the
-server already knows, maps the answers into a small **language-neutral UML IR**
-that absorbs each server's quirks, and hands that IR to a renderer. One
-pipeline, every language — and a hard ceiling that the extension is honest
-about: **where a language server exposes less, the diagram shows less, and says
-so rather than guessing.**
+It also sets the ceiling, and the ceiling is worth knowing before you install.
+A harvest finds the types, their members with full signatures, and inheritance
+and implementation edges. It does **not** yet find association or dependency
+edges: resolving `catalog : Catalog` from a label into an arrow between two
+boxes is a later phase and it isn't built. So a diagram tells you what exists
+and what extends what, and it says on its own face that the rest is missing.
 
-Architecture and the reasoning behind each layer: `docs/02-architecture.md` and
-`decisions/`.
+![The interactive canvas showing lsp-uml harvesting its own src folder: 184 types, 6 relationships, and a header counting the caveats](images/self-harvest.png)
+
+That's lsp-uml pointed at its own `src/` tree: 184 types out of a real,
+service-shaped codebase, harvested in one gesture through the TypeScript server
+you already have. The header bar counts what is on screen and badges what the
+harvest could not see. Six relationships across 184 types is not a bug in the
+picture, it is this codebase: it is built from interfaces and functions rather
+than deep class hierarchies, and the diagram declines to invent an edge to make
+itself look busier.
 
 ## Quick start
 
-1. Install the extension (or `code --install-extension lsp-uml-0.2.0.vsix`).
-2. Open the project you want to diagram and let its language server warm up —
-   lsp-uml draws what the server can answer *right now*, so give jdtls or
-   rust-analyzer a moment to finish indexing.
-3. Put the cursor in a file and run **LSP UML: Class Diagram** from the command
-   palette, or right-click in the editor and pick **Class Diagram**.
-4. A diagram opens beside your editor. Save the file and it redraws itself.
+1. Install the extension from the Extensions view, or from wherever your
+   organisation distributes it.
+2. Open the project you want to diagram and give its language server a moment.
+   Diagrams are drawn from what the server can answer *right now*, so jdtls and
+   rust-analyzer need to finish indexing first.
+3. Put the cursor in a file and run **LSP UML: Open in Canvas** from the command
+   palette, or right-click in the editor and pick it from the LSP-UML menu.
+4. A canvas opens beside your editor. Save the file and it redraws.
 
-The full walkthrough — every interaction, and what to do when a diagram comes
-back empty — is `docs/13-user-guide.md`.
+Right-clicking a folder in the Explorer does the same for everything inside it,
+under a cancellable progress notification, stopping at 500 files. If a diagram
+comes back empty, the **LSP UML** output channel has the full text of the run:
+usually the server had not finished indexing.
 
-## The three diagrams
+## The canvas, and the button that earns its keep
 
-| Diagram | How you get it | Renderer |
-| --- | --- | --- |
-| **Class diagram** | **LSP UML: Class Diagram** — palette, editor context menu, or the Explorer context menu on a **file or folder** | PlantUML preview, or the canvas if `lsp-uml.defaultRenderer` is `canvas` |
-| **Class diagram, interactively** | **LSP UML: Open in Canvas** — palette or editor context menu | Always the interactive canvas |
-| **Sequence diagram** | **LSP UML: Sequence Diagram**, with the cursor inside a function or method | PlantUML preview, or the canvas if `lsp-uml.defaultRenderer` is `canvas` |
+![The canvas showing eleven harvested types with full member signatures, inheritance and implementation arrows, and a header reading eleven of eleven types are partially harvested](images/canvas.png)
 
-A folder harvest runs under a cancellable progress notification and stops at 500
-files, recording the truncation in the diagram's note.
+The canvas is a Svelte and svelte-flow webview, laid out by elkjs in a worker and
+themed from your VS Code colours. Click a type's header to jump to its
+declaration, click a member row to jump to that member. Nodes you drag stay where
+you put them, including across a refresh. `▸`/`▾` folds a type's member
+compartment away.
 
-### The PlantUML preview
+The button that earns its keep is `＋`. It harvests the file that type lives in
+and merges the result into what is already on screen. That is the loop this
+extension is built around: start from the one class you actually care about, hit
+`＋` on whatever it touches, and grow the diagram outward until the shape of the
+thing shows up. Harvesting a whole tree in one go is possible, and the picture
+above shows what 184 types looks like, but a diagram you grew is a diagram you
+can read.
 
-The diagram is rendered offline by a bundled PlantUML engine (`@plantuml/core`)
-running inside the webview under a strict CSP. The panel has zoom in / out /
-reset, a **Show source** pane, and **Copy PlantUML source**. One panel is reused,
-so re-running a command retitles and redraws in place.
+The header bar keeps a running count of types and relationships and badges every
+caveat. On the shot above it reads *eleven of eleven types are partially
+harvested*, and it will read *all of them* on your code too, until association
+edges exist. That is the honest reading of the completeness data, not a warning
+about your project.
 
-### The interactive canvas
+Sequence diagrams work on the canvas too, and there they are clickable: a message
+takes you to the call site, and `＋` on a call the walk stopped at harvests
+deeper without regenerating the diagram.
 
-A Svelte + svelte-flow webview laid out by **elkjs** in a worker, themed from
-your VS Code colours:
+## Sequence diagrams
 
-- **Pan and zoom** the graph; nodes you drag stay where you put them.
-- **Click a type's header** to jump to its declaration; **click a member row**
-  to jump to that member's declaration.
-- **▸ / ▾** collapses and expands a type's member compartment.
-- **＋ (Expand Related Types)** harvests the file that type lives in and merges
-  the result into the canvas — the way you grow a diagram outward from one class.
-- A header bar counts the types and relationships on screen and badges every
-  caveat the harvest recorded; incompletely harvested types carry their own
-  `partial` badge.
+![A sequence diagram of LendingService.checkout with seven participants, the standing static-call note, and a footer recording four call targets omitted because they lie outside the workspace](images/sequence-diagram.png)
 
-Sequence diagrams stay on PlantUML: the canvas draws entity boxes and
-relationship edges from a `UmlModel`, and a call graph is a different model
-(`decisions/08-sequence-call-model.md`).
+Put the cursor inside a function or method and run **LSP UML: Sequence Diagram**.
+The call hierarchy provider hands over the outgoing calls, lsp-uml walks them
+three levels deep by default, and draws what it found. Wherever the walk stopped,
+the diagram says where and why: depth limit, recursion, a hop into
+`node_modules`. Nothing gets dropped quietly.
 
-### The 3D system view (experimental)
+Calls into code outside your workspace are left out by default, because
+`Date.setDate` and `Array.push` bury the collaboration you asked about. Left out
+is not hidden: the footer of the shot above is the diagram counting the four it
+dropped and naming the setting that brings them back
+(`lsp-uml.sequence.includeExternal`).
 
-**LSP UML: 3D View (experimental)** draws the same harvest as a starfield —
-types as spheres sized by member count, relationships as lines, and calls between
-them as pulses flowing from caller to callee — with a permanent on-screen caveat
-that those pulses are **static call sites, not observed runtime traffic**. The
-layout is seeded, so the same code always produces the same picture. See
-`docs/14-3d-view.md`.
+Message order is source order. There are no conditionals and no loops in there,
+because static call data doesn't have any, and every sequence diagram carries a
+note saying so. It's a map of what can call what, not a trace.
 
-## Live update
+## Rendering to PlantUML
+
+![A PlantUML class diagram of a domain folder, seven types with full signatures, two inheritance arrows, and a partial-data note](images/class-diagram.png)
+
+**LSP UML: Class Diagram** renders the same harvest as PlantUML instead, which is
+what you want when the diagram is going into a document or a review. Diagrams
+render offline: `@plantuml/core` is bundled into the extension and runs inside the
+webview under a strict CSP, so there is no jar to install, no server to point at,
+and nothing leaves your machine at any point.
+
+![The PlantUML preview panel with the source pane open beside the rendered diagram](images/preview-panel.png)
+
+The panel has zoom controls, a source pane and a copy button. One panel gets
+reused, so re-running a command redraws in place rather than burying you in tabs.
+`lsp-uml.defaultRenderer` decides which of the two targets **Class Diagram** and
+**Sequence Diagram** open, and it ships as `plantuml`. Set it to `canvas` if you
+would rather they landed there; **Open in Canvas** ignores it either way.
+
+## The 3D system view (experimental)
+
+![The 3D system view: eleven types as spheres, relationships as lines, call flow as pulses, with the static-call caveat pinned on screen](images/3d-view.png)
+
+**LSP UML: 3D View (experimental)** draws the same harvest as a starfield.
+Spheres are types, sized by member count and coloured by kind. Lines are
+relationships. The moving dots are call flow, running from caller to callee.
+Drag to orbit, scroll to zoom, click a sphere to open it.
+
+The dots are the part that needs a warning label, and the label stays on screen
+the whole time the view is open: they are **static call sites, not observed
+execution**. Every APM dashboard on earth uses a moving particle to mean "traffic
+is flowing through here right now", and this extension has never run your
+program. An edge's weight counts lines of source. A call in a loop counts once. A
+call on a branch that never runs counts the same as one on the hot path.
+
+The legend lists line styles for association and dependency as well. Those are
+kinds the renderer knows how to draw, waiting for a harvest phase that can
+produce them; nothing in the picture is one today.
+
+Experimental means narrower on purpose: no live update, no export, no diagram
+session. Re-running the command is the refresh.
+
+## Diagrams that keep up
 
 An open diagram tracks the code it came from. Editing a contributing file marks
-the diagram **stale** immediately; saving one re-runs the *same* harvest and
-pushes the result into the open panel — debounced, and serialised so a burst of
-saves collapses into one re-harvest. The canvas keeps your layout across the
-refresh.
+it stale straight away. Saving one re-runs the same harvest and pushes the result
+into the panel, debounced and serialised so a burst of saves collapses into a
+single re-harvest. The canvas keeps your layout across the refresh.
 
-A status-bar item shows which of the four states the diagram is in — `LSP UML:
-live`, `stale`, `refreshing`, or `pinned` — and clicking it refreshes. The panel
-title carries the same news as a `(stale)` or `(pinned)` suffix.
-
-- Turn `lsp-uml.refreshOnSave` off and diagrams go stale on save instead of
-  redrawing, waiting for **LSP UML: Refresh Diagram**.
-- **LSP UML: Pin / Unpin Diagram** freezes *one* diagram whatever the setting
-  says — useful when you want a before-and-after while you refactor.
+A status bar item shows which of four states the diagram is in (`live`, `stale`,
+`refreshing`, `pinned`), and clicking it refreshes. Set `lsp-uml.refreshOnSave`
+to `false` if you'd rather diagrams went stale on save and waited to be told.
+**LSP UML: Pin / Unpin Diagram** freezes one diagram whatever that setting says,
+which is what you want when you're holding a before and after side by side
+through a refactor.
 
 ## Export
 
-**LSP UML: Export Diagram** (also a button on the diagram tab) writes what is on
-screen, from **either** renderer, through a normal save dialog:
+**LSP UML: Export Diagram** writes what is on screen, from either renderer,
+through a normal save dialog: SVG (the canvas preserves your layout, dragged
+nodes and all), PNG at `lsp-uml.export.pngScale`, or PlantUML source. Saving the
+`.puml` has its own command as well, and it proposes the file next to the code it
+came from.
 
-| Format | What you get |
-| --- | --- |
-| **SVG** | The diagram as vector art. From the canvas it preserves your layout, dragged nodes included. |
-| **PNG** | The same picture rasterised at `lsp-uml.export.pngScale` (2× by default). |
-| **PlantUML source (.puml)** | The diagram as portable text. Also its own command, **LSP UML: Save PlantUML Source (.puml)**, which proposes the file *next to* the code it came from. |
+Whatever the harvest could not see travels with the export. The partial-data note
+is inside the PlantUML, and the canvas draws its caveat block into the SVG. An
+exported diagram should not be mistaken for a complete one.
 
-Whatever the harvest could not see travels with the export: the `Partial data`
-note is inside the PlantUML, and the canvas's SVG draws its own caveat block and
-badges the incomplete types. An exported diagram is never mistaken for a
-complete picture.
+## What these diagrams cannot show
+
+This is the section to read before you rely on any of it. None of it is a bug to
+report. These are measured behaviours, and every one of them shows up on the
+diagram itself rather than only down here.
+
+**There are no association or dependency edges, at all.** Resolving member types
+to boxes is a later harvest phase and it isn't built, so every type honestly
+reports its associations as unresolved. A real harvest produces exactly two kinds
+of edge: inheritance, and implementation. Both renderers can draw associations
+and dependencies, and the 3D legend lists them, because the model has always had
+room for them. Nothing fills that room yet.
+
+**Member signatures are labels, not resolved types.** A row reading
+`item : MediaItem` is display text. Nothing has resolved `MediaItem` to a type,
+so there is no edge to it and no association claim. On TypeScript that text comes
+from the hover provider, because tsserver reports an empty `detail` for every
+member; other servers fill `detail` themselves and keep their own wording. The
+hover pass is capped at 500 lookups per harvest and says so in the diagram when
+it runs out. Turn it off with `lsp-uml.signatures` if you would rather not spend
+a request per bare member.
+
+**Visibility, `static` and `abstract` are unknown, on every language.** No
+provider command reports modifiers, so the harvest records visibility as unknown
+rather than guessing it from a naming convention, and both renderers draw no
+glyph rather than a wrong one. If you are looking at a UML tool that shows you
+`+` and `-`, it either has a parser or it is guessing.
+
+**Inheritance is partial by scope.** There is exactly one route to an edge, which
+is to ask a supertype who implements it. So an edge appears only when the
+*supertype* is inside the scope you harvested, and a subtype the server names
+from outside that scope is dropped rather than drawn as a stub: an endpoint we
+did not harvest has no honest name to put on the diagram. Diagram a subclass on
+its own and you get the class with no arrow, and the diagram says as much. That
+is why every type is stamped as partially harvested, and why the canvas header
+always reads *N of N*.
+
+**The 3D view samples.** Call flow is walked from the first 50 callable members
+in scope, one level deep, and at most 150 types are drawn. Both bounds are
+reported in the view's own caveat list when they bite, so a sparse picture reads
+as "the walk stopped here" rather than as "this system makes no calls".
+
+**Java's first minute is misleading.** `redhat.java` defaults to a hybrid launch
+mode where a syntax-only server answers document symbols within a second or two,
+while the real jdtls is still importing the project in the background. Generate a
+diagram in that window and you get every type and no edges. The harvest re-probes
+for a few seconds before it gives up, and if nothing has answered by then it says
+the server may still be indexing instead of pinning the blame on your code.
+Refresh once the import finishes, or set `java.server.launchMode` to `Standard`.
+
+Two smaller ones: a sequence diagram on the canvas cannot be exported (render it
+as PlantUML if you need a file), and there are no component diagrams yet.
+
+When a diagram is incomplete the extension says so in three places: a partial-data
+note in the diagram itself, caveat badges on the canvas, and the full text of
+every run in the **LSP UML** output channel. A popup is reserved for the one case
+where the harvest found no types at all, because then there's no diagram to carry
+the explanation and your previous one is still on screen.
+
+## Language support
+
+lsp-uml has no parsers, so this is not a list of languages *we* support. It is a
+list of language *servers* that were measured, against one eleven-type fixture
+domain implemented six times, on VS Code 1.135.0.
+
+| Language | Server | Result |
+| --- | --- | --- |
+| TypeScript | tsserver (built in) | **Verified.** Every entity and edge, members complete with full signatures from the hover provider. JavaScript rides the same server. |
+| Java | jdtls (`redhat.java`) | **Verified**, and the richest row: return types, fields, constructors and enum constants all distinguished. Mind the warm-up. |
+| Python | Pylance | **Verified.** Everything answers, but Python has no `interface` and no `enum` declaration, so a `Protocol` draws as a class and realization reads as inheritance. |
+| Rust | rust-analyzer | **Verified.** Methods live in `impl` blocks, which the harvest folds back onto the type they implement. All three edges read as implementation, since `MediaItem` and `Notifier` are traits. |
+| Go | gopls | **Verified, in a container.** Twelve entities rather than eleven, because `ItemDetails` is the embedded struct standing in for a base class, and `LoanStatus` draws as a class since a named `int` is not an enum to gopls. |
+| C# | Roslyn | **Pending.** The row and its expectations are written and light up on the first green CI image run. |
+
+Anything else with a `documentSymbol` provider draws something. A language with
+no server at all degrades to an empty but well-formed model, plus a note that
+points at the server. Not an error dialog, and not a stack trace.
+
+## Requirements
+
+VS Code `^1.90.0`, and a language extension for whatever you're diagramming. It
+has to provide document symbols. Inheritance edges also want an implementation
+provider, and sequence diagrams want a call hierarchy provider. TypeScript and
+JavaScript work out of the box; everything else needs its usual extension
+installed and warmed up.
+
+That's the whole list. The PlantUML engine ships inside this extension and runs
+in the webview.
+
+Bugs and requests are welcome as issues on the project's GitLab repository,
+wherever your organisation has it hosted. The **LSP UML** output channel holds
+the full text of a run and is the single most useful thing to paste into one.
 
 ## Commands
 
@@ -118,6 +261,7 @@ complete picture.
 | LSP UML: Class Diagram | `lsp-uml.generateClassDiagram` |
 | LSP UML: Sequence Diagram | `lsp-uml.generateSequenceDiagram` |
 | LSP UML: Open in Canvas | `lsp-uml.openInCanvas` |
+| LSP UML: 3D View (experimental) | `lsp-uml.open3dView` |
 | LSP UML: Refresh Diagram | `lsp-uml.refreshDiagram` |
 | LSP UML: Pin / Unpin Diagram | `lsp-uml.togglePinDiagram` |
 | LSP UML: Export Diagram | `lsp-uml.exportDiagram` |
@@ -125,103 +269,36 @@ complete picture.
 
 ## Settings
 
-| Setting | Type | Default | What it does |
-| --- | --- | --- | --- |
-| `lsp-uml.refreshOnSave` | boolean | `true` | Re-harvest and re-render an open diagram when a contributing file is saved. Off means the diagram is marked `(stale)` and waits for **Refresh Diagram**. Pinning overrides this for one diagram. |
-| `lsp-uml.defaultRenderer` | `plantuml` \| `canvas` | `plantuml` | Which render target **Class Diagram** and **Sequence Diagram** open. **Open in Canvas** ignores it. On the canvas a sequence diagram is interactive: click a message to jump to the call site, click `＋` on a call the walk stopped at to harvest deeper in place. |
-| `lsp-uml.signatures` | `on` \| `off` | `on` | Fill in member signatures (parameters and return types) from the language server's hover text where the symbol provider reports none — which on TypeScript is every member. Display text only; never parsed for types or relationships. One hover request per bare member, capped at 500 per diagram. |
-| `lsp-uml.export.pngScale` | number 1–8 | `2` | Resolution multiplier for a PNG export. Export SVG instead if you want resolution independence. |
-| `lsp-uml.sequence.maxDepth` | integer 1–10 | `3` | How many levels of outgoing calls a sequence diagram expands. Calls at the limit are still drawn, marked truncated — never silently dropped. |
-| `lsp-uml.sequence.includeExternal` | boolean | `false` | Show calls into code outside the workspace (`lib.es5.d.ts`, `node_modules`, the standard library) as `<<external>>` participants. Off by default, because `Array.push` buries the collaboration you asked about. |
-
-## Language support
-
-lsp-uml has no parsers, so this is not a list of languages *we* support — it is a
-list of languages whose **servers** were measured, against one eleven-type
-fixture domain implemented six times. Summary of `docs/10-language-matrix.md`:
-
-| Language | Server | Result |
+| Setting | Default | What it does |
 | --- | --- | --- |
-| **TypeScript** | tsserver (built in) | **Verified.** All entities and edges, members complete with full signatures — read from the hover provider, because tsserver's `DocumentSymbol.detail` is always empty. JavaScript rides the same server and is not separately measured. |
-| **Java** | jdtls (`redhat.java`) | **Verified, richest row.** Members carry return types; fields, constructors and enum constants are all distinguished. See the warm-up caveat below. |
-| **Python** | Pylance (`ms-python.python`) | **Verified.** Everything answers — but Python has no `interface` and no `enum` declaration, so a `Protocol` is drawn as a class and realization edges read as inheritance. |
-| **Rust** | rust-analyzer | **Verified, degraded.** Structs come back as fields only: methods live in `impl` blocks the harvest walks past, and trait edges resolve to those `impl` blocks rather than to the type. A Rust class diagram is currently a field list (card 22). |
-| **Go** | gopls | **Measured in a container, one known issue.** All twelve entities with exact kinds and member types; gopls answers implementations in *both* directions, so every relationship currently appears twice, once reversed (card 24). |
-| **C#** | Roslyn (`ms-dotnettools.csharp`) | **Pending.** The row and its expectations are written; it lights up on the first green CI image run. |
+| `lsp-uml.refreshOnSave` | `true` | Re-harvest and redraw an open diagram when a contributing file is saved. Off marks it `(stale)` instead. |
+| `lsp-uml.defaultRenderer` | `plantuml` | Which renderer **Class Diagram** and **Sequence Diagram** open. `canvas` is the other option. **Open in Canvas** ignores it. |
+| `lsp-uml.signatures` | `on` | Fill in member signatures from hover text where the symbol provider reports none. Display text only, capped at 500 lookups per harvest. |
+| `lsp-uml.export.pngScale` | `2` | Resolution multiplier for a PNG export, 1 to 8. Export SVG if you want resolution independence. |
+| `lsp-uml.sequence.maxDepth` | `3` | How many levels of outgoing calls a sequence diagram expands, 1 to 10. Calls at the limit are drawn and marked, never dropped. |
+| `lsp-uml.sequence.includeExternal` | `false` | Show calls into `node_modules` and the standard library as `<<external>>` participants. Off, because `Array.push` buries the collaboration you asked about. The diagram counts what it dropped either way. |
 
-Anything else with a `documentSymbol` provider draws *something*. A language with
-no server at all degrades to an empty, well-formed model plus a note that blames
-the server — never an error dialog or a stack trace.
+Two bounds are not settings, and are listed here because they shape what you see:
+the 3D view walks call flow from the first 50 callable members in scope and draws
+at most 150 types.
 
-Read `docs/10-language-matrix.md` for the measured numbers, the per-server
-findings, and how to reproduce them.
+## About the screenshots
 
-## Honest limitations
-
-Each of these is a measured behaviour, not a bug to report:
-
-| Limitation | Why |
-| --- | --- |
-| **Member signatures are labels, not resolved types** | A row reading `item : MediaItem` is display text. Nothing has resolved `MediaItem` to a type, so there is no edge to it and no `associations` claim — that is harvest phase 3, and it is unbuilt. On TypeScript the text comes from the *hover* provider, because tsserver's `DocumentSymbol.detail` is always empty; every other server fills `detail` itself and keeps its own wording. Turn it off with `lsp-uml.signatures` if you would rather not spend one hover request per bare member. |
-| **Visibility, `static` and `abstract` are unknown** | No provider command reports modifiers. Members show as `unknown` visibility rather than a guess inferred from a name. |
-| **Inheritance is partial by scope** | There is one route to an edge — ask a supertype for its implementors — so an edge appears only when the *supertype* is inside the harvested scope. Diagram a subclass on its own and you get the class with no arrow, and the diagram says so. Every entity is therefore stamped `inheritance: partial`. |
-| **No association or dependency edges** | Harvest phase 3 (typed associations from semantic tokens and definitions) is unbuilt. Every entity honestly reports `associations: none`. |
-| **A sequence diagram on the canvas cannot be exported** | `exportSvg.ts` serialises a class graph, and a sequence layout is not one. Render it as PlantUML to export it as SVG, PNG or `.puml`. |
-| **No component diagrams** | Roadmap — `boards/project-backlog/18-component-diagram-from-workspace-symbols.md`. |
-| **A sequence diagram is static call data** | Message order follows the order calls appear in the source; conditionals and loops are not shown, and the diagram carries a note saying so. Recursion is drawn as an annotated self-message, not expanded. |
-| **Java's first minute lies** | `redhat.java` defaults to a Hybrid launch mode where a syntax-only server answers document symbols while the real jdtls imports the project. A Java diagram generated too early shows every type and no inheritance (card 21). Wait for the import to finish, or set `java.server.launchMode` to `Standard`. |
-| **Folder harvests stop at 500 files** | A hard cap so a large workspace cannot hang the editor; the truncation is recorded in the diagram note. |
-
-When a diagram is incomplete the extension says so in three places: a
-`Partial data` note inside the diagram (caveat badges on the canvas), the full
-text of every run in the **LSP UML** output channel (*View → Output → LSP UML*),
-and a warning notification reserved for the case where the harvest found no types
-at all — because then there is no diagram to carry the explanation, and your
-previous diagram is left on screen.
-
-## Requirements
-
-- VS Code `^1.90.0`.
-- A language extension for the code you are diagramming, providing **document
-  symbols** and — for inheritance edges — an **implementation provider**, and for
-  sequence diagrams a **call-hierarchy provider**. TypeScript and JavaScript work
-  out of the box; other languages need their usual extension installed and warmed
-  up.
-- Nothing else. The PlantUML engine ships inside the extension and runs in the
-  webview: no Java runtime, no server, no internet access at any point.
+None of them are mock-ups, and none of them are Storybook fixtures. Every model
+behind them was harvested by a real language server inside a real VS Code, dumped
+to JSON, and rendered through the emitters and the webview bundles this extension
+ships (`npm run capture`, then `npm run shoot`). That pipeline is the reason this
+page could be checked rather than trusted, and writing it found a bug: on a real
+harvest the canvas was throwing, because the model was carrying the language
+server's own range objects and they do not survive the trip into a webview. Fixed
+in 0.3.1.
 
 ## Development
 
-```bash
-npm install
-npm run build              # bundles src/ + the canvas, and the PlantUML engine into out/media/
-npm run watch              # same, incremental
-npm run typecheck          # tsc + svelte-check
-npm run lint               # includes the architectural boundary rules
-npm test                   # unit tests (vitest)
-npm run test:integration   # a real VS Code host against corpus/typescript
-npm run test:matrix        # every language server this machine happens to have
-npm run conformance        # every language, each in its own Docker image
-npm run package            # writes lsp-uml-<version>.vsix to the repo root
-```
-
-Press <kbd>F5</kbd> to launch an Extension Development Host. `npm run build` must
-have run at least once, or the preview has no engine to load.
-
-`npm run conformance [lang…]` needs **only Docker** — no JDK, no Go toolchain, no
-.NET SDK. `.devcontainer/<lang>/devcontainer.json` opens those same images
-interactively, so "works in my devcontainer" and "passes CI" cannot drift apart.
-The pipeline is `.gitlab-ci.yml`, documented in `docs/12-ci.md`.
-
-## Roadmap
-
-The backlog is in the repository, as cards: `boards/project-backlog/`. Landed for
-0.2.0: sequence diagrams (17), the interactive canvas (09/10/23), live update
-(08), export (11), the language matrix (12) and containerized CI (13). Next up:
-component diagrams (18), Rust `impl` blocks (22), the gopls edge duplication
-(24), and the jdtls warm-up ladder (21). Architectural choices are recorded in
-`decisions/`.
+Clone the repository, `npm install`, `npm run build`, then <kbd>F5</kbd> for an
+Extension Development Host. The contributor guide, the architecture notes and the
+decision records all live in the repository.
 
 ## License
 
-MIT — see `LICENSE`.
+MIT, see `LICENSE`.

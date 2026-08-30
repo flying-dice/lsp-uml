@@ -31,6 +31,7 @@ export {
   createModel,
   makeEntityId,
   makeRelationshipKey,
+  makeSourceLocation,
   mergeEntities,
   mergeModels,
   parseEntityId,

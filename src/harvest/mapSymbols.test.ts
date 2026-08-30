@@ -809,3 +809,58 @@ describe('dedupeReversedHierarchy', () => {
     expect(dedupeReversedHierarchy(mixed, entities).filter((edge) => edge.kind === 'association')).toHaveLength(2);
   });
 });
+
+/**
+ * The regression guard for the bug card 32's screenshot harness found.
+ *
+ * A `vscode.Range` is *structurally* a `Range`, so the mapper accepted the
+ * provider's own object and stored it in the IR. In the extension host that
+ * reads correctly. Across `webview.postMessage` it does not: `vscode.Range`
+ * carries a `toJSON` answering `[start, end]`, so the canvas received an array,
+ * `range.start` was `undefined`, and every real harvest threw on its first
+ * member row. Fixtures never caught it because a fixture is an object literal.
+ *
+ * The fixture below is therefore the shape that broke it — a Range-like whose
+ * getters work locally and whose serialisation does not.
+ */
+describe('the IR crosses the webview bridge as plain data', () => {
+  class WireHostileRange {
+    constructor(
+      readonly start: { line: number; character: number },
+      readonly end: { line: number; character: number },
+    ) {}
+    /** Exactly what `vscode.Range` does. */
+    toJSON(): unknown {
+      return [this.start, this.end];
+    }
+  }
+
+  const hostile = (line: number): Range =>
+    new WireHostileRange({ line, character: 0 }, { line, character: 20 });
+
+  const overTheWire = <T>(value: T): T => JSON.parse(JSON.stringify(value)) as T;
+
+  const mapped = mapDocumentSymbols(URI, [
+    {
+      name: 'Book',
+      kind: SymbolKindCode.Class,
+      range: hostile(1),
+      selectionRange: hostile(1),
+      children: [
+        { name: 'title', kind: SymbolKindCode.Property, range: hostile(2), selectionRange: hostile(2) },
+      ],
+    },
+  ]);
+
+  it('rebuilds an entity location that survives serialisation', () => {
+    expect(overTheWire(mapped[0]?.location.range)?.start.line).toBe(1);
+  });
+
+  it('rebuilds a member location that survives serialisation', () => {
+    expect(overTheWire(mapped[0]?.members[0]?.location.range)?.start.line).toBe(2);
+  });
+
+  it('proves the fixture really is hostile, so the guard cannot rot', () => {
+    expect(overTheWire({ range: hostile(3) }).range.start).toBeUndefined();
+  });
+});

@@ -17,12 +17,17 @@ import Mocha from 'mocha';
  */
 export async function run(): Promise<void> {
   const matrix = process.env.LSP_UML_MATRIX === '1';
+  const capture = process.env.LSP_UML_CAPTURE !== undefined;
   // A cold jdtls can take minutes to answer its first request; the per-suite
   // timeouts in matrix.test.ts are what actually bound it.
-  const mocha = new Mocha({ ui: 'bdd', color: true, timeout: matrix ? 600_000 : 60_000 });
+  const mocha = new Mocha({ ui: 'bdd', color: true, timeout: matrix || capture ? 900_000 : 60_000 });
   mocha.suite.emit('pre-require', globalThis, 'integration', mocha);
 
-  if (matrix) {
+  if (capture) {
+    // A third, disjoint mode: workspace = this repository, so the harvest is
+    // aimed at lsp-uml's own source. See ./capture.ts.
+    await import('./capture');
+  } else if (matrix) {
     await import('./matrix.test');
   } else {
     await import('./extension.smoke.test');

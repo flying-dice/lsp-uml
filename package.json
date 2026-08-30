@@ -2,9 +2,10 @@
   "name": "lsp-uml",
   "displayName": "LSP UML",
   "description": "Generate UML diagrams from whatever language server is already running.",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "publisher": "jonathanturnock",
   "license": "MIT",
+  "icon": "icon.png",
   "private": true,
   "engines": {
     "vscode": "^1.90.0"
@@ -201,9 +202,11 @@
     "storybook": "storybook dev -p 6006 --no-open",
     "build:storybook": "storybook build",
     "test:storybook": "node scripts/testStorybook.mjs",
+    "capture": "npm run build && LSP_UML_CAPTURE=1 LSP_UML_CAPTURE_DIR=${LSP_UML_CAPTURE_DIR:-.vscode-test/capture} node out/test/integration/runTests.js",
+    "shoot": "node scripts/shoot.mjs",
     "conformance": "node scripts/conformance.mjs",
     "conformance:run": "npm run build && LSP_UML_MATRIX=1 LSP_UML_MATRIX_STRICT=1 xvfb-run -a node out/test/integration/runTests.js",
-    "package": "npx --yes @vscode/vsce package --no-dependencies",
+    "package": "npx --yes @vscode/vsce package --no-dependencies --no-rewrite-relative-links",
     "vscode:prepublish": "npm run build -- --production"
   },
   "devDependencies": {

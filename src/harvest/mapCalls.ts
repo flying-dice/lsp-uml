@@ -43,6 +43,7 @@ import {
   makeCallNodeId,
   makeExternalParticipantId,
   makeParticipantId,
+  makeSourceLocation,
   orderCallsFrom,
 } from '../ir';
 
@@ -226,7 +227,7 @@ export function describeCallable(
     position: item.selectionRange.start,
   });
 
-  const location: SourceLocation = { uri: item.uri, range: item.selectionRange };
+  const location: SourceLocation = makeSourceLocation(item.uri, item.selectionRange);
   const containerName = owner?.qualifiedName ?? fileNameOf(item.uri);
 
   const participant: CallParticipant = isExternal
@@ -303,7 +304,7 @@ export function firstCallSite(call: PlainOutgoingCall, uri: string): SourceLocat
       earliest = range;
     }
   }
-  return earliest === undefined ? undefined : { uri, range: earliest };
+  return earliest === undefined ? undefined : makeSourceLocation(uri, earliest);
 }
 
 // ---------------------------------------------------------------------------

@@ -47,7 +47,7 @@
 import * as vscode from 'vscode';
 
 import type { CallGraph, CallNode, Position, Range } from '../ir';
-import { withoutExternals } from '../ir';
+import { makeSourceLocation, withoutExternals } from '../ir';
 
 import type { PlainCallHierarchyItem, PlainOutgoingCall, UnorderedCall } from './mapCalls';
 import {
@@ -478,7 +478,7 @@ function toResolvedCallable(
     name: symbol.name,
     ...(containerName === undefined ? {} : { containerName }),
     qualifiedName: [...containerPath, symbol.name].join('.'),
-    location: { uri, range: symbol.selectionRange },
+    location: makeSourceLocation(uri, symbol.selectionRange),
   };
 }
 
