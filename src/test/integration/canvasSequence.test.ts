@@ -39,7 +39,7 @@ import * as vscode from 'vscode';
 
 import type { LspUmlApi, LspUmlTestApi } from '../../extension';
 
-const EXTENSION_ID = 'jonathanturnock.lsp-uml';
+const EXTENSION_ID = 'flying-dice.lsp-uml';
 const SEQUENCE_DIAGRAM = 'lsp-uml.generateSequenceDiagram';
 const REFRESH = 'lsp-uml.refreshDiagram';
 const CANVAS_VIEW_TYPE = 'lsp-uml.canvas';

@@ -32,7 +32,7 @@ import * as vscode from 'vscode';
 
 import type { LspUmlApi, LspUmlTestApi } from '../../extension';
 
-const EXTENSION_ID = 'jonathanturnock.lsp-uml';
+const EXTENSION_ID = 'flying-dice.lsp-uml';
 const CLASS_DIAGRAM = 'lsp-uml.generateClassDiagram';
 const REFRESH = 'lsp-uml.refreshDiagram';
 const TOGGLE_PIN = 'lsp-uml.togglePinDiagram';

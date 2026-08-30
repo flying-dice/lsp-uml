@@ -43,7 +43,7 @@ import * as vscode from 'vscode';
 import type { ExportArtifact, SaveRequest } from '../../app';
 import type { LspUmlApi, LspUmlTestApi } from '../../extension';
 
-const EXTENSION_ID = 'jonathanturnock.lsp-uml';
+const EXTENSION_ID = 'flying-dice.lsp-uml';
 const CLASS_DIAGRAM = 'lsp-uml.generateClassDiagram';
 const OPEN_IN_CANVAS = 'lsp-uml.openInCanvas';
 const EXPORT = 'lsp-uml.exportDiagram';

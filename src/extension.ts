@@ -27,7 +27,7 @@ import { createTestSeam } from './testApi';
 
 /**
  * What `activate` returns, and therefore what
- * `vscode.extensions.getExtension('jonathanturnock.lsp-uml').exports` is.
+ * `vscode.extensions.getExtension('flying-dice.lsp-uml').exports` is.
  *
  * **This extension has no public API.** It contributes commands, menus and
  * settings; nothing outside it is meant to call into it, and nothing does.

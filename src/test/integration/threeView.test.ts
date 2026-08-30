@@ -21,7 +21,7 @@ import * as vscode from 'vscode';
 
 import type { LspUmlApi, LspUmlTestApi } from '../../extension';
 
-const EXTENSION_ID = 'jonathanturnock.lsp-uml';
+const EXTENSION_ID = 'flying-dice.lsp-uml';
 const COMMAND = 'lsp-uml.open3dView';
 const VIEW_TYPE = 'lsp-uml.threeView';
 

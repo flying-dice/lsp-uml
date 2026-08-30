@@ -6,7 +6,7 @@ import { createPlantumlPreview } from '../../preview';
 import { emitClassDiagram } from '../../render';
 import { COMPLETENESS_FULL, createModel, makeEntityId } from '../../ir';
 
-const EXTENSION_ID = 'jonathanturnock.lsp-uml';
+const EXTENSION_ID = 'flying-dice.lsp-uml';
 const VIEW_TYPE = 'lsp-uml.plantumlPreview';
 
 /**

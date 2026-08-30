@@ -33,7 +33,7 @@ import type { LspUmlApi, LspUmlTestApi } from '../../extension';
 import { VscodeSymbolSource } from '../../harvest';
 import type { UmlModel } from '../../ir';
 
-const EXTENSION_ID = 'jonathanturnock.lsp-uml';
+const EXTENSION_ID = 'flying-dice.lsp-uml';
 const COMMAND = 'lsp-uml.generateClassDiagram';
 const VIEW_TYPE = 'lsp-uml.plantumlPreview';
 
