@@ -4,6 +4,12 @@ All notable changes to this extension are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project
 adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.4.3] - 2026-08-30
+
+### Changed
+- Redesigned the README storefront page through the copy desk with the processor owning both page architecture and prose.
+- Reduced prose length from about 5,000 words to 1,190 words with all facts, tables, images and verbatim statuses preserved (a 122-check trace passed).
+
 ## [0.4.2] - 2026-08-30
 
 ### Changed
