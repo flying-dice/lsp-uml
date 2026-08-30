@@ -17,6 +17,7 @@ corpus/**
 esbuild.mjs
 eslint.config.mjs
 vitest.config.ts
+vitest.render.config.ts
 tsconfig.json
 .gitignore
 .gitlab-ci.yml

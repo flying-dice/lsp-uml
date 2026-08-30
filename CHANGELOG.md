@@ -6,7 +6,40 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
-Nothing yet. The roadmap lives in `boards/project-backlog/`.
+### Fixed
+
+- **Sequence diagrams rendered as "Syntax Error?" instead of a diagram.** The
+  sequence emitter closed its partial-data disclosure with `note as
+  PARTIAL_DATA` — a class-diagram construct, which PlantUML rejects outright in
+  a sequence diagram, discarding the whole picture. A TypeScript harvest almost
+  always reports at least one caveat, so in practice *every* TypeScript sequence
+  diagram failed. The disclosure is now a `legend` caption box under the
+  diagram, which is valid in both diagram types.
+- Three further ways a sequence diagram could come back unparseable, all found
+  by the new render-validity gate below and none by any existing test:
+  - a truncated call's `...` delay marker landed next to the `activate` /
+    `deactivate` of the caller's bar ("You cannot Activate/Deactivate just after
+    a ..."), which broke every diagram that hit the depth limit with activation
+    bars on — the default. Truncation is now a note on the callee's lifeline,
+    like recursion already was;
+  - `autonumber` on a call graph with no messages made PlantUML guess "class
+    diagram" and then reject the directive. It is now emitted only when there
+    are messages to number;
+  - `note across` with no lifelines to span, on an empty call graph. Those
+    caveats now go into the legend, along with a visible explanation of why the
+    picture is empty — which used to be a PlantUML comment nobody could see.
+
+### Added
+
+- **`npm run test:render` — a render-validity gate.** Both PlantUML emitters'
+  output, for corpus-shaped models with caveats, partial completeness,
+  recursion, truncation, dangling endpoints, generics and hostile symbol names,
+  across **every combination of every option each emitter exposes**, rendered
+  through the real `@plantuml/core` in a headless Chromium and failed on any
+  syntax-error marker in the SVG. Golden tests could only ever agree with the
+  emitter about the text; this asks PlantUML whether the text is a diagram.
+  Runs in CI as `integration:render` (`docs/08-plantuml-renderer.md`,
+  `docs/12-ci.md`).
 
 ## [0.2.0] - 2026-08-30
 

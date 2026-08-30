@@ -204,14 +204,26 @@ deactivate LendingService
 describe('truncation at depth', () => {
   const truncated = chain(1, [call(CHECKOUT, FIND, 1, 0, 'truncated')]);
 
-  it('keeps the message and marks it as collapsed with a delay marker', () => {
+  it('keeps the message and marks it as collapsed', () => {
     const source = emitSequenceDiagram(truncated);
     // The spec: calls beyond the depth are *shown as collapsed messages marked
     // as truncated* — the arrow survives, and the gap is explicit.
     expect(source).toContain('LendingService -> Catalog : find()');
     expect(source).toContain(
-      '...depth limit 1 reached — calls made by find() are not shown...',
+      'note right of Catalog: depth limit 1 reached — calls made by find() are not shown',
     );
+  });
+
+  it('never uses the `...` delay marker, which cannot sit next to an activation', () => {
+    // PlantUML: "You cannot Activate/Deactivate just after a ...". A truncated
+    // call is normally inside a caller's activation bar, so the marker took the
+    // whole diagram down (boards/project-backlog/25).
+    expect(emitSequenceDiagram(truncated)).not.toContain('...');
+    expect(
+      emitSequenceDiagram(
+        chain(3, [call(CHECKOUT, FIND, 1, 0), call(FIND, GET, 2, 1, 'truncated')]),
+      ),
+    ).not.toContain('...');
   });
 
   it('names the depth that stopped it', () => {
@@ -227,7 +239,7 @@ describe('truncation at depth', () => {
       call(FIND, GET, 2, 1),
     ]);
     const source = emitSequenceDiagram(contradictory);
-    expect(source).toContain('...depth limit 1 reached');
+    expect(source).toContain('depth limit 1 reached');
     // The unreachable call is still not silently dropped — it is emitted flat.
     expect(source).toContain('Catalog -> Repository : get()');
   });
@@ -266,12 +278,29 @@ describe('external participants', () => {
 
   it('renders the graph notes next to the picture they qualify', () => {
     const source = emitSequenceDiagram(withExternal);
-    expect(source).toContain('note as PARTIAL_DATA');
-    expect(source).toContain('* Call hierarchy reached 1 target outside the workspace.');
+    // A `legend`, never `note as <ALIAS>`: a named free-floating note is a
+    // class-diagram construct and makes the whole sequence diagram a syntax
+    // error (boards/project-backlog/25).
+    expect(source).not.toContain('note as ');
+    expect(source).toContain(
+      [
+        'legend',
+        'Partial data — this diagram is not a complete picture:',
+        '* Call hierarchy reached 1 target outside the workspace.',
+        'endlegend',
+      ].join('\n'),
+    );
   });
 
   it('suppresses the notes footer on request', () => {
-    expect(emitSequenceDiagram(withExternal, { notesFooter: false })).not.toContain('PARTIAL_DATA');
+    const source = emitSequenceDiagram(withExternal, { notesFooter: false });
+    expect(source).not.toContain('legend');
+    expect(source).not.toContain('Partial data');
+  });
+
+  it('emits at most one legend, since PlantUML keeps only the last one', () => {
+    const source = emitSequenceDiagram(withExternal);
+    expect(source.split('\n').filter((line) => line === 'legend')).toHaveLength(1);
   });
 });
 
@@ -286,6 +315,38 @@ describe('the static-data caveat', () => {
   it('can be turned off for an embedder that states it itself', () => {
     expect(emitSequenceDiagram(chain(), { staticNote: false })).not.toContain(
       'Static call sites',
+    );
+  });
+
+  it('uses `note across` while there is a lifeline for it to span', () => {
+    expect(emitSequenceDiagram(chain())).toContain('\nnote across\nStatic call sites,');
+  });
+
+  it('falls back to the legend when there is no lifeline to span', () => {
+    // `note across` on a participant-less diagram is itself a syntax error, so
+    // the caveat moves into the legend rather than being dropped or emitted
+    // broken (boards/project-backlog/25).
+    const nothing = createCallGraph({
+      root: 'gone',
+      meta: { generatedAt: AT, notes: ['The language server reported no call hierarchy.'] },
+    });
+    const source = emitSequenceDiagram(nothing, { skinparams: false });
+    expect(source).not.toContain('note across');
+    expect(source).toBe(
+      `@startuml
+
+legend
+No lifelines: no calls were reported for gone.
+
+Static call sites, not observed execution:
+message order follows the order calls appear in the source,
+and conditional or repeated execution is not shown.
+
+Partial data — this diagram is not a complete picture:
+* The language server reported no call hierarchy.
+endlegend
+@enduml
+`,
     );
   });
 });
@@ -312,9 +373,24 @@ participant "LendingService" as LendingService
   });
 
   it('survives a graph with nothing in it at all', () => {
+    // Not a comment: `@startuml`, a comment and `@enduml` is not a diagram, and
+    // PlantUML answers it with a syntax error. The legend is both valid and the
+    // only thing that tells the reader why the picture is empty.
     const nothing = createCallGraph({ root: 'gone', meta: { generatedAt: AT } });
     const source = emitSequenceDiagram(nothing, { skinparams: false, staticNote: false });
-    expect(source).toBe("@startuml\n\n' no outgoing calls were reported for gone\n@enduml\n");
+    expect(source).toBe(
+      '@startuml\n\nlegend\nNo lifelines: no calls were reported for gone.\nendlegend\n@enduml\n',
+    );
+  });
+
+  it('drops autonumber from the default header when there is nothing to number', () => {
+    // `autonumber` with no messages makes PlantUML guess "class diagram" and
+    // then reject the directive, killing the whole render.
+    const nothing = createCallGraph({ root: 'gone', meta: { generatedAt: AT } });
+    expect(emitSequenceDiagram(nothing)).not.toContain('autonumber');
+    expect(emitSequenceDiagram(nothing)).toContain('skinparam shadowing false');
+    // A diagram that has messages still numbers them.
+    expect(emitSequenceDiagram(chain())).toContain('autonumber');
   });
 
   it('comments out a message whose endpoint has no participant rather than crashing', () => {

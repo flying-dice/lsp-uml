@@ -4,6 +4,9 @@ out/
 .vscode-test/
 .DS_Store
 coverage/
+# The Chromium `npm run test:render` drives, when CI points
+# PLAYWRIGHT_BROWSERS_PATH here so it can be cached (.gitlab-ci.yml).
+.playwright/
 
 # Build output the language servers create inside the fixtures while
 # `npm run test:matrix` runs: jdtls compiles corpus/java, and rust-analyzer

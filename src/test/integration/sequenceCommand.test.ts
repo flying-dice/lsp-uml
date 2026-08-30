@@ -301,8 +301,15 @@ describe('generate-sequence-diagram command, end to end', function () {
         'no call was marked truncated',
       );
       assert.ok(
-        diagram.source.includes('...depth limit 1 reached'),
+        diagram.source.includes('depth limit 1 reached'),
         `the truncation marker is missing from:\n${diagram.source}`,
+      );
+      // It is a note, not PlantUML's `...` delay marker: the marker may not sit
+      // next to an activate/deactivate, which is exactly where a truncated call
+      // lands (boards/project-backlog/25).
+      assert.ok(
+        !diagram.source.includes('...'),
+        `the '...' delay marker is back, and it does not render:\n${diagram.source}`,
       );
       // The collapsed message itself survives — the spec asks for a *marked*
       // message, not a missing one.

@@ -128,12 +128,33 @@ Arbitrary identifiers reach the emitter, so labels and member lines are sanitize
 collapsed (a newline would end the statement), braces are removed (a `}` would close the class
 body early) and `"` becomes `'` (PlantUML has no escape for a quote inside a quoted name).
 
-## Verified against the real parser
+## Verified against the real parser — `npm run test:render`
 
-The emitted syntax is not assumed. A representative diagram covering packages, all six entity
-kinds, all four relationship kinds, `{static}`/`{abstract}` modifiers, an `<<external>>` stub and
-the partial-data note was fed to the real PlantUML engine (`@plantuml/core` 1.2026.7, the build
-the preview uses) and rendered to SVG with no syntax errors.
+The emitted syntax is not assumed, and it is not verified once by hand either. **`npm run
+test:render` is a standing gate**: `src/render/plantuml/renderValidity.render.test.ts` renders
+*both* emitters' output for corpus-shaped models — with caveats, partial completeness, recursion,
+truncation, dangling endpoints, generics and hostile symbol names — across **every combination of
+every option each emitter exposes**, through the real `@plantuml/core` (the very files
+`npm run build` copies to `out/media/plantuml/`) in a headless Chromium, and fails on any
+syntax-error marker in the SVG that comes back. Roughly 200 renders, both palettes for the
+corpus-shaped fixtures, in a couple of seconds on one warm page.
+
+It has its own vitest config (`vitest.render.config.ts`) and its own `*.render.test.ts` suffix so
+that `npm test` stays a pure, sub-second, browser-free run. Run it like `test:integration`: as its
+own gate, after a build.
+
+**Why it exists.** Golden tests assert the text we meant to write, and for months nothing asked
+PlantUML whether that text was a diagram. It was not: the sequence emitter wrote `note as
+PARTIAL_DATA`, a class-diagram construct, and since a tsserver harvest always reports caveats,
+*every* TypeScript sequence diagram came back as "Syntax Error? (Assumed diagram type: sequence)".
+Adding the gate immediately found three more ways the same file produced unparseable output — a
+`...` delay marker next to an `activate`, `autonumber` on a diagram with no messages, and
+`note across` with no lifelines to span. See
+`boards/project-backlog/25-sequence-note-syntax-render-validity.md`.
+
+The suite's first two cases assert the gate can still *fail* — it renders the exact broken source
+from the bug report and requires it to be caught. A validity gate that cannot fail is worse than
+none, because it looks like one.
 
 # The preview panel
 
@@ -244,9 +265,10 @@ paths already do for classes. Generalising `Renderer` over its input type is a l
 | `Call` | `A -> B : method()` |
 | a call whose callee was expanded | `activate B` … `deactivate B` |
 | `marker: 'recursion'` | a self-message plus `note right of B: recursive call — …` |
-| `marker: 'truncated'` | the message, then `...depth limit N reached — …...` |
-| `meta.notes` | a `PARTIAL_DATA` note block, as for class diagrams |
+| `marker: 'truncated'` | the message, then `note right of B: depth limit N reached — …` |
+| `meta.notes` | a `legend` … `endlegend` caption box under the diagram |
 | always | a `note across` stating the diagram reflects static call sites |
+| no participants at all | the caveats move *into* the legend, and `autonumber` is dropped |
 
 First-use ordering is the one place this emitter diverges from the class emitter's
 sort-everything rule: the order is already meaningful *and* already deterministic, because the
@@ -258,7 +280,7 @@ Three spec requirements are lines of output rather than things a reader must inf
 
 - **Truncation keeps its message.** An arrow with no children below it would read as "this callee
   calls nothing"; that is a different and false claim, so a depth-limited call is drawn *and*
-  followed by an explicit `...` gap naming the limit.
+  followed by a note on the callee's lifeline naming the limit.
 - **Recursion is drawn once and labelled.** The walk marks and stops; the emitter never expands a
   marked call, so a cycle cannot produce an infinite diagram.
 - **The static-data caveat is unconditional.** Static call hierarchy never observes a branch, a

@@ -15,8 +15,8 @@
  * | `Call`                               | `A -> B : method()`                       |
  * | a call's expanded subtree            | `activate B` … `deactivate B`             |
  * | `marker: 'recursion'`                | self-message + `note right: recursive …`  |
- * | `marker: 'truncated'`                | `...maxDepth N reached …...` delay marker |
- * | `meta.notes`                         | a `PARTIAL_DATA` note block               |
+ * | `marker: 'truncated'`                | `note right: depth limit N reached …`     |
+ * | `meta.notes`                         | a `legend` … `endlegend` footer block     |
  *
  * ## The honesty requirements this emitter exists to satisfy
  *
@@ -25,10 +25,10 @@
  * reader is expected to infer:
  *
  * 1. **"calls beyond depth N are shown as collapsed messages marked as
- *    truncated"** — the message is still drawn, followed by PlantUML's `...`
- *    delay marker naming the depth that stopped it. An arrow that simply had no
- *    children would read as "this callee calls nothing", which is a different
- *    and false claim.
+ *    truncated"** — the message is still drawn, followed by a note on the
+ *    callee's lifeline naming the depth that stopped it. An arrow that simply
+ *    had no children would read as "this callee calls nothing", which is a
+ *    different and false claim.
  * 2. **"the recursive call is drawn as a self-message annotated as recursive"**
  *    — a self-arrow plus a note, emitted exactly once. The walk never expands
  *    it, so the diagram cannot run away.
@@ -89,12 +89,25 @@ export const DEFAULT_SEQUENCE_HEADER: readonly string[] = [
   'autonumber',
 ];
 
+/**
+ * The same header for a diagram with no messages in it. `autonumber` numbers
+ * messages; with none to number PlantUML cannot tell what kind of diagram it is
+ * looking at, decides it is a class diagram, and rejects `autonumber` as a
+ * syntax error — taking the whole picture with it. Found by `npm run
+ * test:render` (boards/project-backlog/25).
+ */
+const EMPTY_SEQUENCE_HEADER: readonly string[] = DEFAULT_SEQUENCE_HEADER.filter(
+  (directive) => directive !== 'autonumber',
+);
+
+/**
+ * The body of the standing caveat. The wrapper around it is chosen at emit time
+ * (see {@link footerBlocks}) because `note across` needs a lifeline to span.
+ */
 const STATIC_CAVEAT = [
-  'note across',
   'Static call sites, not observed execution:',
   'message order follows the order calls appear in the source,',
   'and conditional or repeated execution is not shown.',
-  'end note',
 ];
 
 // ---------------------------------------------------------------------------
@@ -116,43 +129,51 @@ export function emitSequenceDiagram(
   }
 
   const nodes = new Map<string, CallNode>(graph.nodes.map((node) => [node.id, node]));
+  const messages = emitMessages(graph, nodes, aliases, options.activation !== false);
+  const hasParticipants = participants.length > 0;
+  const root = sanitizeText(rootLabel(graph, nodes));
+
   const lines: string[] = ['@startuml'];
 
   if (options.title !== undefined && options.title !== '') {
     lines.push(`title ${sanitizeText(options.title)}`);
   }
 
-  const header = options.skinparams === undefined ? DEFAULT_SEQUENCE_HEADER : options.skinparams;
+  const header =
+    options.skinparams === undefined
+      ? messages.length > 0
+        ? DEFAULT_SEQUENCE_HEADER
+        : EMPTY_SEQUENCE_HEADER
+      : options.skinparams;
   if (header !== false && header.length > 0) {
     lines.push('', ...header);
   }
 
-  if (participants.length > 0) {
+  if (hasParticipants) {
     lines.push('');
     for (const participant of participants) {
       lines.push(participantLine(participant, aliases));
     }
   }
 
-  const messages = emitMessages(graph, nodes, aliases, options.activation !== false);
   if (messages.length > 0) {
     lines.push('', ...messages);
-  } else {
-    lines.push(
-      '',
-      `' no outgoing calls were reported for ${sanitizeText(rootLabel(graph, nodes))}`,
-    );
+  } else if (hasParticipants) {
+    // The lifeline alone already makes this a diagram; the comment records who
+    // it is a diagram *of*.
+    lines.push('', `' no outgoing calls were reported for ${root}`);
   }
 
-  if (options.staticNote !== false) {
-    lines.push('', ...STATIC_CAVEAT);
-  }
+  // With no lifelines and no messages there is nothing for PlantUML to draw and
+  // a comment is not a diagram — `@startuml`/`@enduml` around one is a syntax
+  // error. So the explanation goes in the legend, where it is both valid and,
+  // for once, visible to the person looking at an empty picture.
+  const emptyExplanation = hasParticipants
+    ? undefined
+    : `No lifelines: no calls were reported for ${root}.`;
 
-  if (options.notesFooter !== false) {
-    const footer = notesBlock(graph);
-    if (footer.length > 0) {
-      lines.push('', ...footer);
-    }
+  for (const block of footerBlocks(graph, options, hasParticipants, emptyExplanation)) {
+    lines.push('', ...block);
   }
 
   lines.push('@enduml');
@@ -264,13 +285,18 @@ function participantAlias(node: CallNode | undefined, aliases: AliasTable): stri
 }
 
 /**
- * The annotation that explains why a message was not followed further.
+ * The annotation that explains why a message was not followed further. Both
+ * markers are a note on the callee's own lifeline, so the disclosure sits
+ * against the thing it is about and names it.
  *
- * `'recursion'` gets a note on the callee's own lifeline; `'truncated'` gets
- * PlantUML's `...` delay marker, which renders as an explicit gap and is the
- * idiomatic way to say "time passes / something is elided" in a sequence
- * diagram. Both name the thing that was not expanded, so the reader knows
- * exactly what is missing.
+ * `'truncated'` used to be PlantUML's `...` delay marker, which is the idiomatic
+ * way to say "something is elided" — and which PlantUML refuses to have an
+ * `activate` or a `deactivate` next to ("You cannot Activate/Deactivate just
+ * after a ..."). A truncated call is almost always nested inside a caller's
+ * activation bar, whose `deactivate` lands on the very next line, so with
+ * `activation` on (the default) the marker took the whole diagram down. A blank
+ * line does not help; only distance does, and there is no distance to give it.
+ * `npm run test:render` found this; the note has no such adjacency rule.
  */
 function markerLines(
   call: Call,
@@ -283,7 +309,9 @@ function markerLines(
     return [`note right of ${toAlias}: recursive call — ${name}() is not expanded again`];
   }
   if (call.marker === 'truncated') {
-    return [`...depth limit ${graph.meta.maxDepth} reached — calls made by ${name}() are not shown...`];
+    return [
+      `note right of ${toAlias}: depth limit ${graph.meta.maxDepth} reached — calls made by ${name}() are not shown`,
+    ];
   }
   return [];
 }
@@ -293,23 +321,70 @@ function rootLabel(graph: CallGraph, nodes: ReadonlyMap<string, CallNode>): stri
 }
 
 // ---------------------------------------------------------------------------
-// Notes footer
+// Footer disclosures
 // ---------------------------------------------------------------------------
 
-/**
- * The graph's own caveats, rendered next to the picture they qualify — the same
- * contract the class emitter's `PARTIAL_DATA` block honours, so an exported
- * diagram carries its disclosures with it.
+/*
+ * ## Why these two blocks are wrapped differently
+ *
+ * Both were once `note` blocks, and one of them was the wrong kind of note.
+ * `note as <ALIAS>` declares a *free-floating, named* note — a class-diagram
+ * construct. A sequence diagram has no such thing, and PlantUML does not skip
+ * the line: it abandons the whole diagram and draws "Syntax Error? (Assumed
+ * diagram type: sequence)" instead. Since a tsserver harvest essentially always
+ * reports at least one caveat, that made *every* TypeScript sequence diagram a
+ * syntax error (boards/project-backlog/25).
+ *
+ * The replacements, both verified against the real engine by `npm run
+ * test:render`:
+ *
+ * - The standing caveat keeps `note across`, which spans the lifelines and
+ *   reads as part of the conversation. Its one precondition is that there *are*
+ *   lifelines: on a graph with no participants at all `note across` is itself a
+ *   syntax error (the second bug the render gate found), so that case falls back
+ *   into the legend below.
+ * - `meta.notes` becomes a `legend` — a caption box under the diagram frame,
+ *   which is what a disclosure *about* the picture should look like, and is
+ *   valid in both diagram types.
+ *
+ * PlantUML keeps only the **last** `legend` in a diagram, so there is exactly
+ * one, ever; `note across` blocks stack, so the caveat and the legend coexist.
  */
-function notesBlock(graph: CallGraph): string[] {
-  const notes = graph.meta.notes ?? [];
-  if (notes.length === 0) {
-    return [];
+
+function footerBlocks(
+  graph: CallGraph,
+  options: EmitSequenceDiagramOptions,
+  hasParticipants: boolean,
+  emptyExplanation: string | undefined,
+): string[][] {
+  const blocks: string[][] = [];
+  // Sections of the one legend, joined by a blank line so they stay readable as
+  // separate paragraphs inside a single caption box.
+  const sections: string[][] = [];
+
+  if (emptyExplanation !== undefined) {
+    sections.push([emptyExplanation]);
   }
-  return [
-    'note as PARTIAL_DATA',
-    'Partial data — this diagram is not a complete picture:',
-    ...notes.map((note) => `* ${sanitizeText(note)}`),
-    'end note',
-  ];
+
+  if (options.staticNote !== false) {
+    if (hasParticipants) {
+      blocks.push(['note across', ...STATIC_CAVEAT, 'end note']);
+    } else {
+      sections.push([...STATIC_CAVEAT]);
+    }
+  }
+
+  if (options.notesFooter !== false) {
+    const bullets = (graph.meta.notes ?? []).map((note) => `* ${sanitizeText(note)}`);
+    if (bullets.length > 0) {
+      sections.push(['Partial data — this diagram is not a complete picture:', ...bullets]);
+    }
+  }
+
+  if (sections.length > 0) {
+    const body = sections.flatMap((section, index) => (index === 0 ? section : ['', ...section]));
+    blocks.push(['legend', ...body, 'endlegend']);
+  }
+
+  return blocks;
 }

@@ -231,8 +231,38 @@ build:bundles:
     expire_in: 1 week
 
 # ---------------------------------------------------------------------------
-# integration — the extension-host suite, on the TypeScript image
+# integration — the render-validity gate, then the extension-host suite
 # ---------------------------------------------------------------------------
+
+# Every emitter's output, over every option combination, through the real
+# `@plantuml/core` in a headless Chromium (boards/project-backlog/25). It needs a
+# build (the engine is copied to out/media/plantuml) and a browser, and nothing
+# else — no VS Code, no display, no language server — so it runs on the plain
+# node image rather than a conformance one, and its ~10 s put it in front of the
+# extension-host suite.
+integration:render:
+  extends: .node-job
+  stage: integration
+  variables:
+    # Inside the project directory so GitLab can cache it; without this the
+    # browser is re-downloaded on every pipeline.
+    PLAYWRIGHT_BROWSERS_PATH: "$CI_PROJECT_DIR/.playwright"
+  cache:
+    - *node-modules-cache
+    - key:
+        prefix: playwright
+        files:
+          - package-lock.json
+      paths:
+        - .playwright/
+      policy: pull-push
+  timeout: 20m
+  script:
+    # `--with-deps` is the apt set Chromium needs on bookworm; it is a no-op once
+    # the browser is restored from the cache but the libraries are not, so it
+    # stays unconditional.
+    - npx playwright install --with-deps chromium
+    - npm run test:render
 
 integration:vscode:
   stage: integration

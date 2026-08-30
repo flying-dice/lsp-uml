@@ -1,0 +1,629 @@
+/**
+ * The render-validity gate: `npm run test:render`
+ * (boards/project-backlog/25-sequence-note-syntax-render-validity.md).
+ *
+ * ## Why this exists
+ *
+ * Every other test of the two emitters asserts on the text we *intended* to
+ * write. None of them asked the only authority that matters — PlantUML — whether
+ * that text is a diagram. It was not: `emitSequence.ts` emitted `note as
+ * PARTIAL_DATA`, a class-diagram construct, and PlantUML answered every
+ * TypeScript sequence diagram with "Syntax Error? (Assumed diagram type:
+ * sequence)". A hundred green golden tests said nothing, because a golden test
+ * and the emitter agreed with each other and neither had met the engine.
+ *
+ * So this suite renders the emitters' real output through the real
+ * `@plantuml/core` — the same TeaVM build the preview webview loads, taken from
+ * `out/media/plantuml/` where `npm run build` puts it — inside a headless
+ * Chromium, and fails on any syntax-error marker in the produced SVG.
+ *
+ * ## Shape
+ *
+ * - A tiny static server hands the page `viz-global.js` (classic script) and
+ *   `plantuml.js` (ES module), because Chromium refuses module imports over
+ *   `file:`. One browser and one page for the whole suite: the engine's cold
+ *   start dominates, a warm render is tens of milliseconds.
+ * - The page is *not* `renderPreviewHtml`. This gate asks "is the source a valid
+ *   diagram?", so it talks to `renderToString` directly; the preview document,
+ *   its CSP and its export path are the subject of `src/preview/html.test.ts`
+ *   and of card 11's export work.
+ * - Each fixture is rendered across that emitter's **whole option matrix**, in
+ *   both palettes for the corpus-shaped ones. A per-fixture `it` loops the
+ *   combinations and reports every failing one at once, rather than dying on the
+ *   first.
+ *
+ * ## Keeping the gate honest
+ *
+ * `detects a diagram PlantUML cannot parse` renders the exact broken source this
+ * card was filed about and requires it to be *caught*. A validity gate that
+ * cannot fail is worse than no gate, because it looks like one.
+ */
+
+import http from 'node:http';
+import { readFile } from 'node:fs/promises';
+import path from 'node:path';
+
+import type { Browser, Page } from 'playwright';
+import { chromium } from 'playwright';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+
+import type {
+  Call,
+  CallGraph,
+  CallParticipant,
+  SourceLocation,
+  UmlEntity,
+  UmlMember,
+  UmlModel,
+  UmlRelationship,
+} from '../../ir';
+import {
+  COMPLETENESS_FULL,
+  createCallGraph,
+  createModel,
+  makeEntityId,
+  makeExternalParticipantId,
+  makeParticipantId,
+} from '../../ir';
+
+import type { EmitClassDiagramOptions } from './emit';
+import { emitClassDiagram } from './emit';
+import type { EmitSequenceDiagramOptions } from './emitSequence';
+import { emitSequenceDiagram } from './emitSequence';
+
+// ---------------------------------------------------------------------------
+// The engine, in a browser
+// ---------------------------------------------------------------------------
+
+/** Where `esbuild.mjs` copies `@plantuml/core`. vitest runs at the repo root. */
+const ASSET_DIR = path.resolve(process.cwd(), 'out/media/plantuml');
+
+const HARNESS_PAGE = `<!doctype html>
+<html lang="en"><head><meta charset="utf-8" /><title>render validity</title></head>
+<body>
+<script src="/viz-global.js"></script>
+<script type="module">
+import { renderToString } from '/plantuml.js';
+window.__render = (source, dark) =>
+  new Promise((resolve, reject) =>
+    renderToString(source.split('\\n'), resolve, reject, { dark: dark }));
+window.__engineReady = true;
+</script>
+</body></html>`;
+
+/**
+ * PlantUML does not report a syntax problem through the error callback — it
+ * renders its own explanatory error picture and calls that a success
+ * (src/preview/html.ts:32-37). These are the strings that picture contains and a
+ * real diagram does not.
+ */
+const ERROR_MARKERS: readonly RegExp[] = [
+  /Syntax Error\?/,
+  /\[From \w+ \(line \d+\)/,
+  /Error line \d+/,
+  /cannot be parsed/i,
+];
+
+/** What the harness page publishes on its global object. */
+interface EngineWindow {
+  __render(source: string, dark: boolean): Promise<string>;
+}
+
+interface Engine {
+  render(source: string, dark: boolean): Promise<string>;
+  readonly consoleErrors: readonly string[];
+  close(): Promise<void>;
+}
+
+async function startEngine(): Promise<Engine> {
+  const server = http.createServer((request, response) => {
+    const url = (request.url ?? '/').split('?')[0] ?? '/';
+    if (url === '/') {
+      response.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
+      response.end(HARNESS_PAGE);
+      return;
+    }
+    readFile(path.join(ASSET_DIR, path.basename(url))).then(
+      (body) => {
+        response.writeHead(200, { 'content-type': 'text/javascript; charset=utf-8' });
+        response.end(body);
+      },
+      () => {
+        response.writeHead(404);
+        response.end(`not built: ${url} — run npm run build`);
+      },
+    );
+  });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const address = server.address();
+  if (address === null || typeof address === 'string') {
+    throw new Error('the harness server did not bind a port');
+  }
+
+  let browser: Browser;
+  let page: Page;
+  const consoleErrors: string[] = [];
+  try {
+    browser = await chromium.launch();
+    page = await browser.newPage();
+    page.on('console', (message) => {
+      if (message.type() === 'error') {
+        consoleErrors.push(message.text());
+      }
+    });
+    page.on('pageerror', (error) => consoleErrors.push(String(error)));
+    await page.goto(`http://127.0.0.1:${address.port}/`);
+    await page.waitForFunction('globalThis.__engineReady === true', undefined, { timeout: 120_000 });
+  } catch (error) {
+    server.close();
+    throw error;
+  }
+
+  return {
+    render: (source, dark) =>
+      page.evaluate(
+        ({ text, isDark }: { text: string; isDark: boolean }) =>
+          (globalThis as unknown as EngineWindow).__render(text, isDark),
+        { text: source, isDark: dark },
+      ),
+    consoleErrors,
+    async close() {
+      await browser.close();
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    },
+  };
+}
+
+/** The rendered SVG stripped to its text, which is where the markers live. */
+function svgText(svg: string): string {
+  return svg.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
+}
+
+function syntaxProblem(svg: string): string | undefined {
+  if (!svg.includes('<svg')) {
+    return 'the engine returned something that is not an SVG';
+  }
+  const text = svgText(svg);
+  const marker = ERROR_MARKERS.find((pattern) => pattern.test(text));
+  return marker === undefined ? undefined : `PlantUML error diagram (${marker.source}): ${text}`;
+}
+
+// ---------------------------------------------------------------------------
+// Fixtures — corpus-shaped, not toy-shaped
+// ---------------------------------------------------------------------------
+
+const AT = '2026-08-30T00:00:00.000Z';
+const DOMAIN = 'file:///w/corpus/typescript/src/domain/media.ts';
+const SERVICES = 'file:///w/corpus/typescript/src/services/lendingService.ts';
+const CATALOG_URI = 'file:///w/corpus/typescript/src/services/catalog.ts';
+const REPO_URI = 'file:///w/corpus/typescript/src/services/repository.ts';
+
+function loc(uri: string, line = 0): SourceLocation {
+  return { uri, range: { start: { line, character: 0 }, end: { line, character: 1 } } };
+}
+
+function member(name: string, overrides: Partial<UmlMember> = {}): UmlMember {
+  return { name, kind: 'field', location: loc(DOMAIN, 1), ...overrides };
+}
+
+function entity(
+  qualifiedName: string,
+  uri: string,
+  overrides: Partial<UmlEntity> = {},
+): UmlEntity {
+  return {
+    id: makeEntityId(uri, qualifiedName),
+    name: qualifiedName.split('.').at(-1) ?? qualifiedName,
+    qualifiedName,
+    kind: 'class',
+    members: [],
+    location: loc(uri),
+    completeness: COMPLETENESS_FULL,
+    ...overrides,
+  };
+}
+
+function relate(
+  from: string,
+  to: string,
+  kind: UmlRelationship['kind'],
+  label?: string,
+): UmlRelationship {
+  return { from, to, kind, ...(label === undefined ? {} : { label }) };
+}
+
+/**
+ * What a real `corpus/typescript` harvest looks like once tsserver has had its
+ * say: generics and dotted names in labels, hover detail carrying `<`, `>` and
+ * parentheses, every entity kind the mapping table knows, two entities only
+ * partially harvested, an inheritance edge pointing at a type outside the
+ * harvest scope, and three `meta.notes`.
+ */
+const CORPUS_MODEL: UmlModel = createModel({
+  entities: [
+    entity('Library.Book', DOMAIN, {
+      members: [
+        member('id', { visibility: 'private', detail: 'string' }),
+        member('title', { visibility: 'public', detail: 'string' }),
+        member('constructor', {
+          kind: 'constructor',
+          visibility: 'public',
+          detail: '(id: string, title: string)',
+        }),
+        member('borrow', {
+          kind: 'method',
+          visibility: 'public',
+          detail: '(by: Member, until: Date): Promise<Loan>',
+        }),
+        member('describe', { kind: 'method', visibility: 'protected', isAbstract: true }),
+      ],
+      completeness: { members: 'partial', inheritance: 'full', associations: 'partial' },
+    }),
+    entity('Library.Media', DOMAIN, {
+      kind: 'interface',
+      members: [member('title', { kind: 'property', visibility: 'public', detail: 'string' })],
+    }),
+    entity('Library.Format', DOMAIN, {
+      kind: 'enum',
+      members: [
+        member('Hardback', { kind: 'enumMember' }),
+        member('Paperback', { kind: 'enumMember' }),
+      ],
+    }),
+    entity('Box<T>', DOMAIN, {
+      kind: 'struct',
+      members: [member('of', { kind: 'method', visibility: 'public', detail: '(value: T): Box<T>' })],
+    }),
+    entity('Comparable<T>', DOMAIN, {
+      kind: 'trait',
+      members: [member('compareTo', { kind: 'method', detail: '(other: T): number' })],
+    }),
+    entity('legacy.thing', DOMAIN, { kind: 'unknown' }),
+    entity('LendingService', SERVICES, {
+      members: [
+        member('catalog', { visibility: 'private', detail: 'Catalog' }),
+        member('checkout', {
+          kind: 'method',
+          visibility: 'public',
+          detail: '(isbn: string): Promise<Loan | undefined>',
+        }),
+        member('MAX_LOANS', { isStatic: true, visibility: 'public', detail: 'number' }),
+      ],
+      completeness: { members: 'full', inheritance: 'none', associations: 'partial' },
+    }),
+    entity('Catalog', CATALOG_URI, {
+      members: [member('find', { kind: 'method', visibility: 'public', detail: '(isbn: string): Book' })],
+    }),
+  ],
+  relationships: [
+    relate(
+      makeEntityId(DOMAIN, 'Library.Book'),
+      makeEntityId(DOMAIN, 'Library.Media'),
+      'implementation',
+    ),
+    relate(
+      makeEntityId(SERVICES, 'LendingService'),
+      makeEntityId(CATALOG_URI, 'Catalog'),
+      'association',
+      'catalog',
+    ),
+    relate(
+      makeEntityId(CATALOG_URI, 'Catalog'),
+      makeEntityId(DOMAIN, 'Library.Book'),
+      'dependency',
+      'find(): Book',
+    ),
+    // Deliberately dangling: the supertype was never harvested, so `stub` must
+    // draw an <<external>> box for it and `skip` must drop the edge.
+    relate(
+      makeEntityId(DOMAIN, 'Library.Book'),
+      makeEntityId('file:///w/node_modules/@types/lib/index.d.ts', 'Record<string, unknown>'),
+      'inheritance',
+    ),
+  ],
+  meta: {
+    generatedAt: AT,
+    notes: [
+      'Call hierarchy reached 3 targets outside the workspace.',
+      'The language server exposes no type hierarchy for 2 types.',
+      'Association harvesting stopped after 200 definition lookups.',
+    ],
+  },
+});
+
+/** Names a language server really can hand back, and every one of them is a trap. */
+const HOSTILE_MODEL: UmlModel = createModel({
+  entities: [
+    entity('Weird."quoted".{braced}', DOMAIN, {
+      members: [
+        member('a|b', { detail: 'Map<string, () => void>' }),
+        member('c}d{e', { kind: 'method', detail: '(x: "lit") => number' }),
+        member('note as X', { detail: 'string' }),
+        member('--dash', { detail: 'A -- B' }),
+      ],
+    }),
+    entity('Ünïcödé—Name', DOMAIN, { kind: 'interface' }),
+    entity('@startuml', DOMAIN, { kind: 'enum', members: [member('@enduml', { kind: 'enumMember' })] }),
+  ],
+  relationships: [
+    relate(
+      makeEntityId(DOMAIN, 'Weird."quoted".{braced}'),
+      makeEntityId(DOMAIN, 'Ünïcödé—Name'),
+      'implementation',
+      'as "x"',
+    ),
+  ],
+  meta: { generatedAt: AT, notes: ['A note with "quotes", {braces} and a -- dash.'] },
+});
+
+const EMPTY_MODEL: UmlModel = createModel({ meta: { generatedAt: AT } });
+
+const NOTES_ONLY_MODEL: UmlModel = createModel({
+  meta: { generatedAt: AT, notes: ['No symbols were harvested from this file.'] },
+});
+
+// --- call graphs ------------------------------------------------------------
+
+const SERVICE_P = makeParticipantId(SERVICES, 'LendingService');
+const CATALOG_P = makeParticipantId(CATALOG_URI, 'Catalog');
+const REPO_P = makeParticipantId(REPO_URI, 'Repository');
+const DATE_P = makeExternalParticipantId('Date');
+const BOX_P = makeParticipantId(DOMAIN, 'Box<T>');
+
+const CHECKOUT = `${SERVICE_P}.checkout`;
+const FIND = `${CATALOG_P}.find`;
+const GET = `${REPO_P}.get`;
+const OVERDUE = `${SERVICE_P}.overdueFine`;
+const SET_DATE = `${DATE_P}.setDate`;
+const BOX_OF = `${BOX_P}.of`;
+
+function participant(
+  id: string,
+  name: string,
+  overrides: Partial<CallParticipant> = {},
+): CallParticipant {
+  return { id, name, kind: 'entity', isExternal: false, ...overrides };
+}
+
+function call(from: string, to: string, depth: number, order: number, marker?: Call['marker']): Call {
+  return { from, to, depth, order, ...(marker === undefined ? {} : { marker }) };
+}
+
+/** The graph the bug was reported on: `LendingService.checkout`, with caveats. */
+const CORPUS_GRAPH: CallGraph = createCallGraph({
+  root: CHECKOUT,
+  participants: [
+    participant(SERVICE_P, 'LendingService'),
+    participant(CATALOG_P, 'Catalog'),
+    participant(REPO_P, 'Repository'),
+    participant(DATE_P, 'Date', { kind: 'external', isExternal: true }),
+  ],
+  nodes: [
+    { id: CHECKOUT, participantId: SERVICE_P, symbolName: 'checkout', isExternal: false },
+    { id: FIND, participantId: CATALOG_P, symbolName: 'find', isExternal: false },
+    { id: GET, participantId: REPO_P, symbolName: 'get', isExternal: false },
+    { id: OVERDUE, participantId: SERVICE_P, symbolName: 'overdueFine', isExternal: false },
+    { id: SET_DATE, participantId: DATE_P, symbolName: 'setDate', isExternal: true },
+  ],
+  calls: [
+    call(CHECKOUT, FIND, 1, 0),
+    call(FIND, GET, 2, 1),
+    call(GET, SET_DATE, 3, 2, 'truncated'),
+    call(CHECKOUT, OVERDUE, 1, 3),
+    call(OVERDUE, OVERDUE, 2, 4, 'recursion'),
+    call(CHECKOUT, FIND, 1, 5),
+  ],
+  meta: {
+    generatedAt: AT,
+    maxDepth: 3,
+    includeExternal: true,
+    notes: [
+      'Call hierarchy reached 1 target outside the workspace.',
+      'Depth limit 3 stopped 4 branches.',
+    ],
+  },
+});
+
+/** One participant, no calls — the "this method calls nothing" answer. */
+const NO_CALLS_GRAPH: CallGraph = createCallGraph({
+  root: CHECKOUT,
+  participants: [participant(SERVICE_P, 'LendingService')],
+  nodes: [{ id: CHECKOUT, participantId: SERVICE_P, symbolName: 'checkout', isExternal: false }],
+  calls: [],
+  meta: { generatedAt: AT, maxDepth: 3, notes: ['The call hierarchy provider returned nothing.'] },
+});
+
+/** No participants at all — the degradation path, and where `note across` dies. */
+const NOTHING_GRAPH: CallGraph = createCallGraph({
+  root: 'gone',
+  meta: { generatedAt: AT, notes: ['The language server reported no call hierarchy.'] },
+});
+
+/** A message whose callee has no participant: the emitter comments it out. */
+const DANGLING_GRAPH: CallGraph = createCallGraph({
+  root: CHECKOUT,
+  participants: [participant(SERVICE_P, 'LendingService')],
+  nodes: [{ id: CHECKOUT, participantId: SERVICE_P, symbolName: 'checkout', isExternal: false }],
+  calls: [call(CHECKOUT, 'ghost', 1, 0)],
+  meta: { generatedAt: AT, maxDepth: 1, notes: ['1 call target could not be resolved.'] },
+});
+
+/** Generics, quotes and braces on a lifeline label. */
+const HOSTILE_GRAPH: CallGraph = createCallGraph({
+  root: CHECKOUT,
+  participants: [
+    participant(SERVICE_P, 'LendingService'),
+    participant(BOX_P, 'Box<T>'),
+    participant(makeParticipantId(DOMAIN, 'Weird'), 'Box{"T"} -- note as X'),
+  ],
+  nodes: [
+    { id: CHECKOUT, participantId: SERVICE_P, symbolName: 'checkout', isExternal: false },
+    { id: BOX_OF, participantId: BOX_P, symbolName: 'of<T>', isExternal: false },
+    {
+      id: `${makeParticipantId(DOMAIN, 'Weird')}.x`,
+      participantId: makeParticipantId(DOMAIN, 'Weird'),
+      symbolName: '"quoted"',
+      isExternal: false,
+    },
+  ],
+  calls: [
+    call(CHECKOUT, BOX_OF, 1, 0),
+    call(CHECKOUT, `${makeParticipantId(DOMAIN, 'Weird')}.x`, 1, 1, 'truncated'),
+  ],
+  meta: { generatedAt: AT, maxDepth: 1, notes: ['A note with "quotes" and a -- dash.'] },
+});
+
+// ---------------------------------------------------------------------------
+// Option matrices — every switch each emitter exposes
+// ---------------------------------------------------------------------------
+
+const CLASS_OPTIONS: readonly EmitClassDiagramOptions[] = (['none', 'directory'] as const).flatMap(
+  (groupBy) =>
+    (['stub', 'skip'] as const).flatMap((danglingEndpoints) =>
+      [true, false].flatMap((completenessNote) =>
+        [undefined, false as const].map((skinparams) => ({
+          groupBy,
+          danglingEndpoints,
+          completenessNote,
+          ...(skinparams === false ? { skinparams } : {}),
+          title: 'corpus/typescript — Library',
+        })),
+      ),
+    ),
+);
+
+const SEQUENCE_OPTIONS: readonly EmitSequenceDiagramOptions[] = [true, false].flatMap(
+  (activation) =>
+    [true, false].flatMap((staticNote) =>
+      [true, false].flatMap((notesFooter) =>
+        [undefined, false as const].map((skinparams) => ({
+          activation,
+          staticNote,
+          notesFooter,
+          ...(skinparams === false ? { skinparams } : {}),
+          title: 'LendingService.checkout',
+        })),
+      ),
+    ),
+);
+
+function describeOptions(options: object): string {
+  return JSON.stringify(options);
+}
+
+// ---------------------------------------------------------------------------
+// The suite
+// ---------------------------------------------------------------------------
+
+let engine: Engine;
+
+beforeAll(async () => {
+  engine = await startEngine();
+}, 180_000);
+
+afterAll(async () => {
+  await engine?.close();
+});
+
+/**
+ * Render `source` in both palettes and return a failure description, or
+ * `undefined` when PlantUML was happy with it.
+ */
+async function check(source: string, palettes: readonly boolean[]): Promise<string | undefined> {
+  for (const dark of palettes) {
+    const svg = await engine.render(source, dark);
+    const problem = syntaxProblem(svg);
+    if (problem !== undefined) {
+      return `${problem}\n--- palette: ${dark ? 'dark' : 'light'} — source ---\n${source}`;
+    }
+  }
+  return undefined;
+}
+
+async function sweep(
+  cases: readonly { readonly label: string; readonly source: string }[],
+  palettes: readonly boolean[],
+): Promise<void> {
+  const failures: string[] = [];
+  for (const { label, source } of cases) {
+    const problem = await check(source, palettes);
+    if (problem !== undefined) {
+      failures.push(`${label}\n${problem}`);
+    }
+  }
+  expect(failures.join('\n\n========\n\n')).toBe('');
+}
+
+describe('the gate itself', () => {
+  it('detects a diagram PlantUML cannot parse', async () => {
+    // The exact bug this card was filed for. If this ever renders clean the
+    // marker list has gone stale and the whole suite is decorative.
+    const broken = [
+      '@startuml',
+      'participant "LendingService" as LendingService',
+      'LendingService -> LendingService : checkout()',
+      '',
+      'note as PARTIAL_DATA',
+      'Partial data — this diagram is not a complete picture:',
+      '* Call hierarchy reached 1 target outside the workspace.',
+      'end note',
+      '@enduml',
+      '',
+    ].join('\n');
+    expect(syntaxProblem(await engine.render(broken, false))).toMatch(/Syntax Error/);
+  }, 60_000);
+
+  it('accepts a diagram PlantUML can parse', async () => {
+    const fine = '@startuml\nAlice -> Bob : hello()\n@enduml\n';
+    expect(syntaxProblem(await engine.render(fine, false))).toBeUndefined();
+  }, 60_000);
+});
+
+describe('emitClassDiagram renders', () => {
+  const models: readonly { readonly name: string; readonly model: UmlModel }[] = [
+    { name: 'a corpus/typescript-shaped model with caveats', model: CORPUS_MODEL },
+    { name: 'hostile symbol names', model: HOSTILE_MODEL },
+    { name: 'an empty model', model: EMPTY_MODEL },
+    { name: 'a model that is nothing but caveats', model: NOTES_ONLY_MODEL },
+  ];
+
+  for (const { name, model } of models) {
+    it(`${name}, across every option combination`, async () => {
+      await sweep(
+        CLASS_OPTIONS.map((options) => ({
+          label: `emitClassDiagram(${name}, ${describeOptions(options)})`,
+          source: emitClassDiagram(model, options),
+        })),
+        model === CORPUS_MODEL ? [false, true] : [false],
+      );
+    }, 300_000);
+  }
+});
+
+describe('emitSequenceDiagram renders', () => {
+  const graphs: readonly { readonly name: string; readonly graph: CallGraph }[] = [
+    { name: 'the reported corpus graph — recursion, truncation, externals, caveats', graph: CORPUS_GRAPH },
+    { name: 'a root with no outgoing calls', graph: NO_CALLS_GRAPH },
+    { name: 'a graph with no participants at all', graph: NOTHING_GRAPH },
+    { name: 'a message whose callee has no lifeline', graph: DANGLING_GRAPH },
+    { name: 'hostile lifeline labels', graph: HOSTILE_GRAPH },
+  ];
+
+  for (const { name, graph } of graphs) {
+    it(`${name}, across every option combination`, async () => {
+      await sweep(
+        SEQUENCE_OPTIONS.map((options) => ({
+          label: `emitSequenceDiagram(${name}, ${describeOptions(options)})`,
+          source: emitSequenceDiagram(graph, options),
+        })),
+        graph === CORPUS_GRAPH ? [false, true] : [false],
+      );
+    }, 300_000);
+  }
+});
+
+describe('the engine', () => {
+  it('logged no console errors while rendering any of it', () => {
+    expect(engine.consoleErrors).toEqual([]);
+  });
+});

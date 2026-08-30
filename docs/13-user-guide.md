@@ -75,8 +75,8 @@ What you get:
 - **Participants are lifelines resolved to the owning type**, declared in
   first-use order rather than sorted — the order they are reached is information.
 - **Depth** comes from `lsp-uml.sequence.maxDepth` (default 3). A call at the
-  limit is still drawn, followed by PlantUML's delay marker:
-  `...depth limit 3 reached — calls made by charge() are not shown...`. Nothing
+  limit is still drawn, followed by a note on the callee's lifeline:
+  `depth limit 3 reached — calls made by charge() are not shown`. Nothing
   is silently dropped. Raise the setting and re-run the command for more.
 - **Recursion** is drawn once, as a self-message with
   `note right of …: recursive call — save() is not expanded again`. Recursion is

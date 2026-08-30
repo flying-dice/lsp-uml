@@ -19,6 +19,6 @@
     "esModuleInterop": true,
     "resolveJsonModule": true
   },
-  "include": ["src/**/*.ts", "vitest.config.ts"],
+  "include": ["src/**/*.ts", "vitest.config.ts", "vitest.render.config.ts"],
   "exclude": ["node_modules", "out", "corpus"]
 }
