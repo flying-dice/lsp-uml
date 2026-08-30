@@ -2,7 +2,7 @@
   "name": "lsp-uml",
   "displayName": "LSP UML",
   "description": "Generate UML diagrams from whatever language server is already running.",
-  "version": "0.4.1",
+  "version": "0.4.2",
   "publisher": "jonathanturnock",
   "license": "MIT",
   "icon": "icon.png",
