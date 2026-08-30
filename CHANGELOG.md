@@ -8,6 +8,116 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 Nothing yet. The roadmap lives in `boards/project-backlog/`.
 
+## [0.2.0] - 2026-08-30
+
+Diagrams you can explore, that keep up with your code, and that leave the
+editor. Class diagrams gain an interactive canvas; sequence diagrams arrive; and
+six language servers are now measured rather than assumed.
+
+### Added
+
+- **Sequence diagrams.** `LSP UML: Sequence Diagram` takes the callable under
+  the cursor, walks the language server's **call hierarchy**, and renders the
+  collaboration as PlantUML. Participants are resolved to their owning type and
+  declared in first-use order; recursion is drawn once as an annotated
+  self-message; calls at the depth limit are drawn and marked truncated, never
+  dropped. The diagram carries a standing note that message order reflects
+  static call sites, not observed execution. Built on its own `CallGraph` model
+  rather than a widened `UmlModel` (`decisions/08-sequence-call-model.md`).
+- **Interactive canvas renderer.** `LSP UML: Open in Canvas` draws the same UML
+  IR as a Svelte + svelte-flow graph, laid out by **elkjs** in a web worker and
+  themed live from your VS Code colours. Pan, zoom and drag; click a type or a
+  member row to jump to its declaration; collapse and expand member
+  compartments; and **Expand Related Types** (`＋`) harvests that type's file and
+  merges it in — the gesture that grows a diagram outward one file at a time,
+  including from `«external»` stubs. A header bar counts what is on screen and
+  badges every caveat; incompletely harvested types badge themselves.
+- **`lsp-uml.defaultRenderer`.** `plantuml` (default) or `canvas` — which target
+  `LSP UML: Class Diagram` opens. `Open in Canvas` ignores it, because you named
+  the target. Sequence diagrams are always PlantUML.
+- **Live update.** An open diagram tracks the code it came from through a
+  *diagram session*: editing a contributing file marks the diagram `(stale)`
+  immediately, and saving one re-runs the same harvest into the same panel —
+  debounced and serialised, so a burst of saves collapses into one re-harvest.
+  A status-bar item shows `live` / `refreshing` / `stale` / `pinned` and
+  refreshes on click. An empty or failed re-harvest never replaces a good
+  diagram. `lsp-uml.refreshOnSave` turns the whole behaviour off;
+  `LSP UML: Pin / Unpin Diagram` freezes one diagram regardless. A preview and a
+  canvas can be live at the same time, and one save reaches both. The canvas
+  keeps your dragged layout and your expansions across a refresh.
+- **Export.** `LSP UML: Export Diagram`, from **either** renderer, writes **SVG**,
+  **PNG** (at the new `lsp-uml.export.pngScale`, default 2×) or **PlantUML
+  source (.puml)** through a normal save dialog. `LSP UML: Save PlantUML Source
+  (.puml)` proposes the file next to the code it came from. The canvas SVG is
+  re-drawn rather than screenshotted, so it preserves your layout and opens
+  outside a browser. Every caveat travels with the export.
+- **New settings**: `lsp-uml.defaultRenderer`, `lsp-uml.export.pngScale`,
+  `lsp-uml.sequence.maxDepth` (default 3), `lsp-uml.sequence.includeExternal`
+  (default off), joining `lsp-uml.refreshOnSave`.
+- **New commands**: `lsp-uml.generateSequenceDiagram`, `lsp-uml.openInCanvas`,
+  `lsp-uml.refreshDiagram`, `lsp-uml.togglePinDiagram`, `lsp-uml.exportDiagram`,
+  `lsp-uml.savePlantumlSource` — the last four also as buttons on the diagram
+  tab.
+- **Language conformance results.** Six language servers measured against one
+  eleven-type fixture domain and published in `docs/10-language-matrix.md`:
+  **TypeScript**, **Java** and **Python** verified; **Rust** verified but
+  degraded; **Go** measured with a known issue; **C#** written and pending its
+  first green run. Reproducible three ways — `npm run test:matrix` on a bare
+  host, `npm run conformance [lang…]` in per-language Docker images, and six
+  strict `matrix:<lang>` CI jobs on those same images
+  (`decisions/11-containerized-conformance.md`, `docs/12-ci.md`). Nobody needs a
+  JDK, a Go toolchain or a .NET SDK installed to run any of it.
+- **User documentation.** `docs/13-user-guide.md` — a task-oriented walkthrough
+  of every gesture, the completeness notes, and troubleshooting — and a rewritten
+  `README.md`.
+
+### Changed
+
+- The IR is no longer the single contract between harvest and rendering: class
+  diagrams use `UmlModel`, sequence diagrams use `CallGraph`. Both are still
+  language-neutral, and no renderer sees raw LSP data.
+- `npm run typecheck` now covers the canvas webview (`svelte-check`) as well as
+  the extension; `npm run build` builds both bundles.
+
+### Removed
+
+- **The Mermaid emitter, before it was written.**
+  `decisions/09-no-mermaid-emitter.md` (Accepted) drops it: PlantUML and the
+  canvas are the two renderers. The renderer port is unchanged, so a third
+  emitter remains a small piece of work for anyone who wants one.
+
+### Known issues
+
+Open, reproduced, and tracked as cards — not surprises:
+
+- **Java's first minute lies** (`boards/project-backlog/21`). `redhat.java`
+  defaults to a Hybrid launch mode where a syntax-only server answers document
+  symbols while the real jdtls imports the project. The harvest reads that as
+  "ready", so a Java diagram generated too early shows every type and **no**
+  inheritance — with a note that reads like a statement about your code. Wait for
+  the import and refresh, or set `java.server.launchMode` to `Standard`.
+- **Rust shows fields, not methods** (`boards/project-backlog/22`). Rust puts
+  methods in `impl` blocks, which rust-analyzer reports as separate top-level
+  symbols; the mapper walks through them and drops their children. The same rule
+  rejects Rust's trait edges, so a Rust class diagram is currently a field list
+  with no arrows.
+- **Go draws each relationship twice** (`boards/project-backlog/24`). gopls
+  answers the implementation provider in both directions for structural
+  interfaces, and the harvest records both hits without noticing they are one
+  relationship seen twice. The `matrix:go` job is honestly red until this is
+  reconciled.
+
+### Still not in this release
+
+Carried forward from 0.1.0 and unchanged: no member types on TypeScript
+(tsserver returns an empty `detail`; jdtls and gopls do carry them); no
+visibility, `static` or `abstract` from any server, so members show as `unknown`
+rather than a guess; inheritance partial by scope, because an edge only exists
+when the supertype is inside the harvest; no association or dependency edges
+(harvest phase 3 is unbuilt); no component diagrams
+(`boards/project-backlog/18`); no sequence renderer on the canvas; and folder
+harvests still stop at 500 files, recording the truncation in the diagram note.
+
 ## [0.1.0] - 2026-08-30
 
 First release. A class diagram of your code, drawn from whatever language

@@ -1,8 +1,10 @@
 ---
-column: backlog
+column: review
 labels: [docs]
 priority: low
-updatedAt: 2026-08-29T21:50:00.000Z
+agent: opus-docs
+live: false
+updatedAt: 2026-08-30T10:20:00.000Z
 ---
 # User documentation: getting started and supported languages
 
@@ -10,7 +12,17 @@ Write end-user docs: a getting-started guide (install, prerequisites — a worki
 
 ## Checklist
 
-- [ ] Write the getting-started guide with screenshots of each entry point and the preview
-- [ ] Write the supported-languages page from the card 12 matrix, including known limitations per server
-- [ ] Document commands, settings, and export options in a reference page
-- [ ] Update the extension README/marketplace description to match
+- [x] Write the getting-started guide with screenshots of each entry point and the preview
+- [x] Write the supported-languages page from the card 12 matrix, including known limitations per server
+- [x] Document commands, settings, and export options in a reference page
+- [x] Update the extension README/marketplace description to match
+- [x] Release 0.2.0: changelog section, version bump, `npm run package`
+
+## Comments
+
+- **opus-docs** (2026-08-30T09:00:00.000Z): Claimed the card for the 0.2.0 documentation-and-release pass. Verifying every claim against the real contributions in `package.json:17-147` and the `@implemented` tags in `features/`, not against the existing prose.
+- **opus-docs** (2026-08-30T09:40:00.000Z): Rewrote `README.md:1-260` as the marketplace front door. Structure: the LSP-harvest insight → quick start → the three diagrams (class via `lsp-uml.generateClassDiagram`, the same model on the canvas via `lsp-uml.openInCanvas` or `lsp-uml.defaultRenderer`, sequence via `lsp-uml.generateSequenceDiagram`) → live update → export → a command table → a settings table → a summarised language matrix → honest limitations → requirements → development → roadmap. Every command, id, setting name, default and bound is copied from `package.json:18-146`; every UI string is copied from source rather than remembered — the canvas gestures from `webview/canvas/src/components/EntityNode.svelte:99-131` and `webview/canvas/src/components/TopBar.svelte:48-68`, the preview toolbar from `src/preview/html.ts:85-92`, the status-bar states from `src/app/liveUpdate.ts:146-160`, the 500-file cap from `src/harvest/vscodeSymbolSource.ts:84,167-171`, the export quick pick from `src/app/exportCommand.ts:328-351`.
+- **opus-docs** (2026-08-30T09:55:00.000Z): Wrote `docs/13-user-guide.md:1-330` — task-oriented, one section per thing a user actually does: generating each diagram type, reading completeness notes (the four surfaces), canvas interactions as a gesture table, live update, export, and a troubleshooting section covering server warm-up, the jdtls Hybrid first-run trap, "no types found", the Rust and Go known issues, and why Python protocols draw as classes. Sequence specifics taken verbatim from `src/render/plantuml/emitSequence.ts:283-287` (the recursion note and the `...depth limit N reached...` marker) and `src/app/sequenceDiagramCommand.ts:130,167-177,196-199` (the three distinct outcomes).
+- **opus-docs** (2026-08-30T10:05:00.000Z): Consistency sweep. Appended a dated **As-built (0.2.0)** section to `docs/01-vision.md:34-46` — the "two-phase UX roadmap" now reads as future tense for two renderers that both shipped, "class diagrams first" is now class *and* sequence, decision 09 dropped Mermaid outright, and export exists without contradicting the no-persistence non-goal. Appended two dated paragraphs to `docs/02-architecture.md:64-68`: the `UmlModel` is no longer "the single contract" now that sequence diagrams ride a separate `CallGraph` (decisions/08), and the flowchart at the top of that page describes the class path only; plus a note that the zero-parser ceiling is now measured (docs/10, docs/12) and that cards 21 and 24 are findings the harvest and mapping layers own. Left the rest of both documents alone — they are still accurate. Sidebar titles normalised to Title Case: `docs/11-canvas-architecture.md:1` and `docs/12-ci.md:1`.
+- **opus-docs** (2026-08-30T10:20:00.000Z): Released 0.2.0. `CHANGELOG.md:7-120` gains a Keep-a-Changelog `[0.2.0]` section — Added (sequence diagrams, canvas + elkjs + expand-related + theming, `defaultRenderer`, live update/sessions/pin, export SVG/PNG/.puml, the four new settings, the six new commands, the conformance results and the per-language container suite, the new user docs), Changed (two IRs, not one; typecheck covers the canvas), Removed (the Mermaid emitter, per decision 09), Known issues (cards 21/22/24 each with the user-visible symptom), and a carried-forward "still not in this release" paragraph. Bumped `package.json:5` to `0.2.0` — the version field is the only source change on this card. Gates after the bump: build, typecheck (tsc + svelte-check, 398 files, 0 errors), lint, `npm test` 370 passing, `npm run test:integration` 91 passing / 1 pending, `npm run test:matrix` 33 passing / 14 pending. `npm run package` produced `lsp-uml-0.2.0.vsix` (2.18 MB, 12 files) with only the expected missing-`repository` warning.
+- **opus-docs** (2026-08-30T10:20:00.000Z): Two checklist caveats, ticked with the work done rather than silently. (1) **No screenshots.** An agent cannot capture the preview or the canvas from a running Extension Development Host, so the guide describes each entry point and every on-screen string exactly instead. A human with the extension running can drop images into `docs/13-user-guide.md` without restructuring it. (2) The "reference page" for commands, settings and export is the README's command/settings tables plus the guide's export section, rather than a third file — a fourth document repeating `package.json` is a thing that goes stale. Doc-vs-reality mismatches found and fixed are listed against the README rewrite above; the largest was the old README describing "three entry points, all running the same command", which stopped being true when cards 17 and 23 added two more diagram entry points to the editor context menu.

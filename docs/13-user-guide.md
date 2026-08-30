@@ -1,0 +1,334 @@
+# User Guide
+
+*Task-oriented walkthrough of lsp-uml 0.2.0 — what every gesture does, what the
+diagram is telling you, and what to do when it comes back empty. Everything here
+is behaviour that ships; anything on the roadmap is named as such. The
+marketplace summary is `README.md`; the measured per-language results are
+docs/10-language-matrix.md.*
+
+## Before you start
+
+lsp-uml has no parsers. It asks whichever language server VS Code already has
+running for document symbols, implementations and call hierarchy, and draws what
+comes back (decisions/01-lsp-data-via-vscode-provider-commands.md). Two
+consequences shape everything below:
+
+1. **Install and warm up the language extension for the code you are
+   diagramming.** Open the project, let the server finish indexing, *then*
+   generate. TypeScript and JavaScript need nothing extra.
+2. **A thin diagram is usually a thin answer from the server, not a bug.** The
+   extension always says which, in the diagram's own note and in the `LSP UML`
+   output channel.
+
+---
+
+## Generating a class diagram
+
+**LSP UML: Class Diagram** (`lsp-uml.generateClassDiagram`) — three ways in:
+
+| Gesture | Scope |
+| --- | --- |
+| Command palette | The **active editor's file** |
+| Right-click in the editor → **Class Diagram** | The **file you right-clicked in** |
+| Right-click in the Explorer → **Class Diagram** | The **file or folder** you right-clicked |
+
+A folder is harvested recursively under a cancellable progress notification, and
+stops at **500 files** — the truncation is written into the diagram's note rather
+than passed over.
+
+The diagram opens beside your editor in the PlantUML preview, or on the
+interactive canvas if you have set `lsp-uml.defaultRenderer` to `canvas`. One
+panel of each kind is reused: re-running the command retitles and redraws in
+place rather than piling up tabs.
+
+### Reading the PlantUML preview
+
+The panel toolbar has zoom **−** / **+**, a reset button showing the current
+percentage, a **Show source** pane toggle, and **Copy PlantUML source** for
+pasting into a pull request or a wiki. The rendering is done by a bundled
+PlantUML engine inside the webview under a strict CSP: no Java, no server, no
+network call.
+
+### Generating a class diagram on the canvas
+
+**LSP UML: Open in Canvas** (`lsp-uml.openInCanvas`) — palette or editor context
+menu — always opens the canvas, whatever `lsp-uml.defaultRenderer` says, because
+you named the target. It runs its own harvest; switching an already-open diagram
+between renderers without re-harvesting is roadmap.
+
+---
+
+## Generating a sequence diagram
+
+**LSP UML: Sequence Diagram** (`lsp-uml.generateSequenceDiagram`) — palette or
+editor context menu. It diagrams the **callable under your cursor**, so put the
+cursor inside a function or method first; there is no Explorer entry, because a
+folder has no cursor in it.
+
+Sequence diagrams are **always** rendered as PlantUML. The canvas draws entity
+boxes and relationship edges from a `UmlModel`, and a call graph is neither
+(decisions/08-sequence-call-model.md), so honouring `defaultRenderer` there would
+open an empty canvas.
+
+What you get:
+
+- **Participants are lifelines resolved to the owning type**, declared in
+  first-use order rather than sorted — the order they are reached is information.
+- **Depth** comes from `lsp-uml.sequence.maxDepth` (default 3). A call at the
+  limit is still drawn, followed by PlantUML's delay marker:
+  `...depth limit 3 reached — calls made by charge() are not shown...`. Nothing
+  is silently dropped. Raise the setting and re-run the command for more.
+- **Recursion** is drawn once, as a self-message with
+  `note right of …: recursive call — save() is not expanded again`. Recursion is
+  judged along the call *path*, so two siblings calling the same helper is
+  ordinary reuse, not recursion.
+- **External calls are filtered out by default.** Set
+  `lsp-uml.sequence.includeExternal` to `true` to see calls into `node_modules`,
+  `lib.es5.d.ts` or the standard library, drawn as ` <<external>>` participants.
+- **A standing note that the data is static.** Message order follows the order
+  the call sites appear in the source; conditionals, loops and actual runtime
+  order are not shown, and the diagram says so rather than implying otherwise.
+
+Three outcomes are distinct on purpose:
+
+| What you see | What it means |
+| --- | --- |
+| `LSP UML: a sequence diagram needs a function or method — put the cursor inside one and try again.` | The cursor was not inside a callable. |
+| `LSP UML: the active language server does not provide call hierarchy for …` | The server answered, but has no call-hierarchy provider. You never get an empty diagram here, because an empty diagram reads as "this method calls nothing". |
+| `… makes no calls the language server can see` (status bar) | A real, empty answer. The diagram is correct and boring. |
+
+---
+
+## Reading completeness notes
+
+Assume every diagram is partial until it says otherwise — that is the honest
+consequence of the design, not a defect. The extension tells you in four places:
+
+1. **Inside the diagram.** The PlantUML output carries a `Partial data — this
+   diagram is not a complete picture:` note listing every caveat the harvest
+   recorded: a truncated folder scope, a supertype outside scope, a server that
+   never woke up.
+2. **On the canvas.** The header bar counts types and relationships and shows a
+   `N caveats` badge whose tooltip lists them; each incompletely harvested type
+   carries its own `partial` badge naming the axis that is incomplete.
+3. **In the `LSP UML` output channel** — the full text of every run with entity
+   and relationship counts. Open it from *View → Output → LSP UML*, or from the
+   **Show Details** button on any warning the extension raises.
+4. **As a notification** — reserved for the case where the harvest found no types
+   at all, because then there is no diagram to carry the explanation. Your
+   previous diagram is left on screen.
+
+Things a diagram will routinely admit to:
+
+- `inheritance: partial` on **every** entity. There is one route to an edge — ask
+  a supertype for its implementors — so an edge only exists when the *supertype*
+  is inside the harvested scope. Diagram a subclass alone and you get a box with
+  no arrow.
+- `associations: none` on every entity. Typed associations are harvest phase 3
+  and are unbuilt.
+- Members with `unknown` visibility and no `+`/`-` marker: no provider command
+  reports modifiers, and guessing from a name was rejected as dishonest.
+- `<<external>>` stubs: a relationship endpoint that was never harvested, drawn
+  as a stub rather than dropped.
+
+---
+
+## Working on the canvas
+
+| Gesture | What happens |
+| --- | --- |
+| Drag the background / scroll | Pan and zoom; the controls in the corner do the same |
+| Drag a node | Moves it. Your positions are the truth and survive refreshes |
+| Click a type's **header** | Reveals that type's declaration in the editor |
+| Click a **member row** | Reveals that member's declaration |
+| **▸ / ▾** on a node | *Show members* / *Hide members*; the collapsed set persists with the panel |
+| **＋** on a node | **Expand Related Types** — harvests that type's file and merges what it finds into the canvas |
+| Click an **«external»** ghost node | Opens the file it points at; its **＋** pulls the type in for real |
+| Hover or select an edge | Shows the edge's label — labels are hidden otherwise, because a thirty-type diagram has enough edges to bury the picture |
+
+Nodes are laid out by **elkjs** in a web worker (`layered`, supertypes upward); a
+`laying out…` pill appears while it runs. If the worker cannot start, the canvas
+falls back to a plain grid and says so as a caveat. Expanding never disturbs what
+you have already arranged: existing nodes keep their exact coordinates and only
+newcomers go through layout.
+
+Member compartments show at most **14** rows, then a `+ N more` line. Static
+members are underlined and abstract members italic, per UML; the canvas cannot
+mark an *abstract class* as abstract, because the IR has no entity-level abstract
+flag.
+
+The canvas theme follows your VS Code colour theme live, with no reload.
+
+---
+
+## Live update
+
+An open diagram stays tied to the code it came from.
+
+- **Editing** a contributing file marks the diagram **stale** immediately — code
+  stops matching the moment it is typed, not when it is saved.
+- **Saving** a contributing file re-runs the *same* harvest and pushes the result
+  into the open panel. Saves are debounced and serialised, so a burst collapses
+  into one re-harvest.
+- **Saving an unrelated file** changes nothing.
+- **An empty or failed re-harvest never replaces a good diagram.** The last good
+  picture stays on screen and the session goes stale with the reason attached.
+- A **folder-scoped** diagram also picks up brand-new files created inside its
+  scope that share an extension with an existing contributor.
+
+The status-bar item — visible only while a diagram is open, and a refresh button
+when clicked — carries the state:
+
+| Status bar | Meaning |
+| --- | --- |
+| `$(pulse) LSP UML: live` | Up to date with the code it was generated from |
+| `$(sync~spin) LSP UML: refreshing` | A re-harvest is in flight |
+| `$(circle-slash) LSP UML: stale` | The code has changed since this diagram was generated |
+| `$(warning) LSP UML: stale` | …and the last refresh had something to report; the tooltip says what |
+| `$(pin) LSP UML: pinned` | Saves will not refresh this diagram |
+
+The panel title says the same thing as a `(stale)` or `(pinned)` suffix —
+`UML — media.ts (stale)`. Pinned replaces stale in the label; the tooltip still
+admits the drift.
+
+**Turning it off.** Set `lsp-uml.refreshOnSave` to `false` and diagrams go stale
+on save instead of redrawing, waiting for **LSP UML: Refresh Diagram**
+(`lsp-uml.refreshDiagram`, also a toolbar button on the diagram tab).
+
+**Pinning one diagram.** **LSP UML: Pin / Unpin Diagram**
+(`lsp-uml.togglePinDiagram`) freezes a single diagram whatever the setting says —
+the way to keep a "before" picture while you refactor. Unpinning catches it up in
+exactly one refresh.
+
+A preview and a canvas can be live at the same time; sessions are keyed by render
+target, so one save reaches both.
+
+One known gap: editing a file you have *just* pulled in with **Expand Related
+Types**, before any refresh, does not mark the canvas stale. The contributing-file
+set catches up on the next refresh.
+
+---
+
+## Exporting
+
+**LSP UML: Export Diagram** (`lsp-uml.exportDiagram`) — palette, or the
+<kbd>⤓</kbd> button on the diagram tab. It exports **whatever renderer you are
+looking at**: the active tab decides, and if neither is focused, whichever panel
+is open (preferring the preview). A quick pick offers:
+
+| Choice | What you get |
+| --- | --- |
+| **SVG** | Vector art of the diagram exactly as rendered. From the canvas this preserves your layout, dragged nodes included. |
+| **PNG** | The same picture rasterised at `lsp-uml.export.pngScale` (default 2×), so the two formats can never disagree. |
+| **PlantUML source (.puml)** | The diagram as portable text. |
+
+Notes worth knowing:
+
+- **`.puml` has its own command** — **LSP UML: Save PlantUML Source (.puml)**
+  (`lsp-uml.savePlantumlSource`) — and it proposes the file *next to the code it
+  came from* (`media.puml` beside `domain/media.ts`). Sequence diagrams are named
+  after the callable instead, since several can come out of one file. Image
+  exports default to the last directory you exported to.
+- **Colours are baked in.** An export made in a light theme is a light picture.
+- **The canvas SVG is redrawn, not screenshotted**, so it opens in Inkscape and
+  `rsvg-convert` rather than only in a browser. Interaction affordances — the
+  collapse caret, the ＋ button, hover chrome, the selection ring — are
+  deliberately left out: they are not part of the diagram.
+- **The caveats travel.** PlantUML carries its `Partial data` note; the canvas SVG
+  draws its own footer caveat block and keeps the per-node `partial` badges, and
+  additionally counts `«external»` stubs and any edge it could not draw.
+- Overwrite confirmation is VS Code's own save dialog, not a re-implementation.
+
+---
+
+## Troubleshooting
+
+### "No types found in …"
+
+`LSP UML: no types found in <name>.` with a **Show Details** button, and your
+previous diagram left alone. In rough order of likelihood:
+
+1. **The server was not ready.** Give it a moment and run **Refresh Diagram**.
+   Cold jdtls, rust-analyzer and the Roslyn server can take a minute or more on
+   first open.
+2. **No language extension is installed or enabled** for that file type. The
+   harvest cannot tell "no server" from "empty file", so the note names both
+   possibilities rather than asserting one.
+3. **The file genuinely declares no types** — a script, a barrel file, a module of
+   free functions. A class diagram of it is correctly empty.
+
+The output channel (*View → Output → LSP UML*) has the full run: the scope, the
+entity and relationship counts, and every note.
+
+### The language server is still warming up
+
+lsp-uml draws what the server can answer *right now*, and the harvest retries a
+cold server with backoff before giving up. If a diagram looks thin, the cheapest
+fix is almost always **Refresh Diagram** thirty seconds later.
+
+### Java: every type, no inheritance edges
+
+This is a known bug (`boards/project-backlog/21-jdtls-hybrid-warmup-false-negative.md`),
+and the reason it is worth knowing about is that the note reads like a statement
+about *your code*.
+
+`redhat.java` defaults to `java.server.launchMode: "Hybrid"`: a **syntax-only**
+server answers `documentSymbol` within a second or two while the real jdtls
+imports the project in the background. The harvest treats "symbols arrived" as
+"server ready", so a diagram generated in the first minute of a Java session
+shows every type and **no** inheritance, with a note saying no implementation
+edges were found.
+
+Two ways round it:
+
+- Wait for the Java import to finish (the status bar stops reporting progress),
+  then **Refresh Diagram**; or
+- set `"java.server.launchMode": "Standard"` in your settings, so the server
+  answers nothing until it can answer everything.
+
+### Rust diagrams show fields but no methods
+
+Expected today (`boards/project-backlog/22-rust-impl-block-members.md`). Rust puts
+methods in `impl` blocks, which rust-analyzer reports as separate top-level
+symbols; the mapper walks through them and their children end up belonging to
+nothing. The same rule rejects Rust's trait edges, so a Rust class diagram is
+currently a field list with no arrows. Methods declared in a *trait body* do show
+up.
+
+### Go diagrams show each relationship twice
+
+Expected today (`boards/project-backlog/24-gopls-bidirectional-implementation-edges.md`).
+gopls answers the implementation provider in both directions for Go's structural
+interfaces, and the harvest records both hits without noticing they are one
+relationship seen twice.
+
+### Python interfaces and enums are drawn as classes
+
+Not a bug and not fixable by guessing. Python has no `interface` and no `enum`
+*declaration*: a `typing.Protocol` is a class and an `Enum` subclass is a class,
+so that is what the server reports and what the diagram draws. Realization edges
+consequently render as inheritance.
+
+### A diagram will not export
+
+`LSP UML: the diagram view did not return an image. Bring the diagram tab into
+view…` means the webview was not in a state to render. Focus the diagram tab and
+try again. An export requested in the first moment after a panel opens is queued
+until the first render lands rather than failing.
+
+### Nothing happens on a right-click
+
+The menu entries are contributed for `resourceScheme == file`, so files inside an
+untitled buffer, a diff view, or a virtual filesystem have no entry. From the
+palette you will get
+`LSP UML: open a file, or right-click a file or folder in the Explorer, …`.
+
+---
+
+## Where to go next
+
+- `README.md` — the summary, the settings table, the honest limitations.
+- `docs/10-language-matrix.md` — what each language server actually gave up,
+  measured.
+- `docs/02-architecture.md` — how a diagram is built, layer by layer.
+- `boards/project-backlog/` — the roadmap, as cards.

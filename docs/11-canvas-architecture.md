@@ -1,4 +1,4 @@
-# Canvas architecture
+# Canvas Architecture
 
 The interactive canvas is the second render target (decisions/04). This page
 covers how it is built, how the two halves talk, what the CSP allows, and what
