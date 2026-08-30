@@ -32,14 +32,20 @@ Every submission — whole document or a single section — declares, explicitly
 2. **Target audience** — who reads it and what they already know.
 3. **Tone** — always: clear, concise, high signal, good scannability. Add any
    piece-specific notes (e.g. "store listing, first 30 seconds decide").
-4. **Fact sheet** — every claim the text may make: command ids, settings with
+4. **Length budget** — mandatory, never omitted: a total prose word budget for
+   the piece and a per-paragraph cap (default: no paragraph over 3 sentences).
+   Be kind to the reader's time: prefer tables, bullets, and alerts over
+   paragraphs wherever content is enumerable; never restate in prose what an
+   image or table shows; each caveat appears exactly once. Returned copy over
+   budget is a defect to amend, the same as a factual error.
+5. **Fact sheet** — every claim the text may make: command ids, settings with
    defaults and ranges, statuses quoted verbatim from their measured source,
    numbers only if measured, URLs only if real, the deployment context, and
    emphasis markup on literals that must keep it. The processor may DROP facts;
    it may never ADD one. A needed-but-missing fact becomes `TODO(verify)`.
-5. **Rendering target** — where the text renders (VS Code details view, GitLab
+6. **Rendering target** — where the text renders (VS Code details view, GitLab
    markdown) and what that target cannot display (no LaTeX math, no raw HTML).
-6. **Format constraints** — section role, length budget, table/list/alert
+7. **Format constraints** — section role, length budget, table/list/alert
    expectations, image references that must survive.
 
 ## The loop
