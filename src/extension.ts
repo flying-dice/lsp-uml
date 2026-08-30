@@ -6,6 +6,7 @@ import type {
   GeneratedSequenceDiagram,
   OpenedCanvas,
   OpenedSequenceCanvas,
+  OpenedThreeView,
   PlantumlDiagram,
   ResolveSavePath,
 } from './app';
@@ -16,6 +17,7 @@ import {
   createExportCommand,
   createLiveUpdate,
   createSequenceDiagramCommand,
+  createThreeViewCommand,
   defaultRenderer,
   pngExportScale,
 } from './app';
@@ -23,6 +25,7 @@ import { createCanvasPanel } from './canvas';
 import { VscodeCallGraphSource, VscodeSymbolSource } from './harvest';
 import type { SourceLocation } from './ir';
 import { createPlantumlPreview } from './preview';
+import { createThreePanel } from './three';
 
 /**
  * What `activate` returns, and therefore what
@@ -51,6 +54,15 @@ export interface LspUmlApi {
    * is drawing — expansions folded in.
    */
   readonly lastSequenceCanvas: OpenedSequenceCanvas | undefined;
+  /**
+   * The same seam for the experimental 3D system view
+   * (boards/project-backlog/30, src/test/integration/threeView.test.ts). The
+   * view is handed a `Scene3dModel` — finished sphere coordinates, relationship
+   * lines and aggregated call-flow edges — so this exposes that, which is also
+   * the only way an extension-host test can see what the webview was asked to
+   * draw.
+   */
+  readonly lastThreeView: OpenedThreeView | undefined;
   /**
    * The live-update seam (src/test/integration/liveupdate.test.ts). Staleness,
    * pinning and the refresh count are host-side state with no UI the extension
@@ -140,6 +152,15 @@ export function activate(context: vscode.ExtensionContext): LspUmlApi {
   // Session-backed on the same terms as the preview (boards/project-backlog/23):
   // its own session id, so a canvas and a preview stay live side by side.
   const canvas = createCanvasCommand({ symbols, canvas: canvasPanel, log, sessions });
+  // The experimental 3D system view (boards/project-backlog/30,
+  // decisions/16-3d-system-view.md). A fourth delivery adapter with its own
+  // webview bundle and its own tiny bridge — deliberately *not* reachable
+  // through `lsp-uml.defaultRenderer`, which chooses between two peers, and
+  // deliberately not adopted by a diagram session: re-running the command is
+  // its refresh. Both ports are shared with the commands above rather than
+  // duplicated.
+  const threePanel = createThreePanel(context); // pushes itself onto subscriptions
+  const threeView = createThreeViewCommand({ symbols, calls, view: threePanel, log });
 
   /**
    * Which diagram the preview is showing.
@@ -210,6 +231,12 @@ export function activate(context: vscode.ExtensionContext): LspUmlApi {
     vscode.commands.registerCommand('lsp-uml.openInCanvas', (resource?: vscode.Uri) =>
       canvas.run(resource),
     ),
+    // The 3D system view (boards/project-backlog/30). Explicit like
+    // `openInCanvas`: `lsp-uml.defaultRenderer` picks between the two peer
+    // renderers, and an experiment is not a peer — the user has to name it.
+    vscode.commands.registerCommand('lsp-uml.open3dView', (resource?: vscode.Uri) =>
+      threeView.run(resource),
+    ),
     // Export (boards/project-backlog/11). `format` is optional — the palette
     // passes nothing and gets a quick pick; a keybinding or a test can pass
     // 'svg' | 'png' | 'puml' and skip it.
@@ -239,6 +266,9 @@ export function activate(context: vscode.ExtensionContext): LspUmlApi {
     },
     get lastSequenceCanvas() {
       return sequenceDiagram.lastSequenceCanvas;
+    },
+    get lastThreeView() {
+      return threeView.lastThreeView;
     },
     expandCanvasEntity: (entityId: string) => canvas.expand(entityId),
     expandCanvasCall: (callNodeId: string, location: SourceLocation) =>

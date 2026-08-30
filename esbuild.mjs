@@ -2,6 +2,7 @@ import { context } from 'esbuild';
 import { copyFile, mkdir } from 'node:fs/promises';
 
 import { buildCanvas } from './webview/canvas/build.mjs';
+import { buildThreeView } from './webview/three/build.mjs';
 
 const watch = process.argv.includes('--watch');
 const production = process.argv.includes('--production');
@@ -74,3 +75,12 @@ if (watch) {
  * meaning the same thing for both halves of the extension.
  */
 await buildCanvas({ watch, production });
+
+/**
+ * The experimental 3D system view (boards/project-backlog/30,
+ * decisions/16-3d-system-view.md) — a second browser ES module, bundling
+ * three.js. Driven from here for the same reason the canvas is: so that
+ * `npm run build -- --production` and `npm run watch` mean the same thing for
+ * every half of the extension.
+ */
+await buildThreeView({ watch, production });

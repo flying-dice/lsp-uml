@@ -69,6 +69,15 @@ Sequence diagrams stay on PlantUML: the canvas draws entity boxes and
 relationship edges from a `UmlModel`, and a call graph is a different model
 (`decisions/08-sequence-call-model.md`).
 
+### The 3D system view (experimental)
+
+**LSP UML: 3D View (experimental)** draws the same harvest as a starfield —
+types as spheres sized by member count, relationships as lines, and calls between
+them as pulses flowing from caller to callee — with a permanent on-screen caveat
+that those pulses are **static call sites, not observed runtime traffic**. The
+layout is seeded, so the same code always produces the same picture. See
+`docs/14-3d-view.md`.
+
 ## Live update
 
 An open diagram tracks the code it came from. Editing a contributing file marks

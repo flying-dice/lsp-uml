@@ -8,6 +8,41 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- **A 3D system view, experimental.** **LSP UML: 3D View (experimental)**
+  (`lsp-uml.open3dView`, in the LSP-UML submenu on a file or folder) draws the
+  harvest as a starfield: types as spheres sized by member count and coloured by
+  kind, relationships as lines, and calls between types as pulses running from
+  caller to callee. Drag to orbit, scroll to zoom, click a sphere to select it
+  and open its declaration — selecting dims everything that does not touch it.
+
+  **The pulses are static call sites, not observed execution**, and the view says
+  so in a panel that cannot be dismissed. A moving particle on a link is the
+  idiom every APM dashboard uses for live traffic; this extension has never run
+  your program, and an edge's weight is a count of *lines of source* — a call in
+  a loop counts once, a call on a dead branch counts the same as one on the hot
+  path. The disclosure travels on the scene model itself and the bridge's guard
+  rejects a scene that arrives without it, so the view cannot be shipped drawing
+  pulses without explaining them.
+
+  The layout is a seeded force-directed solve run on the extension-host side, so
+  **the same code always produces the same picture** — no `Math.random`, no
+  clock, and a unit test that builds the same scene twice and compares
+  coordinates. Position encodes calls and relationships, not your directory tree.
+
+  Call flow comes from a *bounded* second harvest pass — the first 50 methods in
+  scope, one level deep each — because fifty call-hierarchy round trips is the
+  difference between a slow command and an unusable one. Every cap that bites is
+  written into the on-screen caveats, so a sparse picture reads as "the walk
+  stopped here" rather than as "this system makes no calls". At most 150 types
+  are drawn.
+
+  Experimental means narrower on purpose: no live update, no export, no
+  `lsp-uml.defaultRenderer` integration, and no diagram session. Re-running the
+  command is the refresh. `three` (pinned `0.185.1`) is bundled locally into
+  `out/media/three/three-view.js` — the CSP still admits no remote origin, and is
+  in fact stricter than the canvas's: no `'unsafe-inline'`, no `worker-src`, no
+  `blob:`. See `decisions/16-3d-system-view.md` and `docs/14-3d-view.md`.
+
 - **Full member signatures, return types included.** A class diagram of
   TypeScript used to show member *names* and nothing else, because tsserver
   reports `DocumentSymbol.detail` as the empty string for every member. Members

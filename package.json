@@ -32,6 +32,11 @@
         "category": "LSP UML"
       },
       {
+        "command": "lsp-uml.open3dView",
+        "title": "3D View (experimental)",
+        "category": "LSP UML"
+      },
+      {
         "command": "lsp-uml.refreshDiagram",
         "title": "Refresh Diagram",
         "category": "LSP UML",
@@ -87,6 +92,11 @@
         },
         {
           "command": "lsp-uml.openInCanvas",
+          "group": "lsp-uml",
+          "when": "resourceScheme == file"
+        },
+        {
+          "command": "lsp-uml.open3dView",
           "group": "lsp-uml",
           "when": "resourceScheme == file"
         }
@@ -175,8 +185,11 @@
     "watch": "node esbuild.mjs --watch",
     "build:canvas": "node webview/canvas/build.mjs",
     "watch:canvas": "node webview/canvas/build.mjs --watch",
-    "typecheck": "tsc --noEmit && npm run typecheck:canvas",
+    "build:three": "node webview/three/build.mjs",
+    "watch:three": "node webview/three/build.mjs --watch",
+    "typecheck": "tsc --noEmit && npm run typecheck:canvas && npm run typecheck:three",
     "typecheck:canvas": "svelte-check --tsconfig ./webview/canvas/tsconfig.json --threshold error",
+    "typecheck:three": "tsc --noEmit -p webview/three/tsconfig.json",
     "lint": "eslint .",
     "test": "vitest run",
     "test:render": "npm run build && vitest run --config vitest.render.config.ts",
@@ -200,6 +213,7 @@
     "@tailwindcss/vite": "4.3.3",
     "@types/mocha": "^10.0.9",
     "@types/node": "^20.16.0",
+    "@types/three": "0.185.0",
     "@types/vscode": "^1.90.0",
     "@vscode/test-electron": "^3.1.0",
     "@xyflow/svelte": "1.6.5",
@@ -215,6 +229,7 @@
     "svelte-check": "4.7.6",
     "tailwind-merge": "3.3.1",
     "tailwindcss": "4.3.3",
+    "three": "0.185.1",
     "typescript": "^5.6.3",
     "typescript-eslint": "^8.11.0",
     "vite": "5.4.21",

@@ -37,6 +37,10 @@ export async function run(): Promise<void> {
     await import('./sequenceCommand.test');
     await import('./canvas.test');
     await import('./canvasRender.test');
+    // The experimental 3D view (boards/project-backlog/30). After the canvas
+    // suites because it drives both ports in one command and is the slowest
+    // non-matrix suite; before export.test, which closes editors.
+    await import('./threeView.test');
     await import('./export.test');
     await import('./liveupdate.test');
     // After liveupdate.test: both work on temp copies and both drive the

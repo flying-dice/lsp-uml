@@ -244,6 +244,65 @@ The canvas theme follows your VS Code colour theme live, with no reload.
 
 ---
 
+## The 3D system view (experimental)
+
+**LSP UML: 3D View (experimental)** (`lsp-uml.open3dView`) — palette, or the
+**LSP-UML** submenu on a file or folder. It harvests the same scope a class
+diagram does, then makes a bounded second pass over the call-hierarchy provider,
+and draws the result in space.
+
+| You see | It is |
+| --- | --- |
+| a **sphere** | one type, sized by its member count and coloured by its kind |
+| a **wireframe** sphere | a type whose harvest was incomplete, or an `«external»` type that was referenced but never harvested |
+| a **line** | a relationship — solid for inheritance and association, fainter for implementation and dependency |
+| a **curve with moving dots** | calls from a method of one type into a method of the other. The dots run **from caller to callee**, and there are more of them where more places in the source call across that edge |
+
+Drag to orbit, scroll to zoom, right-drag to pan. **Click a sphere** to select it
+and open its declaration; selecting dims everything that does not touch it, which
+is how you read one type's fan-out out of a busy scene. <kbd>Esc</kbd> clears the
+selection, and <kbd>Space</kbd> pauses the animation.
+
+### The pulses are not traffic
+
+The view carries this sentence, permanently, in its own panel:
+
+> **Static call sites, not observed execution.** Pulses show how many places in
+> the source call across an edge, and in which direction — they are not runtime
+> traffic.
+
+Take it literally. lsp-uml has never run your program. A moving dot on a link
+normally means "requests are flowing here right now"; here it means "the language
+server reported that these lines of source call across this edge". A call inside
+a loop counts once. A call on a branch that never executes counts the same as one
+on the hot path. It is the same caveat every sequence diagram in this extension
+carries, applied to a picture where the temptation to over-read is much stronger.
+
+### What it will not show you
+
+The call pass is bounded on purpose: the **first 50 methods** in scope, walked
+**one level** each. That keeps a gesture that already costs one full harvest from
+also costing six hundred call-hierarchy round trips. When the cap bites — or when
+the server has no call hierarchy at all — the caveats panel in the bottom-left
+says so, and an empty-looking picture means "the walk stopped", not "nothing
+calls anything". At most 150 types are drawn.
+
+### What it does not do
+
+It is experimental, and it is narrower than the other two renderers on purpose:
+
+- **it does not live-update** — saving a file does not redraw it, and neither
+  **Refresh Diagram** nor **Pin** applies. Re-run the command instead;
+- **it does not export**;
+- **`lsp-uml.defaultRenderer` does not steer it** — you always name it explicitly;
+- **it needs WebGL.** Where your window cannot create a context, the legend says
+  so rather than showing you a black rectangle.
+
+The full picture — layout, colour, caps, and how it is built and tested — is
+`docs/14-3d-view.md`.
+
+---
+
 ## Live update
 
 An open diagram stays tied to the code it came from.

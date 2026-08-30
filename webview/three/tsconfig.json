@@ -1,0 +1,38 @@
+{
+  // The 3D view app's own tsconfig — a browser ES-module target, like
+  // webview/canvas's, and for the same reason: the extension host is
+  // CommonJS-on-Node and one config cannot honestly be both.
+  //
+  // It reaches up into ../../src for exactly two things: the shared bridge
+  // protocol and the IR types (including the scene model). Both are vscode-free
+  // by construction, which is what makes them importable from here at all
+  // (CLAUDE.md boundary 3).
+  //
+  // Unlike the canvas's, this one is read by plain `tsc --noEmit`
+  // (`npm run typecheck:three`) rather than by svelte-check: there are no
+  // components here, only TypeScript and three.js.
+  "compilerOptions": {
+    "target": "ES2022",
+    "lib": ["ES2022", "DOM", "DOM.Iterable"],
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
+    // Nothing ambient: this code runs in a webview. `vitest` is imported
+    // explicitly by the test files rather than declared globally.
+    "types": [],
+    "noEmit": true,
+    "sourceMap": true,
+    "strict": true,
+    "noImplicitOverride": true,
+    "noUncheckedIndexedAccess": true,
+    "noFallthroughCasesInSwitch": true,
+    "noUnusedLocals": true,
+    "noUnusedParameters": true,
+    "forceConsistentCasingInFileNames": true,
+    "skipLibCheck": true,
+    "isolatedModules": true,
+    "esModuleInterop": true,
+    "resolveJsonModule": true,
+    "verbatimModuleSyntax": true
+  },
+  "include": ["src/**/*.ts", "../../src/threeBridge/**/*.ts", "../../src/ir/**/*.ts"]
+}

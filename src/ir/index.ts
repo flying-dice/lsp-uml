@@ -61,6 +61,32 @@ export type {
   ParticipantKind,
 } from './callGraph';
 
+/**
+ * The 3D system view's scene model (decisions/16-3d-system-view.md, card 30) —
+ * a `UmlModel` plus bounded `CallGraph`s projected into spheres, lines and
+ * flow edges with finished coordinates. It lives here, beside the two IR
+ * structures it is derived from, because it must be `vscode`-free: it crosses
+ * `src/threeBridge/` into a webview, exactly as `UmlModel` crosses
+ * `src/canvasBridge/`.
+ */
+export type {
+  BuildScene3dOptions,
+  CallBudget,
+  Scene3dMeta,
+  Scene3dModel,
+  SceneFlow,
+  SceneLink,
+  SceneSphere,
+  Vec3,
+} from './scene3d';
+
+export {
+  MAX_ENTITIES,
+  SCENE3D_VERSION,
+  STATIC_CALL_DISCLOSURE,
+  buildScene3dModel,
+} from './scene3d';
+
 export {
   callsFrom,
   createCallGraph,

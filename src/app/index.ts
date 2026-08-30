@@ -94,6 +94,18 @@ export {
   signatureLookup,
 } from './settings';
 
+/**
+ * The experimental 3D system view (boards/project-backlog/30,
+ * decisions/16-3d-system-view.md). Deliberately session-free — see the module
+ * header for what that defers.
+ */
+export type {
+  OpenedThreeView,
+  ThreeViewCommand,
+  ThreeViewCommandDeps,
+} from './threeViewCommand';
+export { CALL_DEPTH, ROOT_CAP, createThreeViewCommand } from './threeViewCommand';
+
 export type {
   GeneratedSequenceDiagram,
   OpenedSequenceCanvas,

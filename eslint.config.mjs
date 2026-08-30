@@ -8,15 +8,15 @@ import tseslint from 'typescript-eslint';
  * What these rules actually enforce — they are deliberately syntactic, so read
  * this as "cheap tripwires", not a proof:
  *
- *   1. src/ir/**, src/render/**, src/canvasBridge/**, webview/** may not import
- *      `vscode`. The IR is the core domain and must run under bare vitest;
- *      renderers consume the IR only; the canvas bridge is shared source
- *      compiled into *both* the extension host and the browser bundle, so a
- *      `vscode` import there would break the webview build outright. Exact
- *      module-name match, so it cannot be dodged except by a dynamic require
- *      (reviewers catch that).
- *   2. src/render/**, src/canvasBridge/**, webview/** may not import from
- *      src/harvest/**.
+ *   1. src/ir/**, src/render/**, src/canvasBridge/**, src/threeBridge/**,
+ *      webview/** may not import `vscode`. The IR is the core domain and must
+ *      run under bare vitest; renderers consume the IR only; a webview bridge
+ *      is shared source compiled into *both* the extension host and a browser
+ *      bundle, so a `vscode` import there would break the webview build
+ *      outright. Exact module-name match, so it cannot be dodged except by a
+ *      dynamic require (reviewers catch that).
+ *   2. src/render/**, src/canvasBridge/**, src/threeBridge/**, webview/** may
+ *      not import from src/harvest/**.
  *      Matches relative and aliased specifiers containing a `harvest` segment.
  *      A renderer that needs harvest data needs a richer IR instead.
  *   3. Only src/harvest/** may execute VS Code *provider* commands.
@@ -95,6 +95,7 @@ export default tseslint.config(
       'src/ir/**/*.ts',
       'src/render/**/*.ts',
       'src/canvasBridge/**/*.ts',
+      'src/threeBridge/**/*.ts',
       'webview/**/*.ts',
     ],
     rules: {
@@ -102,7 +103,12 @@ export default tseslint.config(
     },
   },
   {
-    files: ['src/render/**/*.ts', 'src/canvasBridge/**/*.ts', 'webview/**/*.ts'],
+    files: [
+      'src/render/**/*.ts',
+      'src/canvasBridge/**/*.ts',
+      'src/threeBridge/**/*.ts',
+      'webview/**/*.ts',
+    ],
     rules: {
       'no-restricted-imports': ['error', { ...noVscodeImport, ...noHarvestImport }],
     },
