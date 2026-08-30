@@ -26,3 +26,5 @@ ci/**
 scripts/**
 .devcontainer/**
 CLAUDE.md
+.storybook/**
+storybook-static/**

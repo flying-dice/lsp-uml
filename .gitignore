@@ -18,3 +18,6 @@ corpus/rust/Cargo.lock
 # …and the empty workspace-settings file VS Code drops into each root of the
 # generated multi-root matrix workspace.
 corpus/*/.vscode/
+
+# Storybook build output (npm run build:storybook / test:storybook).
+storybook-static/

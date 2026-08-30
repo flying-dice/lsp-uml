@@ -85,12 +85,12 @@ describe('generate-sequence-diagram command, end to end', function () {
     await vscode.window.tabGroups.close(previewTabs());
   });
 
-  it('is contributed to the palette, the editor menu, and settings', () => {
+  it('is contributed to the palette, the LSP-UML submenu, and settings', () => {
     const extension = vscode.extensions.getExtension(EXTENSION_ID);
     assert.ok(extension);
     const contributes = extension.packageJSON.contributes as {
       commands: { command: string; title: string; category?: string }[];
-      menus: Record<string, { command: string; group?: string }[]>;
+      menus: Record<string, { command?: string; submenu?: string; group?: string }[]>;
       configuration?: { properties: Record<string, { default?: unknown }> };
     };
 
@@ -99,17 +99,20 @@ describe('generate-sequence-diagram command, end to end', function () {
     assert.equal(command.title, 'Sequence Diagram');
     assert.equal(command.category, 'LSP UML');
 
-    const menuItem = contributes.menus['editor/context']?.find((entry) => entry.command === COMMAND);
-    assert.ok(menuItem, `${COMMAND} is not on editor/context`);
+    // Card 26 grouped editor/context and explorer/context under one shared
+    // LSP-UML submenu, so the command now lives in the submenu's own section
+    // rather than directly on either context menu.
+    const menuItem = contributes.menus['lsp-uml.menu']?.find((entry) => entry.command === COMMAND);
+    assert.ok(menuItem, `${COMMAND} is not in the lsp-uml.menu submenu`);
     assert.equal(menuItem.group, 'lsp-uml', 'the sequence entry must share the lsp-uml group');
 
-    // A sequence diagram is about the callable under the cursor, and the
-    // explorer has no cursor — so it must NOT be offered there.
-    assert.equal(
-      contributes.menus['explorer/context']?.some((entry) => entry.command === COMMAND),
-      false,
-      'the sequence command must not appear in the explorer context menu',
-    );
+    for (const menu of ['editor/context', 'explorer/context']) {
+      assert.equal(
+        contributes.menus[menu]?.some((entry) => entry.submenu === 'lsp-uml.menu'),
+        true,
+        `${menu} must offer the LSP-UML submenu (which carries the sequence command)`,
+      );
+    }
 
     const properties = contributes.configuration?.properties ?? {};
     assert.equal(properties['lsp-uml.sequence.maxDepth']?.default, 3);

@@ -6,6 +6,36 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- **Storybook for the canvas components, with interaction tests that actually
+  run.** `npm run storybook` opens a workbench over `EntityNode`, `GhostNode`,
+  `UmlEdge`/`UmlMarkers`, `TopBar` and `FitView`, plus composed graph states
+  built from the same library-lending domain `corpus/` mirrors in six
+  languages: a fully harvested model laid out layered, a partial harvest, a
+  graph with `«external»` stubs and a dropped edge, and the empty canvas —
+  each in both the dark and the light VS Code theme. `npm run test:storybook`
+  renders all 73 stories headlessly in Chromium and runs every play function,
+  and CI runs it as `integration:storybook`. The play functions assert the
+  interactions `features/canvas-interaction.feature` specifies — a member row
+  reveals *that member's* line, the header reveals the declaration, the chevron
+  really empties the compartment, `＋` asks the host to harvest — as well as the
+  two silent arrowhead traps (`markerEnd` is a bare id; a marker's stroke must
+  resolve outside `.svelte-flow`). No component changed: the harness publishes
+  the same `actions.ts` context `App.svelte` does. See
+  `decisions/13-canvas-storybook-toolchain.md` and
+  `docs/11-canvas-architecture.md` §Storybook. Development-only — nothing is
+  added to the packaged extension.
+
+### Changed
+
+- **Editor and Explorer right-click entries now live under one "LSP-UML"
+  submenu** instead of appearing as flat, ungrouped entries in the context
+  menu. Class Diagram, Sequence Diagram, and Open in Canvas are unchanged in
+  behavior and `when`-clause (`resourceScheme == file`) — just grouped.
+  Diagram-tab title-bar icons (refresh/pin/export) are untouched; they are
+  toolbar affordances, not context-menu entries.
+
 ### Fixed
 
 - **Sequence diagrams rendered as "Syntax Error?" instead of a diagram.** The

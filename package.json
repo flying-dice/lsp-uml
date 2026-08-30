@@ -55,8 +55,26 @@
         "category": "LSP UML"
       }
     ],
+    "submenus": [
+      {
+        "id": "lsp-uml.menu",
+        "label": "LSP-UML"
+      }
+    ],
     "menus": {
       "editor/context": [
+        {
+          "submenu": "lsp-uml.menu",
+          "group": "lsp-uml"
+        }
+      ],
+      "explorer/context": [
+        {
+          "submenu": "lsp-uml.menu",
+          "group": "lsp-uml"
+        }
+      ],
+      "lsp-uml.menu": [
         {
           "command": "lsp-uml.generateClassDiagram",
           "group": "lsp-uml",
@@ -69,13 +87,6 @@
         },
         {
           "command": "lsp-uml.openInCanvas",
-          "group": "lsp-uml",
-          "when": "resourceScheme == file"
-        }
-      ],
-      "explorer/context": [
-        {
-          "command": "lsp-uml.generateClassDiagram",
           "group": "lsp-uml",
           "when": "resourceScheme == file"
         }
@@ -158,6 +169,9 @@
     "test:render": "npm run build && vitest run --config vitest.render.config.ts",
     "test:integration": "npm run build && node out/test/integration/runTests.js",
     "test:matrix": "npm run build && LSP_UML_MATRIX=1 node out/test/integration/runTests.js",
+    "storybook": "storybook dev -p 6006 --no-open",
+    "build:storybook": "storybook build",
+    "test:storybook": "node scripts/testStorybook.mjs",
     "conformance": "node scripts/conformance.mjs",
     "conformance:run": "npm run build && LSP_UML_MATRIX=1 LSP_UML_MATRIX_STRICT=1 xvfb-run -a node out/test/integration/runTests.js",
     "package": "npx --yes @vscode/vsce package --no-dependencies",
@@ -166,7 +180,11 @@
   "devDependencies": {
     "@eslint/js": "^9.13.0",
     "@plantuml/core": "^1.2026.7",
+    "@storybook/svelte-vite": "10.5.10",
+    "@storybook/test-runner": "0.24.4",
+    "@sveltejs/vite-plugin-svelte": "4.0.4",
     "@tailwindcss/cli": "4.3.3",
+    "@tailwindcss/vite": "4.3.3",
     "@types/mocha": "^10.0.9",
     "@types/node": "^20.16.0",
     "@types/vscode": "^1.90.0",
@@ -179,12 +197,14 @@
     "eslint": "^9.13.0",
     "mocha": "^10.7.3",
     "playwright": "^1.62.1",
+    "storybook": "10.5.10",
     "svelte": "5.57.0",
     "svelte-check": "4.7.6",
     "tailwind-merge": "3.3.1",
     "tailwindcss": "4.3.3",
     "typescript": "^5.6.3",
     "typescript-eslint": "^8.11.0",
+    "vite": "5.4.21",
     "vitest": "^2.1.4"
   }
 }

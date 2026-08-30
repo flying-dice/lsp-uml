@@ -20,7 +20,8 @@
 #   images       build + push the conformance images, when ci/docker/** changes
 #   verify       lint + typecheck in one job, unit tests in another — fast, parallel
 #   build        the real bundles (extension host + canvas), artifacted as out/
-#   integration  the extension-host suite, on the TypeScript conformance image
+#   integration  the render-validity gate, the canvas stories, and the
+#                extension-host suite (the last on the TypeScript image)
 #   matrix       six parallel per-language conformance jobs, strict
 #   package      the .vsix, on the default branch and on tags
 
@@ -263,6 +264,37 @@ integration:render:
     # stays unconditional.
     - npx playwright install --with-deps chromium
     - npm run test:render
+
+# Every canvas story rendered in a real Chromium, with its play function run
+# (boards/project-backlog/27-canvas-storybook.md,
+# decisions/13-canvas-storybook-toolchain.md). Like integration:render it needs a
+# browser and nothing else — no VS Code, no display, no language server — so it
+# runs on the plain node image and shares the same lockfile-keyed Playwright
+# cache. `npm run test:storybook` builds Storybook itself, so this job needs no
+# artifact from the build stage.
+integration:storybook:
+  extends: .node-job
+  stage: integration
+  variables:
+    PLAYWRIGHT_BROWSERS_PATH: "$CI_PROJECT_DIR/.playwright"
+  cache:
+    - *node-modules-cache
+    - key:
+        prefix: playwright
+        files:
+          - package-lock.json
+      paths:
+        - .playwright/
+      policy: pull-push
+  timeout: 20m
+  script:
+    - npx playwright install --with-deps chromium
+    - npm run test:storybook
+  artifacts:
+    when: on_failure
+    paths:
+      - storybook-static/index.json
+    expire_in: 3 days
 
 integration:vscode:
   stage: integration

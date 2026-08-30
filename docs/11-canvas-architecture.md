@@ -50,6 +50,9 @@ before and then calls `buildCanvas()` from `webview/canvas/build.mjs`, so
 | `npm run build:canvas` / `npm run watch:canvas` | the canvas alone |
 | `npm run typecheck` | `tsc --noEmit` (host) **and** `svelte-check` (canvas) |
 | `npm test` | vitest over `src/**` and `webview/**` pure logic |
+| `npm run storybook` | the component workbench on <http://localhost:6006> |
+| `npm run build:storybook` | a static Storybook in `storybook-static/` |
+| `npm run test:storybook` | every story rendered headlessly + every play function |
 
 The canvas build is three passes producing three fixed filenames:
 
@@ -456,23 +459,109 @@ asserted properly.
 | command wiring, panel opens, assets ship | `src/test/integration/canvas.test.ts` (test-electron) |
 | elk worker ships, host-side expand + merge | `src/test/integration/canvasRender.test.ts` (test-electron, `canvasrender` prefix) |
 | refresh-on-save, pin, `lsp-uml.defaultRenderer` | `src/test/integration/canvasSession.test.ts` (test-electron, `canvassession` prefix) |
-| rendered compartments, arrowheads, member clicks, elk in a real worker, the export round trip, a dragged node surviving a refresh | a headless-Chromium harness (below) |
+| every component's rendered states, the four node/edge interactions, both themes | Storybook stories + play functions, `npm run test:storybook` (below) |
+| elk in a real worker, the export round trip, a dragged node surviving a refresh | a headless-Chromium harness (below) |
 
-**The headless harness is a scratch tool, not a committed suite.** It needs
-Playwright and a browser download — a heavy dependency for a repo whose CI story
-is `npm test` plus `@vscode/test-electron`. It serves the real
-`out/media/canvas/*` over HTTP behind the real CSP from `src/canvas/html.ts`,
-stubs `acquireVsCodeApi`, posts a corpus-shaped `UmlModel`, and drives the
-resulting DOM. It is the only layer that could have caught either of the two
-marker traps described above — or the drag snap-back described under *Sessions*
-— so build one when touching edges, markers, the worker, dragging, or the
-export.
+**The headless harness is a scratch tool, not a committed suite.** It serves the
+real `out/media/canvas/*` over HTTP behind the real CSP from
+`src/canvas/html.ts`, stubs `acquireVsCodeApi`, posts a corpus-shaped
+`UmlModel`, and drives the resulting DOM. Since card 27 most of what it used to
+be built for is a committed Storybook suite instead; what is left to it is the
+three things a story cannot see, because a story has no worker, no host and no
+bridge: **elk running for real**, **the export round trip**, and **a dragged
+node surviving a refresh**. Build one when touching those.
 
-Svelte **components are not unit-tested**. Every behaviour worth asserting was
-deliberately pushed out of the components into `bridge.ts`, `state.ts` and
-`graph.ts`, which are plain TypeScript and need no DOM; what is left in
-`App.svelte` is wiring, and testing it would mean adding a Svelte-aware vitest
-environment for assertions no stronger than `svelte-check` already gives.
+Svelte components used to be untested on the argument that every behaviour worth
+asserting had been pushed out of them into `bridge.ts`, `state.ts` and
+`graph.ts`. That was true of the *logic* and is still how the code is
+organised — but it left the components' own mapping tables (stereotype per kind,
+glyph per visibility, which handler stops propagation, which theme token a box
+paints from) covered by nothing but `svelte-check`. Storybook closes that gap.
+
+## Storybook
+
+`npm run storybook` opens a workbench on the canvas components;
+`npm run test:storybook` renders every story headlessly and runs every play
+function. Both are Storybook 10 on the vite 5 that vitest already put in the
+tree — see `decisions/13-canvas-storybook-toolchain.md` for why that resolves
+when card 09's Vite attempt did not, and why the shipped bundle is still
+esbuild.
+
+### Layout
+
+```
+.storybook/main.ts            framework, story glob, viteFinal (svelte + tailwind)
+.storybook/preview.ts         imports the real app.css; the theme decorator
+.storybook/vscode-theme.css   the --vscode-* sets VS Code would inject
+scripts/testStorybook.mjs     build → serve storybook-static → test-storybook
+webview/canvas/src/stories/
+  fixtures.ts                 the library-lending UmlModel, and its positions
+  CanvasStory.svelte          the harness: App.svelte minus the bridge
+  testing.ts                  DOM query helpers shared by the play functions
+  *.stories.ts                one file per component
+```
+
+### Authoring
+
+- **Stories live beside the components**, under `webview/canvas/src/stories/`.
+  That is deliberate: `webview/canvas/tsconfig.json` includes them, so
+  `npm run typecheck` type-checks every story, and `eslint.config.mjs`'s
+  boundary rules apply to them as `webview/**/*.ts`.
+- **Render through `CanvasStory.svelte`, not the component directly.**
+  `EntityNode` and `GhostNode` mount svelte-flow `<Handle>`s, which read the
+  flow store out of context; on their own they throw before an assertion runs.
+  The harness renders them as node types inside a real `<SvelteFlow>` with the
+  same `nodeTypes`/`edgeTypes` map `App.svelte` uses, so a story cannot pass
+  while the app's wiring is broken. `TopBar` takes plain props and is used
+  directly.
+- **The four canvas actions arrive as callback props** (`onReveal`, `onSelect`,
+  `onToggleCollapsed`, `onExpandEntity`), spied with `fn()` from
+  `storybook/test`. The components themselves are unchanged — they still read
+  `actions.ts`'s context — and the harness is what publishes that context. No
+  component was refactored for testability.
+- **The harness takes a `UmlModel`, not a `CanvasGraph`**, and rebuilds through
+  `buildGraph` when the collapsed set changes, exactly as `App.svelte` does. A
+  harness handed a finished graph could only show the two end states of a
+  collapse; this one reproduces the transition, so a play function can click the
+  chevron and assert the compartment really went away.
+- **Fixtures are the corpus.** `fixtures.ts` builds the same library-lending
+  domain `corpus/` mirrors in six languages (docs/06-test-corpus.md), so a story
+  previews what the extension really produces. Positions are a hand-authored
+  layered arrangement (`LENDING_POSITIONS`) rather than a real elk run: elk
+  needs a worker and would make the pictures non-deterministic.
+- **Both themes.** VS Code injects `--vscode-*` into a webview and `app.css`
+  maps them onto the shadcn tokens; outside a webview none of them exist and
+  every token falls through to its *dark* literal fallback, so an un-themed
+  Storybook silently only ever shows half the picture.
+  `.storybook/vscode-theme.css` supplies both sets — on `:root`, because
+  `@theme` declares the tokens there and a `var()` resolves where it is
+  declared, so putting the variables on a wrapper element would change nothing.
+  Pick one per story with `parameters: { vscodeTheme: 'light' }`, or browse with
+  the toolbar.
+- **Assert the caveat tooltip through `title`, not `textContent`.** The top bar
+  paints only the first caveat; the rest live in the badge's `title`. The
+  `caveats()` helper in `testing.ts` reads them.
+- **Wrap edge assertions in `waitFor`.** svelte-flow draws an edge only once
+  both endpoint nodes have been measured, so the paths arrive a frame after the
+  boxes.
+
+### How CI validates it
+
+`npm run test:storybook` runs `scripts/testStorybook.mjs`: `storybook build`,
+then a twenty-line node static server over `storybook-static/`, then
+`@storybook/test-runner` against it in Playwright's Chromium. Every story gets a
+smoke test (does it render without throwing?) and every story with a `play`
+gets that function run for real.
+
+`.gitlab-ci.yml`'s `integration:storybook` job is that command on the plain node
+image, sharing `integration:render`'s lockfile-keyed Playwright cache. It needs
+no artifact from the build stage — Storybook builds itself.
+
+The runner is `@storybook/test-runner` rather than `@storybook/addon-vitest`
+because the addon peers `vitest ^3 || ^4` and this repo is on vitest 2; the
+test-runner peers only on `storybook` and brings its own jest and playwright, so
+it validates the stories without touching the unit-test toolchain
+(decisions/13).
 
 Lint and typecheck coverage of `webview/`, and why they differ:
 

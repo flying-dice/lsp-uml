@@ -60,11 +60,11 @@ describe('open-in-canvas command, end to end', function () {
     await vscode.window.tabGroups.close(canvasTabs());
   });
 
-  it('is contributed to the palette and the editor context menu', () => {
+  it('is contributed to the palette and the LSP-UML submenu on editor/context', () => {
     const packageJson = vscode.extensions.getExtension(EXTENSION_ID)?.packageJSON as {
       contributes?: {
         commands?: { command: string; title: string; category?: string }[];
-        menus?: Record<string, { command: string; group?: string }[]>;
+        menus?: Record<string, { command?: string; submenu?: string; group?: string }[]>;
       };
     };
 
@@ -73,9 +73,16 @@ describe('open-in-canvas command, end to end', function () {
     assert.equal(command.title, 'Open in Canvas');
     assert.equal(command.category, 'LSP UML');
 
+    // Card 26 grouped editor/context under the LSP-UML submenu, so the command
+    // lives in the submenu's own section, and editor/context just points at it.
     const editorMenu = packageJson.contributes?.menus?.['editor/context'] ?? [];
-    const entry = editorMenu.find((item) => item.command === COMMAND);
-    assert.ok(entry, `${COMMAND} is missing from editor/context`);
+    const submenuEntry = editorMenu.find((item) => item.submenu === 'lsp-uml.menu');
+    assert.ok(submenuEntry, 'the LSP-UML submenu is missing from editor/context');
+    assert.equal(submenuEntry.group, 'lsp-uml', 'must share the lsp-uml group with the other commands');
+
+    const submenu = packageJson.contributes?.menus?.['lsp-uml.menu'] ?? [];
+    const entry = submenu.find((item) => item.command === COMMAND);
+    assert.ok(entry, `${COMMAND} is missing from the lsp-uml.menu submenu`);
     assert.equal(entry.group, 'lsp-uml', 'must share the lsp-uml group with the other commands');
   });
 

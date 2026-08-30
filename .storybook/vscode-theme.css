@@ -1,0 +1,63 @@
+/*
+ * A stand-in for the variables VS Code injects into a webview.
+ *
+ * `webview/canvas/src/app.css` maps the shadcn token names onto `--vscode-*`
+ * custom properties inside Tailwind's `@theme` block. In the real webview VS
+ * Code writes those properties onto the document element and rewrites them when
+ * the colour theme changes; outside a webview they are simply absent and every
+ * mapping falls through to its literal fallback — which is the *dark* fallback,
+ * so an un-themed Storybook would silently only ever show one of the two
+ * pictures we care about.
+ *
+ * These two blocks are that missing half. The values are VS Code's own
+ * "Dark Modern" and "Light Modern" defaults for exactly the variables `app.css`
+ * reads — nothing more, because a variable the canvas never consults cannot
+ * change how it looks.
+ *
+ * ## Why they sit on `:root`, not on a wrapper element
+ *
+ * Custom-property substitution happens where the property is *declared*.
+ * `--color-background: var(--vscode-editor-background, #1e1e1e)` is declared by
+ * `@theme` on `:root`, so it is computed against whatever
+ * `--vscode-editor-background` is on `:root` — and descendants inherit that
+ * finished value. Setting `--vscode-*` on a story wrapper therefore changes
+ * nothing at all. The theme decorator in `preview.ts` writes
+ * `data-vscode-theme` onto `document.documentElement` for this reason.
+ */
+
+:root,
+:root[data-vscode-theme='dark'] {
+  --vscode-editor-background: #1f1f1f;
+  --vscode-editor-foreground: #cccccc;
+  --vscode-editorWidget-background: #202020;
+  --vscode-editorWidget-border: #454545;
+  --vscode-descriptionForeground: #9d9d9d;
+  --vscode-textLink-foreground: #4daafc;
+  --vscode-button-background: #0078d4;
+  --vscode-button-foreground: #ffffff;
+  --vscode-button-secondaryBackground: #313131;
+  --vscode-button-secondaryForeground: #cccccc;
+  --vscode-focusBorder: #0078d4;
+  --vscode-editorWarning-foreground: #cca700;
+  --vscode-font-family: 'Segoe WPC', 'Segoe UI', system-ui, sans-serif;
+  --vscode-editor-font-family: Menlo, Monaco, 'Courier New', ui-monospace, monospace;
+  --vscode-font-size: 13px;
+}
+
+:root[data-vscode-theme='light'] {
+  --vscode-editor-background: #ffffff;
+  --vscode-editor-foreground: #3b3b3b;
+  --vscode-editorWidget-background: #f8f8f8;
+  --vscode-editorWidget-border: #c8c8c8;
+  --vscode-descriptionForeground: #616161;
+  --vscode-textLink-foreground: #005fb8;
+  --vscode-button-background: #005fb8;
+  --vscode-button-foreground: #ffffff;
+  --vscode-button-secondaryBackground: #e5e5e5;
+  --vscode-button-secondaryForeground: #3b3b3b;
+  --vscode-focusBorder: #005fb8;
+  --vscode-editorWarning-foreground: #bf8803;
+  --vscode-font-family: 'Segoe WPC', 'Segoe UI', system-ui, sans-serif;
+  --vscode-editor-font-family: Menlo, Monaco, 'Courier New', ui-monospace, monospace;
+  --vscode-font-size: 13px;
+}

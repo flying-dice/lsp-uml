@@ -67,25 +67,35 @@ describe('generate-class-diagram command, end to end', function () {
     await vscode.window.tabGroups.close(previewTabs());
   });
 
-  it('is contributed to the palette and to both context menus', () => {
+  it('is contributed to the palette and to both context menus, via the LSP-UML submenu', () => {
     // The manifest is the contract for the three entry points; assert it rather
     // than trusting a comment. (The host offers no API to enumerate menus.)
     const extension = vscode.extensions.getExtension(EXTENSION_ID);
     assert.ok(extension);
     const contributes = extension.packageJSON.contributes as {
       commands: { command: string; title: string; category?: string }[];
-      menus: Record<string, { command: string; group?: string; when?: string }[]>;
+      submenus?: { id: string; label: string }[];
+      menus: Record<string, { command?: string; submenu?: string; group?: string; when?: string }[]>;
     };
 
     const command = contributes.commands.find((entry) => entry.command === COMMAND);
     assert.ok(command, 'the command is not contributed');
     assert.equal(command.category, 'LSP UML');
 
+    const submenu = contributes.submenus?.find((entry) => entry.id === 'lsp-uml.menu');
+    assert.ok(submenu, 'the lsp-uml.menu submenu is not declared in contributes.submenus');
+    assert.equal(submenu.label, 'LSP-UML');
+
     for (const menu of ['editor/context', 'explorer/context']) {
-      const item = contributes.menus[menu]?.find((entry) => entry.command === COMMAND);
-      assert.ok(item, `${COMMAND} is not on ${menu}`);
+      const item = contributes.menus[menu]?.find((entry) => entry.submenu === 'lsp-uml.menu');
+      assert.ok(item, `the LSP-UML submenu is not on ${menu}`);
       assert.equal(item.group, 'lsp-uml');
     }
+
+    const item = contributes.menus['lsp-uml.menu']?.find((entry) => entry.command === COMMAND);
+    assert.ok(item, `${COMMAND} is not in the lsp-uml.menu submenu`);
+    assert.equal(item.group, 'lsp-uml');
+    assert.equal(item.when, 'resourceScheme == file');
   });
 
   it('diagrams the active editor when invoked with no argument (command palette)', async () => {

@@ -267,19 +267,25 @@ describe('graceful degradation: the command entry points', function () {
     assert.ok(extension);
     const menus = (
       extension.packageJSON.contributes as {
-        menus: Record<string, { command: string; when?: string }[]>;
+        menus: Record<string, { command?: string; submenu?: string; when?: string }[]>;
       }
     ).menus;
 
+    // Card 26 grouped editor/context and explorer/context under one shared
+    // LSP-UML submenu; both parents point at the same submenu section, so the
+    // command's own `when` clause lives there rather than on either parent.
     for (const menu of ['editor/context', 'explorer/context']) {
-      const item = menus[menu]?.find((entry) => entry.command === COMMAND);
-      assert.ok(item, `${COMMAND} is not on ${menu}`);
-      assert.equal(
-        item.when,
-        'resourceScheme == file',
-        `${menu} offers the command for schemes the harvest cannot read`,
-      );
+      const submenuItem = menus[menu]?.find((entry) => entry.submenu === 'lsp-uml.menu');
+      assert.ok(submenuItem, `the LSP-UML submenu is not on ${menu}`);
     }
+
+    const item = menus['lsp-uml.menu']?.find((entry) => entry.command === COMMAND);
+    assert.ok(item, `${COMMAND} is not in the lsp-uml.menu submenu`);
+    assert.equal(
+      item.when,
+      'resourceScheme == file',
+      'the lsp-uml.menu submenu offers the command for schemes the harvest cannot read',
+    );
   });
 
   /*

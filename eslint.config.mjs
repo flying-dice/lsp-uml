@@ -69,6 +69,8 @@ export default tseslint.config(
       'node_modules/**',
       'corpus/**',
       '.vscode-test/**',
+      // Storybook's build output — bundled JS, not source (npm run build:storybook).
+      'storybook-static/**',
       // Build scripts (esbuild.mjs, webview/canvas/build.mjs) are Node ESM, not
       // part of the linted TypeScript surface. `**/` because the nested canvas
       // build script is one too.
