@@ -15,6 +15,19 @@
 #    image build time, along with pre-installing that language's extension into a
 #    baked extensions dir. A conformance run therefore downloads nothing.
 #
+# ## …and one thing this instance cannot do yet
+#
+# **The GitLab instance has no container registry configured.** The project-level
+# toggle is on and the registry API answers an empty list, but `$CI_REGISTRY_IMAGE`
+# expands to the empty string inside jobs, so `image: /ci-typescript:latest` is an
+# invalid reference and every registry-image job dies in `prepare_executor`
+# (measured on pipeline #18401, main). Until an admin configures
+# `registry_external_url` (docs/12-ci.md §"Registry setup"), every job below that
+# needs an image from `$CI_REGISTRY_IMAGE` is **not created at all**, and the
+# extension-host suite runs on the plain node image instead. Nothing is silently
+# dropped: `matrix:unavailable` says so in the pipeline UI, and every guarded job
+# comes back the moment `$CI_REGISTRY_IMAGE` is non-empty.
+#
 # ## Stages
 #
 #   images       build + push the conformance images, when ci/docker/** changes
@@ -63,6 +76,25 @@ variables:
   CONFORMANCE_TAG: "latest"
 
 # ---------------------------------------------------------------------------
+# Registry availability
+# ---------------------------------------------------------------------------
+#
+# One condition, written once, used by every job that needs a registry image.
+# `== null` covers "the variable does not exist", `== ""` covers "it exists and
+# expands empty" — which is what this instance actually does, and the difference
+# between the two is exactly why the failure looked like a malformed image name
+# rather than a missing setting.
+#
+# Used as the FIRST rule of a job (`when: never`) so the job is never created,
+# rather than created-and-failing: a pipeline should not show six red jobs for
+# one missing instance setting.
+.no-registry: &no-registry
+  if: $CI_REGISTRY_IMAGE == null || $CI_REGISTRY_IMAGE == ""
+
+.has-registry: &has-registry
+  if: $CI_REGISTRY_IMAGE
+
+# ---------------------------------------------------------------------------
 # Caches
 # ---------------------------------------------------------------------------
 
@@ -105,6 +137,49 @@ variables:
     - !reference [.npm-install, script]
 
 # ---------------------------------------------------------------------------
+# Headless VS Code on a plain node image — the no-registry fallback
+# ---------------------------------------------------------------------------
+#
+# This is what `ci/docker/base/Dockerfile` bakes, done at job time instead. It
+# exists only because this instance has no container registry; when one appears,
+# `integration:vscode` takes over and these two fragments go unused (they are
+# kept, not deleted, because "no registry" is the state main is actually in).
+#
+#   xvfb, xauth            the display — `xvfb-run` shells out to `xauth` for the
+#                          magic cookie and dies with "xauth command not found"
+#                          without it. Two separate Debian packages; learned by
+#                          running the conformance image, not by reading docs.
+#   libgtk-3-0, libgbm1    window toolkit and graphics buffer manager
+#   libnss3, libnspr4      NSS, Chromium's crypto/certificate stack
+#   libasound2             ALSA — Chromium links it even with no audio device
+#   libatk*, libcups2,     the rest of Chromium's X11 / accessibility / text
+#   libdrm2, libpango,     dependency set
+#   libcairo2, libx*
+#   libsecret-1-0          VS Code's credential store
+#   libxkbfile1            VS Code's keyboard-layout native module
+#   fonts-liberation       a real font, so webview text measurement is sane
+.electron-deps:
+  script:
+    - apt-get update -qq
+    - >-
+      DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends
+      xvfb xauth libgtk-3-0 libgbm1 libnss3 libnspr4 libasound2 libatk1.0-0
+      libatk-bridge2.0-0 libcups2 libdrm2 libpango-1.0-0 libcairo2 libx11-6
+      libx11-xcb1 libxcb1 libxcomposite1 libxdamage1 libxext6 libxfixes3
+      libxkbcommon0 libxkbfile1 libxrandr2 libxss1 libsecret-1-0 libglib2.0-0
+      fonts-liberation ca-certificates curl
+
+# Chromium refuses to run its sandbox as uid 0, and the VS Code extension host is
+# a Chromium. The conformance images solve this by shipping a non-root default
+# user; on the plain node image the job has to hand the workspace over itself.
+# Deliberately not solved with a `--no-sandbox` launch arg in
+# src/test/integration/runTests.ts — product test code should not carry a CI
+# concern (docs/12-ci.md §Runner requirements).
+.as-node:
+  script:
+    - chown -R node:node "$CI_PROJECT_DIR"
+
+# ---------------------------------------------------------------------------
 # images — the conformance images (decisions/11)
 # ---------------------------------------------------------------------------
 #
@@ -112,7 +187,9 @@ variables:
 #   * a runner able to run Docker-in-Docker (privileged, or a socket-binding
 #     runner with the equivalent capability);
 #   * the project's own container registry enabled — $CI_REGISTRY_IMAGE and the
-#     job token's registry credentials are what these jobs push with.
+#     job token's registry credentials are what these jobs push with. **This is
+#     the assumption that is currently false on this instance**, which is why the
+#     first rule below refuses to create these jobs at all.
 #
 # They run only when ci/docker/** changes, and can always be started by hand
 # (which is how the very first pipeline bootstraps the registry: nothing can pull
@@ -128,6 +205,9 @@ variables:
     DOCKER_TLS_VERIFY: "1"
     DOCKER_CERT_PATH: "/certs/client"
   rules:
+    # Nothing to push to, so nothing to build: not created at all.
+    - <<: *no-registry
+      when: never
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"
       changes:
         - ci/docker/**/*
@@ -296,13 +376,25 @@ integration:storybook:
       - storybook-static/index.json
     expire_in: 3 days
 
+# The extension-host suite, twice over, with mutually exclusive rules — exactly
+# one of these two jobs is ever created.
+#
+# Two jobs rather than one job with a variable image, because the *script*
+# differs, not just the image: the container path is already root-free and
+# already has every library, while the fallback has to apt-install as root and
+# then hand the workspace to `node`. A single job would need a shell branch
+# around every step, which reads worse than two eight-line jobs and hides which
+# path a pipeline actually took.
+
 integration:vscode:
   stage: integration
   # The same image the TypeScript conformance row runs in: VS Code is baked in
   # (so nothing is downloaded), xvfb is present, and the image's default user is
   # the unprivileged `node` — which is what lets Chromium keep its sandbox
-  # without the chown/runuser dance this job needed before decisions/11.
+  # without the chown/runuser dance the fallback below still needs.
   image: $CI_REGISTRY_IMAGE/ci-typescript:$CONFORMANCE_TAG
+  rules:
+    - *has-registry
   cache:
     - *node-modules-cache
   timeout: 30m
@@ -310,6 +402,35 @@ integration:vscode:
     - !reference [.npm-install, script]
   script:
     - xvfb-run -a npm run test:integration
+  artifacts:
+    when: always
+    paths:
+      - .vscode-test/user-data/logs/
+    expire_in: 3 days
+
+# The no-registry path: same npm script, same suite, on the plain node image.
+# Slower than the container (it apt-installs the Electron libraries and lets
+# @vscode/test-electron download VS Code on a cold cache) but it needs nothing
+# from the instance, which is the whole point.
+integration:vscode-host:
+  stage: integration
+  rules:
+    - *no-registry
+  cache:
+    - *node-modules-cache
+    # The VS Code build the container would have carried. Worth caching here
+    # precisely because this path downloads it.
+    - key: vscode-test-integration-v1
+      paths:
+        - .vscode-test/
+      policy: pull-push
+  timeout: 30m
+  before_script:
+    - !reference [.electron-deps, script]
+    - !reference [.npm-install, script]
+    - !reference [.as-node, script]
+  script:
+    - runuser -u node -- xvfb-run -a npm run test:integration
   artifacts:
     when: always
     paths:
@@ -344,6 +465,9 @@ integration:vscode:
   # must never stand between a change and a merge. A nightly schedule is what
   # keeps docs/10-language-matrix.md honest.
   rules:
+    # No registry, no images, no jobs — `matrix:unavailable` explains it instead.
+    - <<: *no-registry
+      when: never
     - if: $CI_PIPELINE_SOURCE == "schedule"
       when: always
     - when: manual
@@ -411,6 +535,51 @@ matrix:csharp:
     LSP_UML_VSCODE_TEST_ROOT: "$CI_PROJECT_DIR/.vscode-test/state"
   timeout: 1h
 
+# The one job in this stage that exists when the six above do not. It is here so
+# that "no conformance jobs" is a statement someone made, visible in the pipeline
+# UI with a reason, rather than an empty stage a reader has to explain to
+# themselves. It passes: a missing instance setting is not a broken build.
+matrix:unavailable:
+  stage: matrix
+  rules:
+    - *no-registry
+  allow_failure: true
+  # It prints a message. It needs no checkout, no dependencies, no cache.
+  variables:
+    GIT_STRATEGY: none
+  cache: []
+  before_script: []
+  script:
+    - |
+      cat <<'MESSAGE'
+      ================================================================
+      Conformance matrix NOT run: this GitLab instance has no
+      container registry configured.
+
+      $CI_REGISTRY_IMAGE expands empty here, so the six per-language
+      images (ci-typescript, ci-java, ci-python, ci-go, ci-rust,
+      ci-csharp) have nowhere to be pushed to or pulled from, and the
+      matrix:<lang> jobs are not created.
+
+      Nothing is failing. What is covered right now:
+        verify:lint-typecheck, verify:unit, build:bundles,
+        integration:render, integration:storybook,
+        integration:vscode-host  (the extension-host suite, on the
+                                  plain node image)
+
+      The six-language matrix runs LOCALLY, on any machine with Docker:
+
+          npm run conformance             # all six
+          npm run conformance go csharp   # a subset
+
+      To turn these jobs on, an administrator configures the registry
+      (registry_external_url in gitlab.rb) — see
+      docs/12-ci.md "Registry setup (required for containerized CI)".
+      Every guarded job comes back on its own once $CI_REGISTRY_IMAGE
+      is non-empty; no change to this file is needed.
+      ================================================================
+      MESSAGE
+
 # ---------------------------------------------------------------------------
 # package — the .vsix
 # ---------------------------------------------------------------------------
@@ -418,6 +587,11 @@ matrix:csharp:
 package:vsix:
   extends: .node-job
   stage: package
+  # Deliberately no `needs:`. Stage order alone gates this job, which means it
+  # waits for verify/build/integration and is blocked by *none* of the matrix
+  # jobs: the six conformance jobs are manual and `allow_failure`, and when the
+  # instance has no registry they are not created at all. Adding `needs:` on a
+  # matrix job would make packaging hostage to an optional one.
   rules:
     - if: $CI_COMMIT_TAG
     - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
