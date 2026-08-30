@@ -1,6 +1,6 @@
 # Language Support Matrix
 
-*The honest public answer to "does my language work?". Every VERIFIED row below was produced by `npm run test:matrix` against the frozen fixture corpus (docs/06-test-corpus.md) inside `@vscode/test-electron`, with that language's real extension installed. Every UNVERIFIED row states exactly what was missing. Card: `boards/project-backlog/12-multi-language-test-matrix.md`. Measured 2026-08-30 on VS Code 1.135.0, macOS arm64.*
+*The measured answer to "does my language work?". Every VERIFIED row below was produced by `npm run test:matrix` against the frozen fixture corpus (docs/06-test-corpus.md) inside `@vscode/test-electron`, with that language's real extension installed. Every UNVERIFIED row states exactly what was missing. Card: `boards/project-backlog/12-multi-language-test-matrix.md`. Measured 2026-08-30 on VS Code 1.135.0, macOS arm64.*
 
 ## How to read this
 
@@ -26,7 +26,7 @@ Every row is the same eleven-type lending domain, implemented six times (docs/06
 | **Go** | gopls (`golang.go` 0.56.1 + gopls 0.17.1) | **VERIFIED, in a container** | 12 / 12, kinds exact | **3 / 3** (all read as implementation) | complete | **yes, from `documentSymbol`** — Go syntax, `func(recipient *Member, message string)`, `[]Loan` |
 | **C#** | Roslyn LSP (`ms-dotnettools.csharp`) | **UNVERIFIED** | — | — | — | — |
 
-Nothing on any row has associations: phase 3 of the harvest (docs/04 §3) is unbuilt, so every entity honestly reports `associations: 'none'`, and inheritance is `'partial'` everywhere because the fallback can only see an edge whose supertype is in scope.
+Nothing on any row has associations: phase 3 of the harvest (docs/04 §3) is unbuilt, so every entity reports `associations: 'none'`, and inheritance is `'partial'` everywhere because the fallback can only see an edge whose supertype is in scope.
 
 ## Provider capabilities, as actually answered
 
@@ -51,7 +51,7 @@ Call hierarchy was probed at a *type* name rather than a method name, so its col
 
 The derived use-case view (`decisions/17-derived-use-case-view.md`) asks a question no other view asks: `vscode.prepareCallHierarchy` at a member's identifier, then `vscode.provideIncomingCalls` on the item it returns. Everything else in this extension walks call hierarchy *outwards*; this walks it *in*.
 
-**Only TypeScript is measured.** `src/test/integration/references.test.ts` is a permanent probe against tsserver on `corpus/typescript`, and it is the evidence decision 17 chose its provider on. The other five rows of the matrix are **unmeasured for incoming calls** — the matrix suite probes type hierarchy and implementations, not this. A server without an incoming-call provider degrades honestly: the pass reports `unsupported`, the command says "the language server for … answers no call hierarchy, so callers cannot be found", and no empty diagram is drawn in place of that sentence.
+**Only TypeScript is measured.** `src/test/integration/references.test.ts` is a permanent probe against tsserver on `corpus/typescript`, and it is the evidence decision 17 chose its provider on. The other five rows of the matrix are **unmeasured for incoming calls** — the matrix suite probes type hierarchy and implementations, not this. When a server has no incoming-call provider, the pass reports `unsupported` and the command says "the language server for … answers no call hierarchy, so callers cannot be found"; no empty diagram is drawn in place of that sentence.
 
 | Server | `provideIncomingCalls` at a method | notes |
 |---|---|---|
@@ -68,7 +68,7 @@ Two properties matter for the view, and both were measured rather than assumed.
 
 **It reports calls, not mentions.** Asked about `Notifier.notify` — an interface method — the *reference* provider returns two hits outside `src/domain`: the real call in `services/lendingService.ts` and the `implements` method declaration in `services/emailNotifier.ts`. Incoming calls returns the one call. Asked about the `Member` type, references returns five outside hits (an import, a re-export, three type positions) and incoming calls returns **zero**, because nothing in the corpus constructs a `Member`. That difference is why the view is built on incoming calls; a references-based view would claim `src/services` "uses Member" on the strength of a type annotation.
 
-**It follows virtual dispatch.** `LendingService.checkout` writes `item.loanPeriodDays()` against the abstract `MediaItem`. tsserver answers the incoming-call question for the base declaration *and* for `Book.loanPeriodDays` and `Dvd.loanPeriodDays`. The view shows all three, deliberately: each override is genuinely a callable the folder offers that the call can land on, and collapsing them into the base would be deciding the polymorphism does not matter.
+**It follows virtual dispatch.** `LendingService.checkout` writes `item.loanPeriodDays()` against the abstract `MediaItem`. tsserver answers the incoming-call question for the base declaration *and* for `Book.loanPeriodDays` and `Dvd.loanPeriodDays`. The view shows all three: each override is a callable the folder offers that the call can land on, and collapsing them into the base would be deciding the polymorphism does not matter.
 
 This is the property most likely to differ per server. A server that resolved only the static target would produce a shorter list — not a more correct one — and a folder's use-case view would look different between two languages holding the same design. Anyone extending the matrix should measure this first.
 
@@ -83,7 +83,7 @@ Everything the corpus contract asks for, minus associations. Eleven entities wit
 Two things that text is **not**:
 
 - it is **not parsed**. `item : MediaItem` is a label. No edge connects `Loan` to `MediaItem`, `associations` stays `'none'`, and no member kind is derived from it. That is the zero-parser rule, and the harvest integration suite asserts it directly.
-- it is **not a substitute for phase 3**. A resolved association still needs the definition provider (docs/04 §3). The signature makes the gap easier to see, not smaller.
+- it is **not a substitute for phase 3**. A resolved association still needs the definition provider (docs/04 §3). The signature makes the gap easier to see; it does not close it.
 
 Cost: one hover per bare member, ~1.7 ms each against a warm tsserver (folder harvest of the corpus 278 ms → 363 ms for 47 members). Bounded by a 500-lookup cap per harvest, and switchable off with `lsp-uml.signatures`.
 
@@ -105,9 +105,9 @@ The first matrix run recorded *"Java: 11 entities, 0 relationships"* and would h
 
 **This affected users, not only tests, and card 21 fixed it in the product.** The harvest layer's cold-start ladder treated "document symbols arrived" as "server is ready", which on a default (Hybrid) Java setup is satisfied by the syntax server — so a class diagram generated in the first minute of a Java session showed every type, no inheritance, and a note reading like a statement about the *code*.
 
-The rule now (`src/harvest/readiness.ts`) is that **an empty answer proves nothing but a non-empty answer proves a lot**: readiness for the hierarchy pass is "some hierarchy query, anywhere in this harvest, came back non-empty". When nothing answers, `src/harvest/passes/hierarchy.ts` waits and re-probes a handful of types on a bounded ladder (~3.2 s), and only re-sweeps the scope if one of them starts talking. If the budget runs out the diagram is published exactly as before — a harvest that waits for a server is a harvest that never returns — but the note changes to say the server *may still be indexing* and that refreshing may improve the answer, instead of asserting anything about the code. A cold jdtls takes minutes, so in that case it is the note, not the patience, that does the work.
+The rule now (`src/harvest/readiness.ts`) is that an empty answer is no evidence either way, while a non-empty answer proves the provider works: readiness for the hierarchy pass is "some hierarchy query, anywhere in this harvest, came back non-empty". When nothing answers, `src/harvest/passes/hierarchy.ts` waits and re-probes a handful of types on a bounded ladder (~3.2 s), and only re-sweeps the scope if one of them starts answering. If the budget runs out the diagram is published exactly as before, because a harvest that waits indefinitely for a server never returns, but the note changes to say the server *may still be indexing* and that refreshing may improve the answer, instead of asserting anything about the code. A cold jdtls takes minutes, so on that server the note does the work rather than the wait.
 
-### Python — everything works, nothing is what it says
+### Python — every answer arrives, with the wrong kinds
 
 Pylance answers all eleven types, all three edges and every member. What it cannot do is preserve the *shapes*, because Python has no interface and no enum declaration:
 
@@ -118,7 +118,7 @@ Neither is a defect to fix by guessing (a class named like an enum is still a cl
 
 Python is also the row that proved the workspace layout matters. With `corpus/` opened as a single root, Pylance started, indexed the files, logged `Unable to find workspace for given file`, and answered **no document symbols at all for 160 seconds** — indistinguishable from an absent server. Opening one root per fixture (`corpus/python/`, where `pyproject.toml` lives) made it answer in 109 ms. The matrix host therefore opens a generated multi-root workspace, one folder per language.
 
-### Rust — two gaps, both ours, both now closed
+### Rust — two gaps in our mapper, both now closed
 
 rust-analyzer names and classifies everything correctly: traits arrive as `Interface` (so the IR calls them `interface`; `EntityKind` has a `trait` member that nothing currently produces), structs as `Struct`, `LoanStatus` as `Enum`. Until card 22 two things were missing, and the server was not at fault for either:
 
@@ -132,7 +132,7 @@ So the harvest now does two things (`src/harvest/mapSymbols.ts`):
 - `mapDocument` defers every `Object` symbol to a second pass and folds its member children onto the type it names, so `Book` shows its fields *and* its methods in source order. The target is chosen by `resolveAssociatedTarget`, which matches the *server's own symbol name* against the types this document yielded and takes the **last whole-word match** — Rust's `impl Trait for Type` shape without knowing any Rust, and without reading a byte of the file. Two alternatives were tried and rejected: slicing the name by the `selectionRange` columns (exact for `impl MediaItem for Book`, wrong for `impl<T> Repository<T>`, whose name drops the `<T>` the line has), and location containment (the `Book` token in the header lies outside `Book`'s declaration).
 - `MappedDocument.declarationRanges` carries **every** range that names an entity — its own identifier plus each folded `impl` header — and `resolveDeclarationAt` resolves against all of them. A hit inside an `impl` *body* is still rejected, so the `Member ──▷ Loan` guard is untouched.
 
-The honest oddity this produces: `Book` has a *field* `id` and a *method* `id()`, because the corpus genuinely has both. The matrix pins Rust's complete member list for `Book` (`implBlockProbe`) rather than a name → kind map, so neither can hide the other.
+One oddity this produces: `Book` has a *field* `id` and a *method* `id()`, because the corpus genuinely has both. The matrix pins Rust's complete member list for `Book` (`implBlockProbe`) rather than a name → kind map, so neither can hide the other.
 
 Rust is now a fully green row: 11 entities, 3 implementation edges, complete members. All three edges read as `implementation` rather than `inheritance` because `MediaItem` and `Notifier` are traits and `hierarchyKindFor` keys off the supertype's kind.
 
@@ -152,7 +152,7 @@ EmailNotifier --implementation--> Notifier   Notifier --inheritance--> EmailNoti
 
 The three phantoms are worse than noise: they point *at a struct* and are drawn as inheritance, so a Go diagram claimed that an interface extends its own implementors.
 
-The tie-break is a **kind** question, not a direction question, because kinds are the one thing both answers agree on: an `interface` (or Rust `trait`) can only ever be the supertype. `dedupeReversedHierarchy` (`src/harvest/mapSymbols.ts`) therefore keeps, of a pair harvested in both directions, the edge whose *target* is the interface, and drops its mirror. When neither end is an interface — two classes each claiming to extend the other — **both survive**, because nothing here can honestly pick a winner and hiding the pair would hide a real finding about the server.
+The tie-break is a **kind** question, not a direction question, because kinds are the one thing both answers agree on: an `interface` (or Rust `trait`) can only ever be the supertype. `dedupeReversedHierarchy` (`src/harvest/mapSymbols.ts`) therefore keeps, of a pair harvested in both directions, the edge whose *target* is the interface, and drops its mirror. When neither end is an interface — two classes each claiming to extend the other — **both survive**, because nothing here can pick a winner and hiding the pair would hide a real finding about the server.
 
 ### C# — why it is still UNVERIFIED
 
@@ -163,7 +163,7 @@ So the row carries a machine-level reason instead of a result. Both rows' expect
 - **Go** — twelve entities, not eleven: `ItemDetails` is the embedded struct standing in for the base class. Inheritance is interface satisfaction plus embedding, so `Book ──▷ MediaItem` should surface as *realization*, and `LoanStatus` (a named `int`) is expected as `class`, not `enum`.
 - **C#** — the interface is `INotifier`; otherwise identical to the Java row.
 
-Both light up with no new test code, and now with no code change at all, on a machine that has the toolchain. Install it, then say so:
+Both light up with no new test code, and now with no code change at all, on a machine that has the toolchain. Install it, then name the row:
 
 ```bash
 LSP_UML_MATRIX_TOOLCHAINS=go,csharp npm run test:matrix
@@ -229,4 +229,4 @@ container with `Could not resolve "three"` and reports as a language failure.
 
 A language with no server at all is the common case, and it is covered offline by `src/test/integration/degradation.test.ts` in the default suite: opening a Java, Python, Go, Rust or C# corpus file in a host that has only VS Code's built-in language features yields an **empty, well-formed `UmlModel`** — right IR version, right scope, survives the webview bridge — plus a `meta.notes` line that blames the language server and carries no stack trace, per `features/graceful-degradation.feature`. The command entry points warn instead of drawing when there is no active editor or the resource has a non-`file` scheme.
 
-One clause of that feature is **not** implemented in v0.1.0: the message does not suggest *installing or enabling a language extension* (`features/graceful-degradation.feature:40`). The harvest cannot tell "no server" from "empty file" (docs/04 spike correction 3), so its note says both are possible, and the command says "no types found". The gap is pinned as a pending test in that suite rather than quietly dropped.
+One clause of that feature is **not** implemented in v0.1.0: the message does not suggest *installing or enabling a language extension* (`features/graceful-degradation.feature:40`). The harvest cannot tell "no server" from "empty file" (docs/04 spike correction 3), so its note says both are possible, and the command says "no types found". The gap is pinned as a pending test in that suite rather than dropped.

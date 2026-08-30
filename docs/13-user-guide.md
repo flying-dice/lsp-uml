@@ -1,6 +1,6 @@
 # User Guide
 
-*Task-oriented walkthrough of lsp-uml 0.2.0 — what every gesture does, what the
+*Task-oriented walkthrough of lsp-uml 0.4.0 — what every gesture does, what the
 diagram is telling you, and what to do when it comes back empty. Everything here
 is behaviour that ships; anything on the roadmap is named as such. The
 marketplace summary is `README.md`; the measured per-language results are
@@ -33,13 +33,12 @@ consequences shape everything below:
 | Right-click in the Explorer → **Class Diagram** | The **file or folder** you right-clicked |
 
 A folder is harvested recursively under a cancellable progress notification, and
-stops at **500 files** — the truncation is written into the diagram's note rather
-than passed over.
+stops at **500 files**, and the truncation is written into the diagram's note.
 
 The diagram opens beside your editor in the PlantUML preview, or on the
 interactive canvas if you have set `lsp-uml.defaultRenderer` to `canvas`. One
 panel of each kind is reused: re-running the command retitles and redraws in
-place rather than piling up tabs.
+place instead of opening another tab.
 
 ### Member signatures — what the text on a row means
 
@@ -51,7 +50,7 @@ kept verbatim. Where it does not, and on TypeScript it never does, the signature
 is read from the **hover provider** and tidied down to the part that reads after
 the member's name (`decisions/15-hover-display-signatures.md`).
 
-Two things worth being clear about:
+Two caveats:
 
 - **It is a label, not a resolved reference.** A row reading `item : MediaItem`
   does not mean the extension found the type `MediaItem` and linked to it — no
@@ -63,7 +62,7 @@ Two things worth being clear about:
 The pass costs one hover request per member the symbol provider left bare, and
 stops after 500 per diagram (the cap is written into the diagram's note when it
 bites). Set **`lsp-uml.signatures`** to `off` to skip it entirely and go back to
-bare names — worth doing on a slow server, or on a scope large enough that the
+bare names, which is useful on a slow server or on a scope large enough that the
 extra round trips are noticeable.
 
 ### Reading the PlantUML preview
@@ -98,11 +97,11 @@ render the same walk — only the presentation differs.
 What you get:
 
 - **Participants are lifelines resolved to the owning type**, declared in
-  first-use order rather than sorted — the order they are reached is information.
+  first-use order rather than sorted, so the order they are reached is preserved.
 - **Depth** comes from `lsp-uml.sequence.maxDepth` (default 3). A call at the
   limit is still drawn, followed by a note on the callee's lifeline:
-  `depth limit 3 reached — calls made by charge() are not shown`. Nothing
-  is silently dropped. Raise the setting and re-run the command for more.
+  `depth limit 3 reached — calls made by charge() are not shown`. Raise the
+  setting and re-run the command for more.
 - **Recursion** is drawn once, as a self-message with
   `note right of …: recursive call — save() is not expanded again`. Recursion is
   judged along the call *path*, so two siblings calling the same helper is
@@ -112,21 +111,21 @@ What you get:
   `lib.es5.d.ts` or the standard library, drawn as ` <<external>>` participants.
 - **A standing note that the data is static.** Message order follows the order
   the call sites appear in the source; conditionals, loops and actual runtime
-  order are not shown, and the diagram says so rather than implying otherwise.
+  order are not shown, and the diagram says so.
 
-Three outcomes are distinct on purpose:
+Three outcomes are kept distinct:
 
 | What you see | What it means |
 | --- | --- |
 | `LSP UML: a sequence diagram needs a function or method — put the cursor inside one and try again.` | The cursor was not inside a callable. |
 | `LSP UML: the active language server does not provide call hierarchy for …` | The server answered, but has no call-hierarchy provider. You never get an empty diagram here, because an empty diagram reads as "this method calls nothing". |
-| `… makes no calls the language server can see` (status bar) | A real, empty answer. The diagram is correct and boring. |
+| `… makes no calls the language server can see` (status bar) | A real, empty answer. The diagram is correct. |
 
 ### Sequence diagrams on the canvas
 
 Set `lsp-uml.defaultRenderer` to `canvas` and **LSP UML: Sequence Diagram** opens
-the interactive canvas instead of the PlantUML preview. Same walk, same caveats,
-but you can click it.
+the interactive canvas instead of the PlantUML preview. Same walk and same
+caveats, but you can click it.
 
 | Gesture | What happens |
 | --- | --- |
@@ -138,8 +137,8 @@ but you can click it.
 Reading it:
 
 - **Lifelines run left to right in first-use order**, root first, and they cannot
-  be dragged — a sequence diagram whose columns can be reordered is a lie about
-  message order. There is no layout step and nothing to wait for.
+  be dragged, because reordering the columns would misrepresent message order.
+  There is no layout step to wait for.
 - **Messages are numbered** in the order the call sites appear in the source, the
   same numbering PlantUML's `autonumber` produces.
 - **Activation bars** show when each callable is doing work. Nested calls on one
@@ -148,9 +147,9 @@ Reading it:
 - **A recursive call** is a loop back onto its own lifeline, marked `«recursive»`,
   drawn once and never expanded.
 - **A call the walk stopped at** keeps its arrow and gains a **＋ expand** button.
-  It deliberately does not claim how many calls it is hiding — the walk never
-  looked, so any number would be invented. The top bar says how many calls were
-  not followed and at what depth limit.
+  It does not claim how many calls it is hiding, because the walk never looked
+  and any number would be invented. The top bar says how many calls were not
+  followed and at what depth limit.
 
 ### Expanding a truncated call
 
@@ -171,7 +170,7 @@ Saving a file the diagram came from re-walks it and replays every expansion you
 made, so a `Cmd+S` does not collapse your exploration back to depth 3. Pin the
 diagram (**LSP UML: Pin / Unpin Diagram**) to freeze it.
 
-Two limits worth knowing: **exporting** a sequence diagram from the canvas is not
+Two limits: **exporting** a sequence diagram from the canvas is not
 supported yet — use the PlantUML renderer, which exports it as SVG, PNG or
 `.puml` — and `＋` is disabled on an `«external»` callee, because a declaration
 file has no bodies to walk into.
@@ -188,22 +187,22 @@ It is the same walk drawn a different way. A sequence diagram shows a
 conversation between participants; an activity diagram shows the work as a flow
 you read straight down — `start`, an action per call in source order, `stop`.
 Both come from one call graph, one pair of settings and one set of caveats, so
-you can switch between them without wondering whether they agree.
+the two always agree.
 
 What you get:
 
 - **An action per call**, labelled `Owner.callee()` — `:Catalog.find();`,
-  `:Member.addLoan();`. The owner is on the label rather than implied, so a call
-  is attributable wherever it sits in the flow.
+  `:Member.addLoan();`. The owner is on the label, so a call is attributable
+  wherever it sits in the flow.
 - **A partition per expanded call**, labelled with the entity or module whose
   code is running. `:Catalog.find();` followed by
   `partition "Catalog" { :Repository.get(); }` reads as "call `Catalog.find`;
   inside `Catalog`, it calls `Repository.get`". The boxes nest as deep as the walk
   went.
 - **Depth and externals from the same two settings** as the sequence view —
-  `lsp-uml.sequence.maxDepth` and `lsp-uml.sequence.includeExternal`. There is
-  deliberately no `lsp-uml.activity.*`: it is one walk, so it gets one set of
-  knobs (decisions/18-call-flow-activity-view.md).
+  `lsp-uml.sequence.maxDepth` and `lsp-uml.sequence.includeExternal`. There is no
+  `lsp-uml.activity.*`: it is one walk, so it has one set of settings
+  (decisions/18-call-flow-activity-view.md).
 - **Truncation marked on the action it stopped at**:
   `note right: depth limit 3 reached — calls made by find() are not shown`. The
   action still appears, because an action with nothing under it would read as
@@ -213,11 +212,10 @@ What you get:
 
 ### What it will not show you — and why
 
-**No decision diamonds. Ever.** This is the honest limit of the whole view, and
-it is worth being blunt about: a language server exposes declarations and call
-edges, and nothing at all about control flow. There is no request that returns a
-method's branches. So a diamond would be an invention — a claim that the flow
-splits *here* on *this* condition, every part of which we made up.
+**No decision diamonds.** A language server exposes declarations and call edges
+and nothing about control flow; there is no request that returns a method's
+branches. A diamond would therefore be an invention: a claim that the flow splits
+*here* on *this* condition, with no evidence behind either part.
 
 Every activity diagram therefore carries this, whether or not the code branches:
 
@@ -228,7 +226,7 @@ Every activity diagram therefore carries this, whether or not the code branches:
 practical consequence: **a method with an `if` and a method without one produce
 the same diagram**, and the code is the only place the difference lives.
 
-Two more things are deliberately absent for the same reason:
+Two more things are absent for the same reason:
 
 - **No fork/join for fan-out.** Three calls from one caller are drawn one under
   another. A fork means "these run in parallel", and nothing observed says they
@@ -252,9 +250,9 @@ folder rather than answering the narrower question you did not ask.
 
 ### What it actually shows
 
-The word *derived* in the command title is load-bearing. This is not a
-requirements diagram, and it will never invent a human actor. What it draws is a
-measurable fact about your code, in use-case notation:
+*Derived* in the command title is literal. This is not a requirements diagram and
+it never invents a human actor; it draws a measurable fact about your code in
+use-case notation:
 
 - **The system boundary is the folder.** Nothing is inferred about where your
   module "really" begins; you pointed at a directory and that directory is the
@@ -272,7 +270,7 @@ So `src/domain` in the test corpus draws a boundary holding `Member.addLoan`,
 `MediaItem.describe`, `Loan.constructor` and friends, with one actor:
 `src/services`. Point it at `src/services` instead and you get the boundary and
 nothing in it, because in that corpus nothing calls back the other way — which
-is a real and useful answer, not a failure.
+is a real answer, not a failure.
 
 ### What it will not show you — and why
 
@@ -287,8 +285,8 @@ legend on every single view:
 **A callable with no outside caller is not shown — and that is not the same as
 unused.** A framework entry point, a CLI handler, an event callback, anything
 invoked by a runtime or by reflection: all of them are called from somewhere no
-static call hierarchy can see. The view refuses to stay quiet about it and prints
-the size of the set it is not drawing:
+static call hierarchy can see. The view prints the size of the set it is not
+drawing:
 
 > 26 scanned callable(s) had no caller outside the boundary and are not drawn.
 > That is not the same as unused: an entry point invoked by a framework, a
@@ -302,24 +300,24 @@ that reason, not a wrong one.
 
 **Visibility is never guessed.** `DocumentSymbol` carries no modifiers, so
 "public" is not knowable. Every callable member is asked about and the evidence
-decides: a genuinely private method cannot be called from outside the folder, so
+decides: a private method cannot be called from outside the folder, so
 it produces no link and never appears. That is why the copy says "receives calls
 from outside" rather than "public API".
 
 **A call through an abstract type reaches every implementation the server names.**
 Asked about `MediaItem.loanPeriodDays`, tsserver answers for the base declaration
 *and* for `Book.loanPeriodDays` and `Dvd.loanPeriodDays`, because the call site
-writes `item.loanPeriodDays()` against the base. All three are shown. Each really
-is a callable the folder offers that the call can land on, and collapsing them
-would be deciding the polymorphism away. This varies by server — see
+writes `item.loanPeriodDays()` against the base. All three are shown. Each is a
+callable the folder offers that the call can land on, so collapsing them would be
+deciding the polymorphism on your behalf. This varies by server — see
 docs/10-language-matrix.md.
 
 ### The lookup budget
 
 `lsp-uml.useCase.maxCallerLookups` (default 200) bounds how many callables one
 scan asks about, because each costs up to two call-hierarchy requests and a
-whole-`src` gesture would otherwise be hundreds of round trips. The cap is never
-silent — when it bites, the legend says so:
+whole-`src` gesture would otherwise be hundreds of round trips. When the cap
+bites, the legend says so:
 
 > Scanned 200 of 640 callables; the lookup budget (200) stopped the scan, so
 > callers of the rest are unknown.
@@ -330,8 +328,8 @@ than arbitrary. Narrow the folder for a complete picture, or raise the budget.
 ### Live update, and the one edit it misses
 
 The view is a live diagram like the others: save a file **inside the boundary**
-and it re-derives. An edit *outside* the boundary — adding a call in a caller
-module — genuinely changes what the view should say, and a save there does not
+and it re-derives. An edit *outside* the boundary, such as adding a call in a
+caller module, changes what the view should say, but a save there does not
 trigger it; use **LSP UML: Refresh Diagram**. The session watches the files the
 diagram is drawn from, and a caller's file is not one of them.
 
@@ -342,8 +340,8 @@ steer it, because there is no canvas layout for it to steer to.
 
 ## Reading completeness notes
 
-Assume every diagram is partial until it says otherwise — that is the honest
-consequence of the design, not a defect. The extension tells you in four places:
+Assume every diagram is partial until it says otherwise. That follows from the
+design and is not a defect. The extension reports it in four places:
 
 1. **Inside the diagram.** The PlantUML output carries a `Partial data — this
    diagram is not a complete picture:` note listing every caveat the harvest
@@ -372,7 +370,7 @@ Things a diagram will routinely admit to:
   the hover pass will spend requests on. The rest keep their names; narrow the
   scope, or turn `lsp-uml.signatures` off.
 - Members with `unknown` visibility and no `+`/`-` marker: no provider command
-  reports modifiers, and guessing from a name was rejected as dishonest.
+  reports modifiers, and guessing from a name was rejected.
 - `<<external>>` stubs: a relationship endpoint that was never harvested, drawn
   as a stub rather than dropped.
 
@@ -433,16 +431,16 @@ The view carries this sentence, permanently, in its own panel:
 > the source call across an edge, and in which direction — they are not runtime
 > traffic.
 
-Take it literally. lsp-uml has never run your program. A moving dot on a link
-normally means "requests are flowing here right now"; here it means "the language
-server reported that these lines of source call across this edge". A call inside
-a loop counts once. A call on a branch that never executes counts the same as one
-on the hot path. It is the same caveat every sequence diagram in this extension
-carries, applied to a picture where the temptation to over-read is much stronger.
+lsp-uml has never run your program. A moving dot on a link normally means
+"requests are flowing here right now"; here it means "the language server
+reported that these lines of source call across this edge". A call inside a loop
+counts once, and a call on a branch that never executes counts the same as one on
+the hot path. It is the same caveat every sequence diagram in this extension
+carries.
 
 ### What it will not show you
 
-The call pass is bounded on purpose: the **first 50 methods** in scope, walked
+The call pass is bounded: the **first 50 methods** in scope, walked
 **one level** each. That keeps a gesture that already costs one full harvest from
 also costing six hundred call-hierarchy round trips. When the cap bites — or when
 the server has no call hierarchy at all — the caveats panel in the bottom-left
@@ -451,7 +449,7 @@ calls anything". At most 150 types are drawn.
 
 ### What it does not do
 
-It is experimental, and it is narrower than the other two renderers on purpose:
+It is experimental, and narrower than the other two renderers:
 
 - **it does not live-update** — saving a file does not redraw it, and neither
   **Refresh Diagram** nor **Pin** applies. Re-run the command instead;
@@ -493,7 +491,7 @@ when clicked — carries the state:
 
 The panel title says the same thing as a `(stale)` or `(pinned)` suffix —
 `UML — media.ts (stale)`. Pinned replaces stale in the label; the tooltip still
-admits the drift.
+reports the drift.
 
 **Turning it off.** Set `lsp-uml.refreshOnSave` to `false` and diagrams go stale
 on save instead of redrawing, waiting for **LSP UML: Refresh Diagram**
@@ -526,7 +524,7 @@ is open (preferring the preview). A quick pick offers:
 | **PNG** | The same picture rasterised at `lsp-uml.export.pngScale` (default 2×), so the two formats can never disagree. |
 | **PlantUML source (.puml)** | The diagram as portable text. |
 
-Notes worth knowing:
+Notes:
 
 - **`.puml` has its own command** — **LSP UML: Save PlantUML Source (.puml)**
   (`lsp-uml.savePlantumlSource`) — and it proposes the file *next to the code it
@@ -536,8 +534,8 @@ Notes worth knowing:
 - **Colours are baked in.** An export made in a light theme is a light picture.
 - **The canvas SVG is redrawn, not screenshotted**, so it opens in Inkscape and
   `rsvg-convert` rather than only in a browser. Interaction affordances — the
-  collapse caret, the ＋ button, hover chrome, the selection ring — are
-  deliberately left out: they are not part of the diagram.
+  collapse caret, the ＋ button, hover chrome, the selection ring — are left
+  out: they are not part of the diagram.
 - **The caveats travel.** PlantUML carries its `Partial data` note; the canvas SVG
   draws its own footer caveat block and keeps the per-node `partial` badges, and
   additionally counts `«external»` stubs and any edge it could not draw.
@@ -572,9 +570,8 @@ fix is almost always **Refresh Diagram** thirty seconds later.
 
 ### Java: every type, no inheritance edges
 
-This is a known bug (`boards/project-backlog/21-jdtls-hybrid-warmup-false-negative.md`),
-and the reason it is worth knowing about is that the note reads like a statement
-about *your code*.
+This is a known bug (`boards/project-backlog/21-jdtls-hybrid-warmup-false-negative.md`).
+It matters because the note it produces reads like a statement about *your code*.
 
 `redhat.java` defaults to `java.server.launchMode: "Hybrid"`: a **syntax-only**
 server answers `documentSymbol` within a second or two while the real jdtls
@@ -631,7 +628,7 @@ palette you will get
 
 ## Where to go next
 
-- `README.md` — the summary, the settings table, the honest limitations.
+- `README.md` — the summary, the settings table, the limitations.
 - `docs/10-language-matrix.md` — what each language server actually gave up,
   measured.
 - `docs/02-architecture.md` — how a diagram is built, layer by layer.

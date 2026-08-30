@@ -4,21 +4,20 @@ UML class and sequence diagrams drawn from the language server VS Code already
 has running. No per-language parser, no Java runtime, no PlantUML server, no
 network call.
 
-Your editor already understands your code. The outline view, "Go to
-Implementation" and the call hierarchy panel are all fed by a language server
-that has parsed and resolved the whole project. lsp-uml asks that server the
-same questions through VS Code's built-in provider commands, maps the answers
-into a small language-neutral model, and draws it. One *harvest* is one pass of
-that questioning over a scope you picked: a file, or a folder. That's the whole
-trick, and it's why one code path covers TypeScript, Java, Python, Go and
-anything else you have a language extension for.
+The outline view, "Go to Implementation" and the call hierarchy panel are all fed
+by a language server that has parsed and resolved your project. lsp-uml asks that
+server the same questions through VS Code's built-in provider commands, maps the
+answers into a small language-neutral model, and draws it. One *harvest* is one
+pass of that questioning over a scope you pick: a file, or a folder. Because it
+all goes through the provider commands, one code path covers TypeScript, Java,
+Python, Go and anything else you have a language extension for.
 
-It also sets the ceiling, and the ceiling is worth knowing before you install.
-A harvest finds the types, their members with full signatures, and inheritance
-and implementation edges. It does **not** yet find association or dependency
-edges: resolving `catalog : Catalog` from a label into an arrow between two
-boxes is a later phase and it isn't built. So a diagram tells you what exists
-and what extends what, and it says on its own face that the rest is missing.
+That also bounds what you get. A harvest finds the types, their members with full
+signatures, and inheritance and implementation edges. It does **not** yet find
+association or dependency edges: resolving `catalog : Catalog` from a label into
+an arrow between two boxes is a later phase and isn't built. A diagram shows what
+exists and what extends what, and states on the diagram itself that the rest is
+missing.
 
 ![The interactive canvas showing eleven harvested types with full member signatures, two inheritance arrows and one implementation arrow, and a header reading eleven of eleven types are partially harvested](images/canvas.png)
 
@@ -44,7 +43,7 @@ under a cancellable progress notification, stopping at 500 files. If a diagram
 comes back empty, the **LSP UML** output channel has the full text of the run:
 usually the server had not finished indexing.
 
-## The canvas, and the button that earns its keep
+## The canvas
 
 The canvas is a Svelte and svelte-flow webview, laid out by elkjs in a worker and
 themed from your VS Code colours. Click a type's header to jump to its
@@ -52,39 +51,34 @@ declaration, click a member row to jump to that member. Nodes you drag stay wher
 you put them, including across a refresh. `▸`/`▾` folds a type's member
 compartment away.
 
-The button that earns its keep is `＋`, in the corner of every node. It harvests
-the file that type lives in and merges the result into what is already on screen.
-That is the loop this extension is built around: start from the one class you
-actually care about, hit `＋` on whatever it touches, and grow the diagram
-outward until the shape of the thing shows up.
+`＋`, in the corner of every node, harvests the file that type lives in and merges
+the result into what is already on screen. Start from the one class you care
+about, hit `＋` on whatever it touches, and grow the diagram outward from there.
 
 The header bar keeps a running count of types and relationships and badges every
 caveat. On the picture at the top it reads *eleven of eleven types are partially
-harvested*, and it will read *all of them* on your code too, until association
-edges exist. That is the honest reading of the completeness data, not a warning
-about your project.
+harvested*, and it will read the same on your code until association edges exist.
+That count reports the completeness data; it is not a warning about your project.
 
 ![The canvas showing the same eleven-type domain written in Java and harvested through jdtls: Java field and return types on every member row, two inheritance arrows and one implementation arrow, and a header reading 11 of 11 types are partially harvested](images/java-canvas.png)
 
-That is the same lending-library domain again, written in Java this time and
-harvested through jdtls. Nothing in the extension knows which one it is looking
-at: that picture and the one at the top of this page came out of a single code
+That is the same lending-library domain written in Java and harvested through
+jdtls. That picture and the one at the top of this page came out of a single code
 path pointed at two different servers.
 
-The difference worth noticing is in the member rows. jdtls fills in each symbol's
-signature itself, so `checkout(Member, String, LocalDate) : Optional<Loan>` and
+The difference is in the member rows. jdtls fills in each symbol's signature
+itself, so `checkout(Member, String, LocalDate) : Optional<Loan>` and
 `items Map<String, T> items` arrive in the same answer that produced the boxes.
 tsserver reports an empty signature for every member, so the TypeScript rows at
-the top of this page had to be fetched from the hover provider instead, one
-request per member. Same rows on screen, two quite different routes to them.
+the top of this page were fetched from the hover provider instead, one request
+per member. The rows look the same on screen but arrive by different routes.
 `Repository<T>` keeps its type parameter because that is the name jdtls gives the
 class, and the harvest has no parser to tidy a name with.
 
-You can point either one at a whole tree instead of a folder. It works, and a
-tree of a couple of hundred types comes back as a couple of hundred boxes
-squeezed to fit one screen, at a zoom where no member row is readable. That is
-the argument for the `＋` button in one sentence: a diagram you grew is a diagram
-you can read.
+You can point either one at a whole tree instead of a folder. A tree of a couple
+of hundred types comes back as a couple of hundred boxes squeezed onto one
+screen, at a zoom where no member row is readable, which is what the `＋` button
+is for.
 
 Sequence diagrams work on the canvas too, and there they are clickable: a message
 takes you to the call site, and `＋` on a call the walk stopped at harvests
@@ -97,63 +91,61 @@ deeper without regenerating the diagram.
 Put the cursor inside a function or method and run **LSP UML: Sequence Diagram**.
 The call hierarchy provider hands over the outgoing calls, lsp-uml walks them
 three levels deep by default, and draws what it found. Wherever the walk stopped,
-the diagram says where and why: depth limit, recursion, a hop into
-`node_modules`. Nothing gets dropped quietly.
+the diagram marks the spot and the reason: depth limit, recursion, a hop into
+`node_modules`.
 
 Calls into code outside your workspace are left out by default, because
-`Date.setDate` and `Array.push` bury the collaboration you asked about. Left out
-is not hidden: the footer of the shot above is the diagram counting the four it
-dropped and naming the setting that brings them back
+`Date.setDate` and `Array.push` bury the collaboration you asked about. They are
+counted rather than hidden: the footer of the shot above is the diagram counting
+the four it dropped and naming the setting that brings them back
 (`lsp-uml.sequence.includeExternal`).
 
 Message order is source order. There are no conditionals and no loops in there,
-because static call data doesn't have any, and every sequence diagram carries a
-note saying so. It's a map of what can call what, not a trace.
+because static call data has none, and every sequence diagram carries a note
+saying so. It maps what can call what; it is not an execution trace.
 
 ![The canvas sequence view of LendingService.checkout: seven lifelines, seven numbered messages in source order, and a nested activation bar where the call into Catalog.find goes on to Repository.get](images/sequence-canvas.png)
 
-Set `lsp-uml.defaultRenderer` to `canvas` and the walk lands there instead, as a
-live diagram rather than a picture. That is the same walk as the diagram above,
-drawn by the other renderer: the same seven lifelines and the same seven messages
-in source order, with activation bars showing who holds the floor while
-`Catalog.find` goes on to `Repository.get`. Click a message to land on the call
-site.
+Set `lsp-uml.defaultRenderer` to `canvas` and the walk opens on the canvas
+instead, as a live diagram. The shot above is the same walk as the PlantUML
+diagram: the same seven lifelines and the same seven messages in source order,
+with activation bars showing what is still running while `Catalog.find` goes on
+to `Repository.get`. Click a message to land on the call site.
 
-Nothing in this walk was cut short, and the header counts what it does have:
-seven participants, seven messages, depth 3, and two caveats. Those two are the
-standing note about static call order and the four calls into code outside the
-workspace it left out. Where a walk *is* cut short, that message is drawn dashed
-and carries a `＋ expand` that picks the walk back up from that call and redraws
-in place, so the rest of the diagram and your scroll position both stay put.
+Nothing in this walk was cut short. The header counts seven participants, seven
+messages, depth 3, and two caveats: the standing note about static call order,
+and the four calls into code outside the workspace it left out. Where a walk *is*
+cut short, that message is drawn dashed and carries a `＋ expand` that picks the
+walk back up from that call and redraws in place, leaving the rest of the diagram
+and your scroll position where they were.
 
-## Activity diagrams, and the diamonds that aren't there
+## Activity diagrams
 
 ![An activity diagram of LendingService.checkout: a start node, seven actions in source order labelled with their owner and callee, a partition box named Catalog wrapping the call into Repository.get, a stop node, and a legend carrying the static-call note, the no-branches caveat and the four omitted external calls](images/activity-diagram.png)
 
-Same cursor, same walk, different picture. **LSP UML: Activity Diagram** takes the
-calls the method makes and lays them out as a flow you read top to bottom. Each
-action says who it calls and who owns them. Each call the walk followed gets a
-box named after the class whose code is running inside it, so the `Catalog` box
-above is `Catalog.find` doing its work, and `Repository.get` is what it did.
+**LSP UML: Activity Diagram** runs the same walk from the same cursor position
+and lays the calls out as a flow you read top to bottom. Each action names the
+callee and its owner. Each call the walk followed gets a box named after the
+class whose code is running inside it, so the `Catalog` box above is
+`Catalog.find` doing its work, and `Repository.get` is what it did.
 
-Now the part worth being upfront about. `checkout` has an `if` in it and an early
-return, and neither is in that picture. They can't be: a language server will tell
-you what a method declares and what it calls, and it will not tell you anything at
-all about branches. Drawing a diamond would mean making one up. So the diagram
-says what it doesn't know, in the legend, on every single one:
+`checkout` has an `if` in it and an early return, and neither is in that picture.
+A language server will tell you what a method declares and what it calls, and
+nothing at all about branches, so drawing a diamond would mean making one up.
+Every activity diagram says so in its legend:
 
 > Conditional logic is not visible to the language server:
 > this shows calls in source order, not branches.
 
-The practical version: a method with an `if` and a method without one give you the
-same diagram. Fan-out is drawn one action under another rather than as a
-fork/join, because a fork claims things run in parallel and all we actually know
-is the order the calls are written in. Recursion gets a note saying it wasn't
-expanded again, not a loop arrow back up the flow. Depth, external calls and
-truncation work exactly as they do for sequence diagrams, and they share the same
-two settings, because underneath it is the same walk.
+In practice, a method with an `if` and a method without one give you the same
+diagram. Fan-out is drawn one action under another rather than as a fork/join,
+because a fork claims things run in parallel and all the walk knows is the order
+the calls are written in. Recursion gets a note saying it wasn't expanded again,
+not a loop arrow back up the flow. Depth, external calls and truncation work
+exactly as they do for sequence diagrams, and they share the same two settings,
+because underneath it is the same walk.
 
-## Use case diagrams, honestly labelled
+## Use case diagrams
 
 ![A derived use-case view of the corpus folder src/domain: a boundary rectangle holding eight use-case ovals, one stick-figure actor named src/services with an arrow to each of them, and a legend stating that an actor here is a calling module rather than a person and that six scanned callables had no caller outside the boundary](images/use-case-diagram.png)
 
@@ -162,17 +154,17 @@ becomes the system boundary. Everything inside it that something outside it
 actually calls becomes a use case. The modules doing the calling become the
 actors, named after their directory.
 
-That is a genuinely useful picture of a package's surface, and it is not a
-requirements diagram. The word *derived* is in the command name for a reason, and
-the diagram repeats it in a legend you cannot miss: an actor here is a calling
-module, never a person. `src/services` is not a librarian. Nothing in a language
+That is a useful picture of a package's surface, and it is not a requirements
+diagram. That is what *derived* in the command name means, and the diagram
+repeats it in a legend you cannot miss: an actor here is a calling module, never
+a person. `src/services` is a directory, not a librarian. Nothing in a language
 server knows about people, so nothing here pretends to.
 
-The other thing it tells you is what it left out, as a number rather than a
-shrug. A method with no caller outside the folder is not drawn, and that is not
-the same as saying nobody calls it. Framework entry points, CLI handlers, event
-callbacks, anything a runtime reaches by reflection: all of them are called from
-somewhere no static call hierarchy can see. So the legend counts them:
+It also counts what it left out. A method with no caller outside the folder is
+not drawn, which is not the same as saying nobody calls it. Framework entry
+points, CLI handlers, event callbacks, anything a runtime reaches by reflection:
+all of them are called from somewhere no static call hierarchy can see. The
+legend gives the count:
 
 > 6 scanned callable(s) had no caller outside the boundary and are not drawn.
 > That is not the same as unused.
@@ -181,33 +173,32 @@ An arrow carries the number of call sites behind it when there is more than one,
 so `x3` means three places you can go and look. Which callables get asked about is
 bounded by `lsp-uml.useCase.maxCallerLookups`, and when that bound bites the
 legend says how many of how many were scanned. Point it at a folder nothing calls
-into and you get the boundary drawn empty with a sentence explaining why, which
-is a real answer rather than a failure.
+into and you get the boundary drawn empty with a sentence explaining why.
 
-One thing that surprised us and stayed in. Ask about `MediaItem.loanPeriodDays`
+One case that surprised us and stayed in: ask about `MediaItem.loanPeriodDays`
 and TypeScript reports the call site as reaching `Book.loanPeriodDays` and
 `Dvd.loanPeriodDays` as well, because the caller writes `item.loanPeriodDays()`
-against the abstract base. All three are shown above. Each one really is a
-callable the folder offers that the call can land on, and hiding two of them
-would be deciding the polymorphism away on your behalf.
+against the abstract base. All three are shown above. Each one is a callable the
+folder offers that the call can land on, so hiding two of them would be deciding
+the polymorphism on your behalf.
 
 ## Rendering to PlantUML
 
 ![A PlantUML class diagram of one corpus file, domain/media.ts: three types with full signatures, two generalization arrows, and a partial-data note](images/class-diagram.png)
 
-**LSP UML: Class Diagram** renders the same harvest as PlantUML instead, which is
-what you want when the diagram is going into a document or a review. That one is
-a single file of the corpus, `domain/media.ts`, with the two generalization
-arrows the harvest actually found and the note it always carries about what it
-could not see. Diagrams render offline: `@plantuml/core` is bundled into
-the extension and runs inside the webview under a strict CSP, so there is no jar
-to install, no server to point at, and nothing leaves your machine at any point.
+**LSP UML: Class Diagram** renders the same harvest as PlantUML instead, for when
+the diagram is going into a document or a review. That one is a single file of
+the corpus, `domain/media.ts`, with the two generalization arrows the harvest
+actually found and the standing note about what it could not see. Diagrams render
+offline: `@plantuml/core` is bundled into the extension and runs inside the
+webview under a strict CSP, so there is no jar to install, no server to point at,
+and nothing leaves your machine at any point.
 
 ![The PlantUML preview panel with the source pane open beside the rendered diagram, the toolbar reading 80 percent with buttons to hide the source and copy the PlantUML](images/preview-panel.png)
 
 The panel has zoom controls, a source pane and a copy button, and the shot above
 has the source open beside the render at 80% so both fit. One panel gets reused,
-so re-running a command redraws in place rather than burying you in tabs.
+so re-running a command redraws in place instead of opening another tab.
 `lsp-uml.defaultRenderer` decides which of the two targets **Class Diagram** and
 **Sequence Diagram** open, and it ships as `plantuml`. Set it to `canvas` if you
 would rather they landed there; **Open in Canvas** ignores it either way.
@@ -221,19 +212,19 @@ Spheres are types, sized by member count and coloured by kind. Lines are
 relationships. The moving dots are call flow, running from caller to callee.
 Drag to orbit, scroll to zoom, click a sphere to open it.
 
-The dots are the part that needs a warning label, and the label stays on screen
-the whole time the view is open: they are **static call sites, not observed
-execution**. Every APM dashboard on earth uses a moving particle to mean "traffic
-is flowing through here right now", and this extension has never run your
-program. An edge's weight counts lines of source. A call in a loop counts once. A
-call on a branch that never runs counts the same as one on the hot path.
+The dots are **static call sites, not observed execution**, and a label saying so
+stays on screen the whole time the view is open. A moving particle normally means
+"traffic is flowing through here right now", as on an APM dashboard, and this
+extension has never run your program. An edge's weight counts lines of source, so
+a call in a loop counts once and a call on a branch that never runs counts the
+same as one on the hot path.
 
-The legend lists line styles for association and dependency as well. Those are
-kinds the renderer knows how to draw, waiting for a harvest phase that can
-produce them; nothing in the picture is one today.
+The legend lists line styles for association and dependency as well. The renderer
+knows how to draw those kinds, but no harvest phase produces them yet, so nothing
+in the picture is one today.
 
-Experimental means narrower on purpose: no live update, no export, no diagram
-session. Re-running the command is the refresh.
+Experimental means narrower: no live update, no export, no diagram session.
+Re-running the command is the refresh.
 
 ## Diagrams that keep up
 
@@ -246,8 +237,7 @@ A status bar item shows which of four states the diagram is in (`live`, `stale`,
 `refreshing`, `pinned`), and clicking it refreshes. Set `lsp-uml.refreshOnSave`
 to `false` if you'd rather diagrams went stale on save and waited to be told.
 **LSP UML: Pin / Unpin Diagram** freezes one diagram whatever that setting says,
-which is what you want when you're holding a before and after side by side
-through a refactor.
+for holding a before and after side by side through a refactor.
 
 ## Export
 
@@ -257,22 +247,22 @@ nodes and all), PNG at `lsp-uml.export.pngScale`, or PlantUML source. Saving the
 `.puml` has its own command as well, and it proposes the file next to the code it
 came from.
 
-Whatever the harvest could not see travels with the export. The partial-data note
-is inside the PlantUML, and the canvas draws its caveat block into the SVG. An
-exported diagram should not be mistaken for a complete one.
+The caveats travel with the export. The partial-data note is inside the PlantUML,
+and the canvas draws its caveat block into the SVG. An exported diagram should
+not be mistaken for a complete one.
 
 ## What these diagrams cannot show
 
-This is the section to read before you rely on any of it. None of it is a bug to
-report. These are measured behaviours, and every one of them shows up on the
-diagram itself rather than only down here.
+Read this before you rely on any of it. These are measured behaviours rather than
+bugs to report, and every one of them shows up on the diagram itself as well as
+down here.
 
 **There are no association or dependency edges, at all.** Resolving member types
-to boxes is a later harvest phase and it isn't built, so every type honestly
-reports its associations as unresolved. A real harvest produces exactly two kinds
-of edge: inheritance, and implementation. Both renderers can draw associations
-and dependencies, and the 3D legend lists them, because the model has always had
-room for them. Nothing fills that room yet.
+to boxes is a later harvest phase and it isn't built, so every type reports its
+associations as unresolved. A real harvest produces exactly two kinds of edge:
+inheritance, and implementation. Both renderers can draw associations and
+dependencies, and the 3D legend lists them, because the model has always had room
+for them. Nothing fills that room yet.
 
 **Member signatures are labels, not resolved types.** A row reading
 `item : MediaItem` is display text. Nothing has resolved `MediaItem` to a type,
@@ -286,32 +276,32 @@ a request per bare member.
 **A use-case view shows calling modules, and only the calls it can see.** An
 actor is a directory, not a person, and a callable with no caller outside the
 boundary is not drawn even though plenty of them are entry points a framework
-calls. The view counts what it omitted so the gap is a number you can act on.
+calls. The view counts what it omitted, so the gap is a number you can act on.
 Free functions at file scope can never become use cases either, because the
 symbol mapping treats them as members of nothing, so a folder written that way
-gives you an honest empty answer with the reason named.
+gives you an empty answer with the reason named.
 
 **Visibility, `static` and `abstract` are unknown, on every language.** No
 provider command reports modifiers, so the harvest records visibility as unknown
-rather than guessing it from a naming convention, and both renderers draw no
-glyph rather than a wrong one. If you are looking at a UML tool that shows you
-`+` and `-`, it either has a parser or it is guessing.
+instead of guessing it from a naming convention, and both renderers draw no glyph
+rather than a wrong one. A UML tool that shows you `+` and `-` either has a
+parser or is guessing.
 
 **Inheritance is partial by scope.** There is exactly one route to an edge, which
 is to ask a supertype who implements it. So an edge appears only when the
 *supertype* is inside the scope you harvested, and a subtype the server names
-from outside that scope is dropped rather than drawn as a stub: an endpoint we
-did not harvest has no honest name to put on the diagram. Diagram a subclass on
-its own and you get the class with no arrow, and the diagram says as much. That
-is why every type is stamped as partially harvested, and why the canvas header
+from outside that scope is dropped rather than drawn as a stub, since an endpoint
+we did not harvest has no name to put on the diagram. Diagram a subclass on its
+own and you get the class with no arrow, and the diagram says as much. That is
+why every type is stamped as partially harvested, and why the canvas header
 always reads *N of N*.
 
 **No control flow, so an activity diagram has no branches in it.** There is no
 LSP request that returns a method's `if`s, loops or early returns, and lsp-uml has
 no parser to find them with. So the activity view draws the calls in source order
-and prints the gap in its own legend rather than filling it with a diamond nobody
-has evidence for. Same reason there is no fork/join on fan-out and no loop arrow
-on recursion. If you need the branches, the code is the only place they are.
+and prints the gap in its own legend instead of drawing a diamond nobody has
+evidence for. Same reason there is no fork/join on fan-out and no loop arrow on
+recursion. If you need the branches, the code is the only place they are.
 
 **The 3D view samples.** Call flow is walked from the first 50 callable members
 in scope, one level deep, and at most 150 types are drawn. Both bounds are
@@ -323,8 +313,8 @@ mode where a syntax-only server answers document symbols within a second or two,
 while the real jdtls is still importing the project in the background. Generate a
 diagram in that window and you get every type and no edges. The harvest re-probes
 for a few seconds before it gives up, and if nothing has answered by then it says
-the server may still be indexing instead of pinning the blame on your code.
-Refresh once the import finishes, or set `java.server.launchMode` to `Standard`.
+the server may still be indexing rather than blaming your code. Refresh once the
+import finishes, or set `java.server.launchMode` to `Standard`.
 
 Two smaller ones: a sequence diagram on the canvas cannot be exported (render it
 as PlantUML if you need a file), and there are no component diagrams yet.
@@ -337,9 +327,9 @@ the explanation and your previous one is still on screen.
 
 ## Language support
 
-lsp-uml has no parsers, so this is not a list of languages *we* support. It is a
-list of language *servers* that were measured, against one eleven-type fixture
-domain implemented six times, on VS Code 1.135.0.
+lsp-uml has no parsers, so this lists language *servers* rather than languages.
+Each was measured against one eleven-type fixture domain implemented six times,
+on VS Code 1.135.0.
 
 | Language | Server | Result |
 | --- | --- | --- |
@@ -351,8 +341,8 @@ domain implemented six times, on VS Code 1.135.0.
 | C# | Roslyn | **Pending.** The row and its expectations are written and light up on the first green CI image run. |
 
 Anything else with a `documentSymbol` provider draws something. A language with
-no server at all degrades to an empty but well-formed model, plus a note that
-points at the server. Not an error dialog, and not a stack trace.
+no server at all produces an empty but well-formed model, plus a note that points
+at the server, rather than an error dialog or a stack trace.
 
 ## Requirements
 
@@ -362,7 +352,7 @@ provider, and sequence diagrams want a call hierarchy provider. TypeScript and
 JavaScript work out of the box; everything else needs its usual extension
 installed and warmed up.
 
-That's the whole list. The PlantUML engine ships inside this extension and runs
+Nothing else is needed: the PlantUML engine ships inside this extension and runs
 in the webview.
 
 Bugs and requests are welcome as issues on the project's GitLab repository,
@@ -405,17 +395,16 @@ at most 150 types.
 None of them are mock-ups, and none of them are Storybook fixtures. Every model
 behind them was harvested by a real language server inside a real VS Code, dumped
 to JSON, and rendered through the emitters and the webview bundles this extension
-ships (`npm run capture`, then `npm run shoot`). That pipeline is the reason this
-page could be checked rather than trusted, and writing it found a bug: on a real
-harvest the canvas was throwing, because the model was carrying the language
-server's own range objects and they do not survive the trip into a webview. Fixed
-in 0.3.1.
+ships (`npm run capture`, then `npm run shoot`). Building that pipeline found a
+bug: on a real harvest the canvas was throwing, because the model was carrying
+the language server's own range objects and they do not survive the trip into a
+webview. Fixed in 0.3.1.
 
 All of them are the same test corpus: an eleven-type lending-library domain,
-written once per language and frozen, which is small enough to read on a page and
-public enough to check. The Java figure is that corpus harvested by jdtls in the
-profile the compatibility matrix runs in, because a picture of a second language
-needs that language's server actually running.
+written once per language and frozen, small enough to read on a page. The Java
+figure is that corpus harvested by jdtls in the profile the compatibility matrix
+runs in, because a picture of a second language needs that language's server
+actually running.
 
 What is chosen rather than captured is the *scope*. Every figure is one folder or
 one file harvested whole, or one call walk from one cursor position, and the

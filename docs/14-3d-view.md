@@ -33,12 +33,11 @@ palette the spheres do, so the two cannot drift apart.
 > traffic.
 
 This sentence is on screen the whole time you have the view open, in its own
-panel, with no way to dismiss it. That is deliberate, and it is the single most
-important thing on this page.
+panel, with no way to dismiss it.
 
-A moving particle on a link is the standard idiom of every APM dashboard in
-existence, where it means *requests are flowing through here right now*. This
-extension has never run your program. It asked the language server's
+A moving particle on a link is the standard idiom of an APM dashboard, where it
+means *requests are flowing through here right now*. This extension has never run
+your program. It asked the language server's
 call-hierarchy provider which lines of source call which other lines, exactly as
 the sequence diagram does (`features/generate-sequence-diagram.feature`,
 `decisions/08-sequence-call-model.md`), and the animation encodes **direction and
@@ -58,7 +57,7 @@ draws pulses without saying what they are.
 *(Updated 2026-08-31, boards/project-backlog/31.)* The panel is painted **from
 that field**, by `paintDisclosure` in `webview/three/src/chrome.ts`. It used to
 be interpolated into the host shell from the `STATIC_CALL_DISCLOSURE` constant,
-which quietly defeated the mechanism: the caveat appeared whether or not the
+which defeated the mechanism: the caveat appeared whether or not the
 scene carried one, so the guard could never actually bite. The shell now writes
 the panel empty and the scene fills it.
 
@@ -83,7 +82,7 @@ The layout runs on the extension-host side, not in the webview, so the view
 receives finished coordinates and has no solver, no worker, and no "laying out…"
 phase. That is the opposite of the canvas's elk arrangement
 (`decisions/06`, `decisions/09`), and the reason is testability: determinism can
-be asserted in a unit test here, and only through a browser there.
+be asserted in a unit test here, but only through a browser there.
 
 ## Controls
 
@@ -116,7 +115,7 @@ Two passes, under one cancellable progress notification:
 Both caps are fixed, not settings. Fifty depth-1 walks is roughly fifty
 call-hierarchy round trips on top of a harvest you already pay for; uncapped, a
 folder of forty classes would be six hundred, which on jdtls is minutes. The
-walks are sequential — a language server is one process.
+walks are sequential, because a language server is one process.
 
 **Every cap that bites is written into the caveats panel**, so a sparse picture
 reads as "the walk stopped here" rather than as "this system makes no calls".
@@ -132,23 +131,23 @@ says so.
 - **No live update, no refresh, no pin.** Saving a file does not redraw the view.
   Re-running the command is the refresh. (`decisions/16` defers this rather than
   rejecting it.)
-- **No export.** A WebGL framebuffer is not a vector picture, and "export the 3D
-  view" is not something this card claims.
+- **No export.** A WebGL framebuffer is not a vector picture, and exporting the
+  3D view is out of scope for this card.
 - **No `lsp-uml.defaultRenderer` integration.** That setting picks between two
   peer renderers; an experiment is not a peer, so you name this one explicitly.
 - **Labels can overlap** where two types sit close in screen space. Labels are
-  staggered onto three heights to reduce it, but a label is a billboard and
-  billboards collide. Orbit slightly and they separate.
+  staggered onto three heights to reduce it, but billboarded labels still
+  collide. Orbit slightly and they separate.
 - **Text softens at extreme zoom.** Labels are canvas-texture sprites, drawn at
   2× and no more. They are sprites rather than `CSS2DRenderer` labels because
   `CSS2DRenderer` positions with inline styles, which would force
   `'unsafe-inline'` into this view's CSP.
 - **It needs WebGL.** Where the window cannot create a context, the view says so
-  in the legend rather than showing a black rectangle. The legend is still on
-  screen because it is written into the document before any script runs, and the
-  disclosure is still on screen because `createStage` degrades rather than
-  throwing — the bundle runs, and `draw()` paints the chrome from the scene
-  before it touches the renderer.
+  in the legend rather than showing a black rectangle. The legend survives
+  because it is written into the document before any script runs, and the
+  disclosure survives because `createStage` degrades rather than throwing: the
+  bundle still runs, and `draw()` paints the chrome from the scene before it
+  touches the renderer.
 
 ## How it is built
 
@@ -206,7 +205,7 @@ No `'unsafe-inline'`, no `worker-src`, no `blob:`, no `connect-src`, no remote
 origin, no `wasm-unsafe-eval`. The canvas needs three of those; this view needs
 none of them, because there is no worker to start and nothing in a WebGL scene
 is positioned with an inline style. `src/three/html.test.ts` asserts each
-absence, so acquiring one is a test failure rather than a quiet regression.
+absence, so acquiring one fails a test rather than slipping through.
 
 ### Drawing
 
@@ -234,7 +233,7 @@ calls:
 The mechanics above — instancing, colour-dimming, `NaN` parking, the dot texture,
 the hashed categorical palette — follow the product owner's earlier force-graph
 view (`flying-dice/pseudoscript`, `web-ide/src/lib/components/ForceGraph.svelte`).
-What is deliberately *not* followed is that view's structure: everything
+What is *not* followed is that view's structure: everything
 decidable here is a pure module with unit tests
 (`palette.ts`, `visual.ts`, `sceneGraph.ts`), and GPU resources are disposed from
 one registry per resource type rather than by traversing the scene and guessing.
@@ -251,8 +250,7 @@ one registry per resource type rather than by traversing the scene and guessing.
 | **the real bundle rendering a real picture** | `src/three/threeView.render.test.ts` (`npm run test:render`) |
 | command wiring, both ports driven, the bundle ships, no session | `src/test/integration/threeView.test.ts` (test-electron) |
 
-The render suite is the one that matters most and the one with no substitute. A
-three.js scene has no DOM to assert on — no nodes, no paths, no text — so every
+The render suite has no substitute. A three.js scene has no DOM to assert on — no nodes, no paths, no text — so every
 other test could pass while WebGL threw, the camera pointed at empty space, or
 every material compiled to black. It serves the real bundle over HTTP behind the
 real CSP, stubs `acquireVsCodeApi`, posts a corpus-shaped scene, introspects the
