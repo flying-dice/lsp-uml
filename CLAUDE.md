@@ -15,6 +15,7 @@ A VS Code extension that harvests information from the **active language server*
 - **RepoDoc workflow** (`.claude/skills/repodoc-workflow/SKILL.md`): work is tracked as cards in `boards/project-backlog/`; journal progress in each card's `## Comments` with `path:line` refs; humans pull cards from `backlog` and move `review → done`.
 - **Decision-first:** significant technical choices get a `decisions/NN-slug.md` (status: `Proposed`) *before* implementation. Known open decisions: PlantUML rendering path (jar/server/WASM), canvas auto-layout, IR versioning.
 - **Tech-lead mode:** set the outline in the main session, delegate authoring/implementation to subagents with precise briefs; keep the main context clean.
+- **Copy desk (mandatory):** no Claude agent drafts public-facing prose — README, user guide, listings, release notes, captions all go through `.claude/skills/copy-desk/SKILL.md`: brief the copy processor (google antigravity via `agy`) with intent/audience/tone + a fact sheet, validate the returned copy claim-by-claim, amend via the same channel. See `decisions/19-copy-desk-process.md`.
 
 ## Hard boundaries (enforced in review)
 
