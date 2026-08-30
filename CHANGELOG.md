@@ -4,6 +4,76 @@ All notable changes to this extension are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project
 adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+## [0.3.3] - 2026-08-30
+
+The gallery is now the test corpus, all of it, and one figure is a second
+language. The product owner's rule: a screenshot on the listing page is a claim
+about what the extension does for *your* code, so it has no business being a
+picture of this extension's own source. Two figures were, and a sweep found two
+more nobody had flagged.
+
+### Changed
+
+- **Every screenshot is now harvested from the frozen test corpus.** The
+  self-harvest figure of `src/harvest` is gone, and so is the PlantUML class
+  figure of `src/preview` and the preview-panel figure that rendered the same
+  source. What replaced them: `images/java-canvas.png` (below),
+  `images/class-diagram.png` as the corpus file `domain/media.ts` (three types,
+  two real generalization arrows, at a width a page can show), and
+  `images/preview-panel.png` rendering that same source one zoom step larger, at
+  80%, because the smaller scope buys back the member rows.
+
+- **`images/sequence-canvas.png` is a corpus walk.** It was this extension's own
+  `buildScene3dModel`; it is now `LendingService.checkout`, the same walk the
+  PlantUML sequence figure draws, so the two renderers can be compared on one
+  call graph instead of taken on trust. Seven lifelines, seven messages, a nested
+  activation bar where `Catalog.find` goes on to `Repository.get`, and a header
+  counting the two caveats the walk really has.
+
+- The canvas figures are shot in a taller frame. `fitView` fits the graph to the
+  viewport and a README scales by width, so height alone buys back the zoom that
+  makes a member row readable.
+
+### Added
+
+- **`images/java-canvas.png`: the same eleven-type domain, in Java, through
+  jdtls.** The listing page could say one code path covers many languages but
+  could only show one of them. This is the Java corpus on the interactive canvas,
+  and the member rows make the point on their own: jdtls fills in each symbol's
+  signature itself, so `checkout(Member, String, LocalDate) : Optional<Loan>`
+  comes back in the same `documentSymbol` answer that produced the boxes, where
+  the TypeScript rows have to be fetched from the hover provider one at a time.
+  `Repository<T>` keeps the type parameter jdtls puts in its name.
+
+- `src/test/integration/matrix.test.ts` writes the model it harvested to JSON
+  when `LSP_UML_CAPTURE_DIR` is set. A picture of a second language needs that
+  language's server running, and the matrix profile is the only place one does;
+  this is a side door onto the run that was going to harvest Java anyway, not a
+  second copy of the warm-up machinery. It asserts nothing and does nothing when
+  the variable is unset.
+
+- `src/test/integration/capture.ts` dumps corpus *file* scopes as well as folder
+  ones, because PlantUML cannot be told to wrap a class diagram and a single file
+  is the largest scope that renders at a width a listing page can show.
+
+### Fixed
+
+- **A self-call with a long name no longer draws its label under its own
+  activation bar.** On the canvas sequence view, a message's label sits at the
+  middle of the message — but a self-call has no middle: the loop starts and
+  ends on one stem, so "the middle" is the stem, which is exactly where the
+  activation bar is. Anything wider than the loop therefore reached back behind
+  an opaque bar and came out clipped: `participantAlias()` read as
+  `ipantAlias()`. Self-call labels are now parked in a slot beside the loop, and
+  the column gap is widened to hold that slot, so the label clears the bar
+  without landing on the next lifeline instead. Two things that had to be sized
+  properly for it: the badges a label carries (`«external»`, `«recursive»`,
+  `＋ expand`) are counted into the slot, and a self-call on the *last* column,
+  which has no gap to widen, now counts into the diagram's own width instead of
+  hanging off the edge of it.
+
 ## [0.3.2] - 2026-08-30
 
 A readability pass over the storefront gallery, and one figure the gallery was

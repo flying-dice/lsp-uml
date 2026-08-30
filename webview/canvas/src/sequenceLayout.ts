@@ -74,6 +74,17 @@ export const ROW_HEIGHT = 44;
 export const SELF_ROW_EXTRA = 30;
 /** How far a self-message loop reaches to the right of its own stem. */
 export const SELF_LOOP_WIDTH = 54;
+/**
+ * Clear air between a self-message's loop and the label naming it.
+ *
+ * A self-message's label cannot be centred on the message the way every other
+ * one is: "the middle" of a loop is the stem it started from, which is exactly
+ * where the activation bar is drawn, so a label longer than twice
+ * {@link SELF_LOOP_WIDTH} ran back under its own bar and was clipped by it
+ * (boards/project-backlog/33). The label is therefore parked *beside* the loop,
+ * and this is the gap it is parked at.
+ */
+export const SELF_LABEL_GAP = 8;
 /** Below the last row, so the stems do not stop dead on the final arrowhead. */
 export const BOTTOM_PADDING = 44;
 
@@ -95,6 +106,14 @@ const CHAR_WIDTH = 6.4;
 const HEADER_CHROME = 30;
 /** Arrowhead plus breathing room either side of a message label. */
 const LABEL_CHROME = 40;
+/**
+ * The badges `MessageEdge.svelte` paints beside a label, measured off the real
+ * component at 9px and rounded up — same rule as everything else here: err
+ * generous, because too much room is ugly and too little overlaps.
+ */
+const EXTERNAL_BADGE = 54;
+const RECURSIVE_BADGE = 58;
+const EXPAND_BUTTON = 60;
 
 export interface SequenceLayout {
   readonly rootNodeId: CallNodeId;
@@ -146,6 +165,30 @@ export function lifelineWidth(participant: CallParticipant): number {
 export function messageWidth(label: string, numbered: boolean): number {
   const prefix = numbered ? 4 : 0;
   return Math.round((label.length + prefix) * CHAR_WIDTH + LABEL_CHROME);
+}
+
+/**
+ * The whole label *box*: the number, the name, and whatever badges the
+ * message's honesty markers make `MessageEdge.svelte` paint beside them.
+ *
+ * {@link messageWidth} sizes the text alone, which is all a label floating over
+ * an arrow between two stems needs. A self-message's label is parked in a fixed
+ * slot beside its loop, so there its box has to be the size of everything that
+ * ends up in it — an `«external»` stub, an `«recursive»` annotation, or a
+ * `＋ expand` button is between fifty and sixty pixels the text estimate knows
+ * nothing about.
+ */
+export function messageLabelWidth(label: {
+  readonly label: string;
+  readonly toExternal: boolean;
+  readonly marker?: string;
+}): number {
+  return (
+    messageWidth(label.label, true) +
+    (label.toExternal ? EXTERNAL_BADGE : 0) +
+    (label.marker === 'recursion' ? RECURSIVE_BADGE : 0) +
+    (label.marker === 'truncated' ? EXPAND_BUTTON : 0)
+  );
 }
 
 /**
@@ -336,15 +379,35 @@ export function buildSequenceLayout(graph: CallGraph): SequenceLayout {
   const { y: rowY, height } = planRows(isSelf);
 
   const widths = participants.map(lifelineWidth);
+
+  // What each row's label box costs. A self-message's is the *whole* box,
+  // badges included, because it is parked in a slot of its own; every other
+  // label floats over its arrow, where a badge can overhang harmlessly.
+  const labelWidths = calls.map((call, row) => {
+    const target = nodesById.get(call.to);
+    const label = labelOf(nodesById, call.to);
+    return isSelf[row] === true
+      ? messageLabelWidth({
+          label,
+          toExternal: target?.isExternal ?? false,
+          ...(call.marker === undefined ? {} : { marker: call.marker }),
+        })
+      : messageWidth(label, true);
+  });
+
   const requirements = calls.map((call, row) => {
     const from = columnOf.get(lifelineOf(call.from) as ParticipantId) ?? 0;
     const to = columnOf.get(lifelineOf(call.to) as ParticipantId) ?? 0;
-    const label = labelOf(nodesById, call.to);
-    const needed = messageWidth(label, true);
+    const needed = labelWidths[row] ?? 0;
     return isSelf[row] === true
-      ? // A self-message loops out to the right; it needs that room in the gap
-        // beside its own column (or, on the last column, in the diagram width).
-        { from, to: Math.min(from + 1, participants.length - 1), width: SELF_LOOP_WIDTH + needed }
+      ? // A self-message loops out to the right and its label is parked beyond
+        // the loop: the whole run needs room in the gap beside its own column
+        // (or, on the last column, in the diagram width — see `width` below).
+        {
+          from,
+          to: Math.min(from + 1, participants.length - 1),
+          width: SELF_LOOP_WIDTH + SELF_LABEL_GAP + needed,
+        }
       : { from, to, width: needed };
   });
   const { x, centerX, total } = planColumns(widths, requirements);
@@ -360,6 +423,7 @@ export function buildSequenceLayout(graph: CallGraph): SequenceLayout {
     const direction: MessageDirection =
       isSelf[row] === true ? 'self' : toColumn > fromColumn ? 'right' : 'left';
     const y = rowY[row] ?? 0;
+    const labelWidth = labelWidths[row] ?? 0;
 
     return {
       id: messageId(call, row),
@@ -379,6 +443,14 @@ export function buildSequenceLayout(graph: CallGraph): SequenceLayout {
       toExternal: target?.isExternal ?? false,
       y,
       returnY: direction === 'self' ? y + SELF_ROW_EXTRA : y,
+      labelWidth,
+      labelDx:
+        direction === 'self'
+          ? // Past the loop, so the box's left edge lands clear of the stem and
+            // therefore clear of the activation bars drawn on it.
+            SELF_LOOP_WIDTH + SELF_LABEL_GAP + labelWidth / 2
+          : // The midpoint of the two stems, which is where it has always been.
+            ((centerX[toColumn] ?? 0) - (centerX[fromColumn] ?? 0)) / 2,
     };
   });
 
@@ -459,13 +531,24 @@ export function buildSequenceLayout(graph: CallGraph): SequenceLayout {
   const nodes = toFlowNodes(lifelines);
   const edges = toFlowEdges(messages, graph.meta.maxDepth);
 
+  // A self-message on the *last* column has no gap to widen — `planColumns`
+  // only ever moves columns apart — so its loop and its label hang off the
+  // right of the last box. The diagram is that much wider than its columns.
+  const width = messages.reduce((widest, message) => {
+    if (message.direction !== 'self') {
+      return widest;
+    }
+    const stem = centerX[columnOf.get(message.fromLifelineId) ?? 0] ?? 0;
+    return Math.max(widest, Math.round(stem + message.labelDx + message.labelWidth / 2));
+  }, total);
+
   return {
     rootNodeId: graph.root,
     lifelines,
     messages,
     nodes,
     edges,
-    width: total,
+    width,
     height,
     summary: {
       participants: participants.length,

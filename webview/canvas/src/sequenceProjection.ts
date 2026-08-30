@@ -51,6 +51,9 @@ export interface MessageEdgeData extends Record<string, unknown> {
   readonly toExternal: boolean;
   readonly depth: number;
   readonly maxDepth: number;
+  /** Where the label box goes, relative to the source stem — see `SequenceMessage`. */
+  readonly labelDx: number;
+  readonly labelWidth: number;
 }
 
 export interface SequenceFlowNode {
@@ -134,6 +137,8 @@ export function toFlowEdges(
       toExternal: message.toExternal,
       depth: message.depth,
       maxDepth,
+      labelDx: message.labelDx,
+      labelWidth: message.labelWidth,
     },
   }));
 }

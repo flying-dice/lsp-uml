@@ -128,6 +128,20 @@ describe('capture: harvesting lsp-uml with lsp-uml', function () {
       describeModel(`corpus/${folder}`, model);
       write(`corpus-${folder.replace(/\//gu, '-')}.json`, model);
     }
+    // File scopes as well as folder ones, because PlantUML lays a class diagram
+    // out in rows and cannot be told to wrap: the seven-type domain folder
+    // renders 2425px wide and a README shows that at about a third scale. A
+    // single file is the smallest real scope a user can pick from the context
+    // menu, and `domain/media.ts` is the one that still carries hierarchy edges
+    // (boards/project-backlog/32).
+    for (const file of ['src/domain/media.ts', 'src/domain/loan.ts']) {
+      const model = await source.harvestScope({
+        kind: 'file',
+        uri: workspaceUri(...file.split('/')).toString(),
+      });
+      describeModel(`corpus/${file}`, model);
+      write(`corpus-${file.replace(/[/.]/gu, '-')}.json`, model);
+    }
   });
 
   it('dumps a 3D scene built by the same two passes the command runs', async () => {

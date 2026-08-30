@@ -27,16 +27,20 @@ import type {
 import { createCallGraph, makeExternalParticipantId, makeParticipantId } from '../../../src/ir';
 import {
   ACTIVATION_NEST_OFFSET,
+  ACTIVATION_WIDTH,
   BOTTOM_PADDING,
   EMPTY_SEQUENCE_LAYOUT,
   FIRST_ROW_OFFSET,
   HEADER_HEIGHT,
   MIN_COLUMN_GAP,
   ROW_HEIGHT,
+  SELF_LABEL_GAP,
+  SELF_LOOP_WIDTH,
   SELF_ROW_EXTRA,
   buildSequenceLayout,
   lifelineWidth,
   messageId,
+  messageLabelWidth,
   messageWidth,
   planActivations,
   planColumns,
@@ -460,6 +464,141 @@ describe('recursion', () => {
     const source = lifeline?.anchors.find((a) => a.id === sourceAnchorId(1));
     const target = lifeline?.anchors.find((a) => a.id === targetAnchorId(1));
     expect(source?.y).toBeLessThan(target?.y ?? 0);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Where a self-message's label goes (boards/project-backlog/33)
+// ---------------------------------------------------------------------------
+
+/**
+ * The bug this block exists for: a self-message has no midpoint. "The middle of
+ * the message" is the stem it left from, which is where the activation bar is,
+ * so a long label centred there ran back *under* its own bar and was clipped by
+ * it — caught on the `emitSequenceDiagram` walk while composing card 32's
+ * gallery, and rejected from it.
+ *
+ * The label is therefore parked past the loop, and the two things that has to
+ * be true of are asserted here in geometry rather than in pixels: the box
+ * starts clear of the bar, and the column pitch was widened to hold it so it
+ * does not simply run into the next lifeline instead.
+ */
+describe('self-message labels', () => {
+  /** Long enough that half of it is wider than the loop it would centre on. */
+  const LONG_NAME = 'reconcileOutstandingLoansForMember';
+  const LONG = `${SERVICE}.${LONG_NAME}@40:2`;
+  const LONG_ON_CATALOG = `${CATALOG}.${LONG_NAME}@40:2`;
+
+  /** `checkout` calls a long-named method on its own lifeline. */
+  const longSelfCall = (marker?: Call['marker']): CallGraph =>
+    checkoutGraph({
+      nodes: [
+        node(CHECKOUT, SERVICE, 'checkout'),
+        node(FIND, CATALOG, 'find'),
+        node(GET, STORE, 'get'),
+        node(LONG, SERVICE, LONG_NAME),
+      ],
+      calls: [
+        call(CHECKOUT, LONG, 1, 0, {
+          callSite: at(SERVICE_URI, 14),
+          ...(marker === undefined ? {} : { marker }),
+        }),
+      ],
+    });
+
+  /** The label box in lifeline coordinates — what the edge component draws. */
+  function labelBox(
+    layout: ReturnType<typeof buildSequenceLayout>,
+    row: number,
+  ): { readonly left: number; readonly right: number } {
+    const message = layout.messages[row] as (typeof layout.messages)[number];
+    const stem =
+      layout.lifelines.find((lifeline) => lifeline.id === message.fromLifelineId)?.centerX ?? 0;
+    const centre = stem + message.labelDx;
+    return { left: centre - message.labelWidth / 2, right: centre + message.labelWidth / 2 };
+  }
+
+  /** The right-hand edge of the widest activation bar on one lifeline. */
+  function activationRight(
+    layout: ReturnType<typeof buildSequenceLayout>,
+    lifelineId: string,
+  ): number {
+    const lifeline = layout.lifelines.find((each) => each.id === lifelineId);
+    const offset = Math.max(0, ...(lifeline?.activations ?? []).map((each) => each.offset));
+    return (lifeline?.centerX ?? 0) + offset + ACTIVATION_WIDTH / 2;
+  }
+
+  it('keeps the label box clear of the activation bar it would otherwise sit on', () => {
+    const layout = buildSequenceLayout(longSelfCall());
+    // The reproduction: centred on the loop, `labelDx` would be SELF_LOOP_WIDTH
+    // and the box would reach back past the stem by more than a hundred pixels.
+    expect((layout.messages[0]?.labelWidth ?? 0) / 2).toBeGreaterThan(SELF_LOOP_WIDTH);
+    expect(labelBox(layout, 0).left).toBeGreaterThanOrEqual(activationRight(layout, SERVICE));
+  });
+
+  it('parks the label past the loop, not on top of it', () => {
+    const layout = buildSequenceLayout(longSelfCall());
+    const stem = layout.lifelines.find((l) => l.id === SERVICE)?.centerX ?? 0;
+    expect(labelBox(layout, 0).left).toBe(stem + SELF_LOOP_WIDTH + SELF_LABEL_GAP);
+  });
+
+  it('widens the gap beside the column so the label is not simply clipped by the next one', () => {
+    // z-order alone would move the label off the bar and onto the next stem.
+    const layout = buildSequenceLayout(longSelfCall());
+    const next = layout.lifelines.find((lifeline) => lifeline.column === 1);
+    expect(labelBox(layout, 0).right).toBeLessThanOrEqual(next?.centerX ?? 0);
+  });
+
+  it('reserves room for the badges the markers add beside the name', () => {
+    // `＋ expand` and `«recursive»` are each about sixty pixels of label that
+    // the text estimate knows nothing about, and on a self-message they are
+    // inside the reserved slot rather than overhanging an arrow.
+    const plain = buildSequenceLayout(longSelfCall()).messages[0]?.labelWidth ?? 0;
+    const truncated = buildSequenceLayout(longSelfCall('truncated')).messages[0]?.labelWidth ?? 0;
+    const recursive = buildSequenceLayout(longSelfCall('recursion')).messages[0]?.labelWidth ?? 0;
+    expect(truncated).toBeGreaterThan(plain);
+    expect(recursive).toBeGreaterThan(plain);
+    expect(messageLabelWidth({ label: 'find', toExternal: true })).toBeGreaterThan(
+      messageLabelWidth({ label: 'find', toExternal: false }),
+    );
+  });
+
+  it('counts a self-call on the last column into the diagram width', () => {
+    // There is no gap to the right of the last column, so `planColumns` cannot
+    // make the room and the loop and label would hang off the edge of the
+    // diagram — which is the other half of "comes out clipped".
+    const layout = buildSequenceLayout(
+      checkoutGraph({
+        participants: [participant(SERVICE, 'LendingService'), participant(CATALOG, 'Catalog')],
+        nodes: [
+          node(CHECKOUT, SERVICE, 'checkout'),
+          node(LONG_ON_CATALOG, CATALOG, LONG_NAME),
+        ],
+        calls: [
+          call(CHECKOUT, LONG_ON_CATALOG, 1, 0),
+          call(LONG_ON_CATALOG, LONG_ON_CATALOG, 2, 1, { marker: 'recursion' }),
+        ],
+      }),
+    );
+    const last = layout.lifelines[layout.lifelines.length - 1];
+    expect(last?.column).toBe(1);
+    expect(layout.width).toBeGreaterThan((last?.x ?? 0) + (last?.width ?? 0));
+    expect(layout.width).toBeGreaterThanOrEqual(labelBox(layout, 1).right);
+  });
+
+  it('leaves every other label on the midpoint of the two stems', () => {
+    // The fix is a self-message fix; nothing else moves.
+    const layout = buildSequenceLayout(checkoutGraph());
+    const centreOf = (id: string): number =>
+      layout.lifelines.find((lifeline) => lifeline.id === id)?.centerX ?? 0;
+    for (const message of layout.messages) {
+      if (message.direction === 'self') {
+        continue;
+      }
+      expect(message.labelDx).toBe(
+        (centreOf(message.toLifelineId) - centreOf(message.fromLifelineId)) / 2,
+      );
+    }
   });
 });
 

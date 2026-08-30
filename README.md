@@ -64,18 +64,27 @@ harvested*, and it will read *all of them* on your code too, until association
 edges exist. That is the honest reading of the completeness data, not a warning
 about your project.
 
-![The canvas showing lsp-uml harvesting one folder of its own source: 41 types with readable member rows, no relationships, and a header reading 41 of 41 types are partially harvested](images/self-harvest.png)
+![The canvas showing the same eleven-type domain written in Java and harvested through jdtls: Java field and return types on every member row, two inheritance arrows and one implementation arrow, and a header reading 11 of 11 types are partially harvested](images/java-canvas.png)
 
-That one is lsp-uml pointed at a folder of its own source, `src/harvest`, which
-is the part that does the harvesting. Forty-one types and not one edge between
-them, because that folder is built out of interfaces and free functions rather
-than a class hierarchy, and the diagram would rather say nothing than invent an
-arrow to look busier.
+That is the same lending-library domain again, written in Java this time and
+harvested through jdtls. Nothing in the extension knows which one it is looking
+at: that picture and the one at the top of this page came out of a single code
+path pointed at two different servers.
 
-You can point it at a whole tree instead. This repository's `src/` answers with
-185 types in one gesture, and it works, and the result is 185 boxes squeezed to
-fit one screen at a zoom where no member row is readable. That is the argument
-for the `＋` button in one picture: a diagram you grew is a diagram you can read.
+The difference worth noticing is in the member rows. jdtls fills in each symbol's
+signature itself, so `checkout(Member, String, LocalDate) : Optional<Loan>` and
+`items Map<String, T> items` arrive in the same answer that produced the boxes.
+tsserver reports an empty signature for every member, so the TypeScript rows at
+the top of this page had to be fetched from the hover provider instead, one
+request per member. Same rows on screen, two quite different routes to them.
+`Repository<T>` keeps its type parameter because that is the name jdtls gives the
+class, and the harvest has no parser to tidy a name with.
+
+You can point either one at a whole tree instead of a folder. It works, and a
+tree of a couple of hundred types comes back as a couple of hundred boxes
+squeezed to fit one screen, at a zoom where no member row is readable. That is
+the argument for the `＋` button in one sentence: a diagram you grew is a diagram
+you can read.
 
 Sequence diagrams work on the canvas too, and there they are clickable: a message
 takes you to the call site, and `＋` on a call the walk stopped at harvests
@@ -101,34 +110,38 @@ Message order is source order. There are no conditionals and no loops in there,
 because static call data doesn't have any, and every sequence diagram carries a
 note saying so. It's a map of what can call what, not a trace.
 
-![The canvas sequence view of buildScene3dModel: three lifelines, twelve numbered messages, activation bars, and a dashed twelfth message carrying a plus expand button](images/sequence-canvas.png)
+![The canvas sequence view of LendingService.checkout: seven lifelines, seven numbered messages in source order, and a nested activation bar where the call into Catalog.find goes on to Repository.get](images/sequence-canvas.png)
 
 Set `lsp-uml.defaultRenderer` to `canvas` and the walk lands there instead, as a
-live diagram rather than a picture. That one is a different callable: this
-extension's own `buildScene3dModel`, at the shipped defaults. Three lifelines,
-twelve messages in source order, activation bars showing who holds the floor, and
-one message drawn
-dashed because depth 3 is where the walk stopped. The `＋ expand` beside that one
-picks the walk back up from that call and redraws in place, so the rest of the
-diagram and your scroll position both stay put. The header says the same thing in
-words: *1 call was not followed*.
+live diagram rather than a picture. That is the same walk as the diagram above,
+drawn by the other renderer: the same seven lifelines and the same seven messages
+in source order, with activation bars showing who holds the floor while
+`Catalog.find` goes on to `Repository.get`. Click a message to land on the call
+site.
+
+Nothing in this walk was cut short, and the header counts what it does have:
+seven participants, seven messages, depth 3, and two caveats. Those two are the
+standing note about static call order and the four calls into code outside the
+workspace it left out. Where a walk *is* cut short, that message is drawn dashed
+and carries a `＋ expand` that picks the walk back up from that call and redraws
+in place, so the rest of the diagram and your scroll position both stay put.
 
 ## Rendering to PlantUML
 
-![A PlantUML class diagram of lsp-uml's own src/preview folder: four types with full signatures, one realization arrow, and a partial-data note](images/class-diagram.png)
+![A PlantUML class diagram of one corpus file, domain/media.ts: three types with full signatures, two generalization arrows, and a partial-data note](images/class-diagram.png)
 
 **LSP UML: Class Diagram** renders the same harvest as PlantUML instead, which is
 what you want when the diagram is going into a document or a review. That one is
-`src/preview`, the four types behind the panel in the next picture, with the
-realization arrow the harvest actually found and the note it always carries about
-what it could not see. Diagrams render offline: `@plantuml/core` is bundled into
+a single file of the corpus, `domain/media.ts`, with the two generalization
+arrows the harvest actually found and the note it always carries about what it
+could not see. Diagrams render offline: `@plantuml/core` is bundled into
 the extension and runs inside the webview under a strict CSP, so there is no jar
 to install, no server to point at, and nothing leaves your machine at any point.
 
-![The PlantUML preview panel with the source pane open beside the rendered diagram, the toolbar reading 64 percent with buttons to hide the source and copy the PlantUML](images/preview-panel.png)
+![The PlantUML preview panel with the source pane open beside the rendered diagram, the toolbar reading 80 percent with buttons to hide the source and copy the PlantUML](images/preview-panel.png)
 
 The panel has zoom controls, a source pane and a copy button, and the shot above
-has the source open beside the render at 64% so both fit. One panel gets reused,
+has the source open beside the render at 80% so both fit. One panel gets reused,
 so re-running a command redraws in place rather than burying you in tabs.
 `lsp-uml.defaultRenderer` decides which of the two targets **Class Diagram** and
 **Sequence Diagram** open, and it ships as `plantuml`. Set it to `canvas` if you
@@ -315,12 +328,18 @@ harvest the canvas was throwing, because the model was carrying the language
 server's own range objects and they do not survive the trip into a webview. Fixed
 in 0.3.1.
 
-What is chosen rather than captured is the *scope*. Every figure is one folder
-harvested whole, or one call walk from one cursor position, and the scope was
-picked so that the picture is readable at the width this page is read at. Nothing
-is cropped, retouched or rearranged, and no diagram was made tidier by leaving
-something out of it: what the server answered for that scope is what is on
-screen, arrows and gaps and caveat badges included.
+All of them are the same test corpus: an eleven-type lending-library domain,
+written once per language and frozen, which is small enough to read on a page and
+public enough to check. The Java figure is that corpus harvested by jdtls in the
+profile the compatibility matrix runs in, because a picture of a second language
+needs that language's server actually running.
+
+What is chosen rather than captured is the *scope*. Every figure is one folder or
+one file harvested whole, or one call walk from one cursor position, and the
+scope was picked so that the picture is readable at the width this page is read
+at. Nothing is cropped, retouched or rearranged, and no diagram was made tidier
+by leaving something out of it: what the server answered for that scope is what
+is on screen, arrows and gaps and caveat badges included.
 
 ## Development
 

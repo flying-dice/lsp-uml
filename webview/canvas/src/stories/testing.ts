@@ -159,6 +159,36 @@ export function activationBars(root: HTMLElement): readonly HTMLElement[] {
   return [...root.querySelectorAll<HTMLElement>('.seq-activation')];
 }
 
+/** The painted box of every message label, in viewport pixels. */
+export function messageLabelBoxes(root: HTMLElement): readonly DOMRect[] {
+  return [...root.querySelectorAll<HTMLElement>('.seq-message-label [data-message]')].map((each) =>
+    each.getBoundingClientRect(),
+  );
+}
+
+/**
+ * Every (label, activation bar) pair that actually overlaps on screen.
+ *
+ * The assertion card 33 exists for. A label drawn under a bar is not visible in
+ * `textContent` and not visible in a DOM query — the bar is opaque and the
+ * label is simply behind it — so the only honest check is the rectangles, read
+ * off the real layout after svelte-flow has drawn it.
+ */
+export function labelsOverlappingActivations(root: HTMLElement): readonly string[] {
+  const bars = activationBars(root).map((bar) => bar.getBoundingClientRect());
+  const clashes: string[] = [];
+  for (const label of root.querySelectorAll<HTMLElement>('.seq-message-label [data-message]')) {
+    const box = label.getBoundingClientRect();
+    const hit = bars.some(
+      (bar) => bar.left < box.right && bar.right > box.left && bar.top < box.bottom && bar.bottom > box.top,
+    );
+    if (hit) {
+      clashes.push((label.textContent ?? '').replace(/\s+/g, ' ').trim());
+    }
+  }
+  return clashes;
+}
+
 /**
  * `CSS.escape` is available in every browser Storybook runs in, but not in the
  * jsdom-less type surface svelte-check reads, and entity ids contain `/`, `:`

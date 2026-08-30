@@ -30,6 +30,8 @@
  */
 
 import * as assert from 'node:assert/strict';
+import * as fs from 'node:fs';
+import * as path from 'node:path';
 
 import * as vscode from 'vscode';
 
@@ -350,6 +352,35 @@ async function dumpRawSymbols(language: MatrixLanguage, uri: vscode.Uri): Promis
   }
 }
 
+/**
+ * `LSP_UML_CAPTURE_DIR=… npm run test:matrix` — write the harvested model to
+ * JSON, next to the dumps `src/test/integration/capture.ts` writes.
+ *
+ * The gallery rule is that a screenshot's model comes from a real server, and
+ * `capture.ts` covers the two workspaces a plain host can serve (this repository
+ * and `corpus/typescript`, both answered by tsserver). A picture of a *second*
+ * language needs that language's server, and the only place one runs is here:
+ * the matrix profile already installs `redhat.java`, already forces
+ * `java.server.launchMode: Standard`, and already waits out jdtls's Maven
+ * import. So the second-language figure is taken from the run that was going to
+ * harvest Java anyway, rather than from a second copy of that machinery.
+ *
+ * Asserts nothing and changes nothing when the variable is unset, in the spirit
+ * of `LSP_UML_MATRIX_DUMP` above: the matrix's job is still the contract, and
+ * this is a side door for `scripts/shoot.mjs`
+ * (`LSP_UML_MATRIX_LANG=java LSP_UML_CAPTURE_DIR=.vscode-test/capture npm run test:matrix`).
+ */
+function writeCaptureDump(language: MatrixLanguage, model: UmlModel): void {
+  const outDir = process.env.LSP_UML_CAPTURE_DIR ?? '';
+  if (outDir === '') {
+    return;
+  }
+  fs.mkdirSync(outDir, { recursive: true });
+  const file = path.join(outDir, `matrix-${language.id}.json`);
+  fs.writeFileSync(file, `${JSON.stringify(model, undefined, 1)}\n`, 'utf8');
+  console.log(`[matrix] wrote ${file}`);
+}
+
 async function prepare(language: MatrixLanguage): Promise<PreparedLanguage> {
   if (language.extensionId !== undefined) {
     const extension = vscode.extensions.getExtension(language.extensionId);
@@ -392,6 +423,8 @@ async function prepare(language: MatrixLanguage): Promise<PreparedLanguage> {
       await dumpRawSymbols(language, vscode.Uri.parse(target));
     }
   }
+
+  writeCaptureDump(language, model);
 
   const capabilities = await probeHierarchy(language, model);
   return { model, capabilities };

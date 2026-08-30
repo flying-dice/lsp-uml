@@ -14,6 +14,7 @@
  * | `Truncated*`  | stopped at the depth limit; every stop is clickable      |
  * | `Expanded*`   | after one `expandCall` — the merge, redrawn              |
  * | `Recursive*`  | a self-message, drawn once and annotated                 |
+ * | `LongSelfCall*` | self-messages whose labels must clear their own bars    |
  * | `External*`   | `includeExternal` on: a badged, unexpandable participant |
  * | `Empty*`      | a leaf callable that really does call nothing            |
  *
@@ -34,16 +35,20 @@ import {
   EXPANDED_GRAPH,
   EXTERNAL_GRAPH,
   FIND,
+  LONG_SELF_CALL_GRAPH,
   RECURSIVE_GRAPH,
   SERVICE_URI,
   TRUNCATED_GRAPH,
   at,
 } from './sequenceFixtures';
 import {
+  activationBars,
   caveats,
   expandAffordances,
+  labelsOverlappingActivations,
   lifelines,
   messageByNumber,
+  messageLabelBoxes,
   messageLabels,
 } from './testing';
 
@@ -205,6 +210,55 @@ export const Recursive: Story = {
 export const RecursiveLight: Story = {
   args: { graph: RECURSIVE_GRAPH, colorMode: 'light' },
   parameters: { vscodeTheme: 'light' },
+};
+
+/**
+ * Long self-call labels, pinned (boards/project-backlog/33).
+ *
+ * A self-message has no midpoint to hang its label on: the middle of a loop is
+ * the stem it left from, which is where the activation bar is drawn. Centring
+ * the label there put `reconcileOutstandingLoans()` *behind* an opaque bar, and
+ * the clipping is invisible to every assertion this file otherwise makes —
+ * `textContent` still reads the whole name. So this one measures, and it
+ * measures all three self-messages at once: a bare one, one carrying
+ * `«recursive»`, and one carrying `＋ expand`, because the badges are the part
+ * the width estimate used to miss.
+ */
+export const LongSelfCallLabels: Story = {
+  args: { graph: LONG_SELF_CALL_GRAPH, height: 620 },
+  parameters: { vscodeTheme: 'dark' },
+  play: async ({ canvasElement }) => {
+    await waitFor(async () => {
+      await expect(messageLabels(canvasElement)).toHaveLength(4);
+    });
+    await waitFor(async () => {
+      await expect(activationBars(canvasElement).length).toBeGreaterThan(0);
+    });
+    // Every label is painted somewhere with a width, and none of them lands on
+    // a bar. An empty list here is the whole fix.
+    await waitFor(async () => {
+      await expect(
+        messageLabelBoxes(canvasElement).every((box) => box.width > 0),
+      ).toBe(true);
+      await expect(labelsOverlappingActivations(canvasElement)).toEqual([]);
+    });
+    await expect(canvasElement.textContent).toContain('reconcileOutstandingLoans()');
+    await expect(canvasElement.textContent).toContain('«recursive»');
+    await expect(expandAffordances(canvasElement)).toHaveLength(1);
+  },
+};
+
+export const LongSelfCallLabelsLight: Story = {
+  args: { graph: LONG_SELF_CALL_GRAPH, colorMode: 'light', height: 620 },
+  parameters: { vscodeTheme: 'light' },
+  play: async ({ canvasElement }) => {
+    await waitFor(async () => {
+      await expect(messageLabels(canvasElement)).toHaveLength(4);
+    });
+    await waitFor(async () => {
+      await expect(labelsOverlappingActivations(canvasElement)).toEqual([]);
+    });
+  },
 };
 
 /** `includeExternal` on: `Date` is kept, badged, and cannot be expanded. */

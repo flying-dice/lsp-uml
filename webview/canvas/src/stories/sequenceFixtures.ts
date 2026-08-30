@@ -105,6 +105,13 @@ export const CREATE_LOAN = callable(LOAN, 'create', LOAN_URI, 18);
 export const DUE_DATE = callable(LOAN, 'dueDate', LOAN_URI, 27);
 export const NOTIFY = callable(NOTIFIER, 'notify', NOTIFIER_URI, 8);
 export const SET_DATE = callable(DATE, 'setDate', 'file:///lib/lib.es5.d.ts', 900, true);
+/**
+ * Two long names on `Loan` — the shape that broke card 33: half of
+ * `«recursive» reconcileOutstandingLoans()` is far wider than the loop it used
+ * to be centred on, so the label ran back under its own activation bar.
+ */
+export const RECONCILE = callable(LOAN, 'reconcileOutstandingLoans', LOAN_URI, 31);
+export const RECALCULATE = callable(LOAN, 'recalculateAccruedFines', LOAN_URI, 44);
 
 export const NODES: readonly CallNode[] = [
   CHECKOUT,
@@ -212,6 +219,22 @@ export const RECURSIVE_GRAPH: CallGraph = graph([
   message(CREATE_LOAN, DUE_DATE, 2, 1, at(LOAN_URI, 21)),
   message(DUE_DATE, DUE_DATE, 3, 2, at(LOAN_URI, 29), 'recursion'),
 ]);
+
+/**
+ * The same recursion with a *long* name, and a truncated self-call above it —
+ * the case that clipped its own label under its activation bar
+ * (boards/project-backlog/33). Both self-messages carry a badge as well as a
+ * name, because the badge is the part the width estimate used to miss.
+ */
+export const LONG_SELF_CALL_GRAPH: CallGraph = graph(
+  [
+    message(CHECKOUT, CREATE_LOAN, 1, 0, at(SERVICE_URI, 17)),
+    message(CREATE_LOAN, RECONCILE, 2, 1, at(LOAN_URI, 21)),
+    message(RECONCILE, RECONCILE, 3, 2, at(LOAN_URI, 33), 'recursion'),
+    message(RECONCILE, RECALCULATE, 3, 3, at(LOAN_URI, 36), 'truncated'),
+  ],
+  { nodes: [...NODES, RECONCILE, RECALCULATE], maxDepth: 3 },
+);
 
 /**
  * With `lsp-uml.sequence.includeExternal` on: `Date.setDate` is kept, badged

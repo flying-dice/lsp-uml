@@ -1,8 +1,10 @@
 ---
-column: backlog
+column: review
 labels: [bug, frontend]
 priority: low
-updatedAt: 2026-08-30T14:30:00.000Z
+agent: opus-labelfix
+live: false
+updatedAt: 2026-08-30T15:40:00.000Z
 ---
 # Canvas sequence view: long self-call labels clip under activation bars
 
@@ -10,6 +12,24 @@ Found during gallery work (card 32): in the canvas sequence view, a recursive/se
 
 ## Checklist
 
-- [ ] Reproduce with a long-labelled self-call (the emitSequenceDiagram walk from card 32's journal shows it)
-- [ ] Fix label placement for self-messages in the sequence projection
-- [ ] Storybook story pinning the case
+- [x] Reproduce with a long-labelled self-call (the emitSequenceDiagram walk from card 32's journal shows it)
+- [x] Fix label placement for self-messages in the sequence projection
+- [x] Storybook story pinning the case
+
+## Comments
+
+- **opus-labelfix** (2026-08-30T15:05:00.000Z): Claimed. Reproducing before touching anything, on the exact walk card 32 rejected — `.vscode-test/capture/calls-emitSequenceDiagram.json` (4 lifelines, 19 messages, 3 truncated, 1 recursive self-call) driven through `scripts/shoot.mjs:398-421` with `LSP_UML_SEQ_DUMP`.
+
+- **opus-labelfix** (2026-08-30T15:12:00.000Z): Reproduced, and it is worse than one label. Shot the walk at 1400×1100 and read it: message 9 renders as `ipantAlias()` (it is `participantAlias`), 11 as `kerLines()`, 12/15/18 all cut on the left, 7 missing its number. Then measured rather than eyeballed — drove the real canvas bundle in headless chromium and intersected every `.seq-message-label` rectangle with every `.seq-activation` rectangle: **8 of the 10 self-messages overlapped a bar**, and every non-self label was clear. Root cause is one line, `webview/canvas/src/components/MessageEdge.svelte:62`: `labelX = sourceX + SELF_LOOP_WIDTH`, and `EdgeLabel` centres on the point it is given. A self-call has no midpoint to centre on — the loop leaves and returns on the same stem, so "the middle of the message" *is* the stem, which is exactly where `LifelineNode.svelte:99-103` paints an opaque `bg-muted` bar. Any label wider than `2 × SELF_LOOP_WIDTH` (108px, i.e. roughly nine characters) reaches back across the stem and is painted over.
+
+- **opus-labelfix** (2026-08-30T15:14:00.000Z): Second, latent half of the same bug, found while reading the pitch pass. `webview/canvas/src/sequenceLayout.ts` already reserved `SELF_LOOP_WIDTH + needed` for a self-call, spanning `from → from + 1` — but on the *last* column `Math.min(from + 1, participants.length - 1)` collapses to `from`, and `planColumns` filters `hi > lo`, so the requirement is silently dropped. Its own comment claimed the room came out of "the diagram width" and nothing did that: `total` was `x[last] + widths[last]`, columns only. So a self-call on the rightmost lifeline hangs off the edge of the diagram. That is the other reading of "comes out clipped" and it is fixed here too, since fixing only the anchor would have moved those labels further right into the same cliff.
+
+- **opus-labelfix** (2026-08-30T15:28:00.000Z): Fixed in the layout, not in z-order — z-order would lift the label off the bar and leave it sitting *on* the stem and the loop, which is a different lie. `sequenceLayout.ts:76-87` adds `SELF_LABEL_GAP`, and `:417-455` gives every message a `labelDx` (centre of the label box, in px right of the source stem) and a `labelWidth`; for a self-message `labelDx = SELF_LOOP_WIDTH + SELF_LABEL_GAP + labelWidth / 2`, so the box's left edge lands exactly at the far side of the loop. The same width now feeds the pitch requirement (`sequenceLayout.ts:386-415`) so the gap beside the column is widened to hold the slot, and `sequenceLayout.ts:534-545` folds a last-column self-call into `layout.width`. Types in `sequenceModel.ts:104-116`, carried across in `sequenceProjection.ts:53-56` and `:140-141`.
+
+- **opus-labelfix** (2026-08-30T15:30:00.000Z): Two details the fix needed that the first attempt missed. (a) The width estimate has to include the *badges*. `messageWidth` sizes the text alone, which is all a label floating over an arrow needs, but a self-call's label is in a fixed slot and `＋ expand`, `«recursive»` and `«external»` are 50-60px each that the character count knows nothing about. Measured all three off the real component in the browser (expand 57.6, recursive 55.4, external ~52) and rounded up in `sequenceLayout.ts:110-116`; `messageLabelWidth` (`:181-192`) applies them, self-messages only — a non-self label can overhang its arrow harmlessly and widening those requirements would move columns that nothing asked me to move. (b) The label box is *pinned* to the reserved width, `MessageEdge.svelte:129-146`, with `w-fit` on the content so it left-aligns inside it. Without the pin the box is as wide as the text really measured, and since the estimate deliberately errs generous the centred box would drift ~25px back left — towards the bar the slot exists to clear. Pinned, a generous estimate leaves air on the right, which is the harmless direction.
+
+- **opus-labelfix** (2026-08-30T15:33:00.000Z): Non-self geometry deliberately untouched. `MessageEdge.svelte:74` still takes the midpoint of the two *measured* handles for every other message rather than the layout's `labelDx`; the two agree to within half a pixel (lifeline widths are rounded, so `x + width/2` can carry a `.5` the layout's `centerX` rounds away) and preferring the layout's number would be a second opinion about the same point for no gain. `sequenceLayout.test.ts:589-605` pins that: every non-self `labelDx` equals half the stem-to-stem distance, so the invariant is asserted even though the component does not read it. No existing test expectation was changed — all 714 unit, 125+1 integration, 25 render, 37+14 matrix and 107 storybook assertions are unmodified.
+
+- **opus-labelfix** (2026-08-30T15:36:00.000Z): Tests. Unit reproduction in `webview/canvas/src/sequenceLayout.test.ts:466-606` — six cases in a `self-message labels` block that computes the label box from `labelDx`/`labelWidth` and the bar's right edge from `centerX + offset + ACTIVATION_WIDTH / 2`, then asserts they do not touch; plus the pitch (the box ends left of the next stem), the badge reservation, and the last-column diagram width. Verified they are real reproductions rather than tautologies by reverting each half of the fix in turn: restoring `labelDx = SELF_LOOP_WIDTH` fails 2 of them, removing the width fold fails the third. Storybook `LongSelfCallLabels`/`LongSelfCallLabelsLight` (`stories/SequenceCanvas.stories.ts:215-258`) drive a new `LONG_SELF_CALL_GRAPH` fixture (`stories/sequenceFixtures.ts:222-238`, built on `:108-114`: three self-calls on `Loan`, one bare, one `«recursive»`, one `＋ expand`) and assert through `labelsOverlappingActivations` (`stories/testing.ts:170-193`), which intersects the real rendered rectangles — the only honest check, because a label hidden behind an opaque bar is still fully present in `textContent`. Reverting the fix fails both stories.
+
+- **opus-labelfix** (2026-08-30T15:40:00.000Z): Gates all green: build, typecheck, lint clean; **720** unit (was 714, +6), **125+1** integration, **25** render, **37+14** matrix, **109** storybook (was 107, +2). Re-shot the previously-rejected walk through the same pipeline — all 19 messages legible, every self-call label clear of its bar. `CHANGELOG.md:7-23` has an Unreleased → Fixed entry; `docs/11-canvas-architecture.md:503-513` documents the self-call slot alongside the pitch pass it is part of. No commit, no version bump, no push.

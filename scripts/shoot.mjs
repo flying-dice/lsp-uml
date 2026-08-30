@@ -46,7 +46,7 @@ const MEDIA = path.join(ROOT, 'out', 'media');
 const WIDTH = 1400;
 
 /**
- * `LSP_UML_SHOTS=self-harvest,sequence-canvas` renders only those files. The
+ * `LSP_UML_SHOTS=java-canvas,sequence-canvas` renders only those files. The
  * PlantUML engine takes the best part of a minute to boot, so re-shooting one
  * canvas picture while composing it should not pay for the whole gallery.
  */
@@ -270,37 +270,49 @@ async function main() {
   const variables = await darkThemeVariables();
 
   const corpusModel = await dump('corpus-src.json');
+  const canvasHeight = Number(process.env.LSP_UML_CANVAS_HEIGHT ?? 1180);
   /**
    * The PlantUML class figure is a *smaller* scope than the canvas one, because
    * PlantUML lays a class diagram out in rows and cannot be told to wrap: the
    * eleven-type corpus renders 3097px wide and the seven-type domain folder
-   * 2425px, and both downscale into a listing page as grey. Four types with a
-   * real edge between them is the biggest scope that still renders at a width a
-   * README can show at something near 1:1.
+   * 2425px, and both downscale into a listing page as grey. A single corpus
+   * *file* is the biggest scope that still renders at a width a README can show
+   * at something near 1:1, and `domain/media.ts` is the one that carries real
+   * hierarchy edges: three types, two generalizations.
    */
-  const classModel = await dump(process.env.LSP_UML_CLASS_DUMP ?? 'model-src-preview.json');
-  const classTitle = process.env.LSP_UML_CLASS_TITLE ?? 'src/preview';
+  const classModel = await dump(
+    process.env.LSP_UML_CLASS_DUMP ?? 'corpus-src-domain-media-ts.json',
+  );
+  const classTitle = process.env.LSP_UML_CLASS_TITLE ?? 'domain/media.ts';
   /**
-   * The self-harvest figure is a *folder*, not the whole tree. `model-src.json`
-   * is 185 real types and the canvas fits them into the viewport at zoom 0.2,
-   * where a member row is four pixels tall: true, and unreadable, which is not a
-   * screenshot. `src/harvest` is the same extension, the same server and the
-   * same code path at a size a reader can actually read.
+   * The second-language figure: the **Java** corpus, harvested by jdtls.
+   *
+   * Its dump does not come from `capture.ts` like every other one here, because
+   * a plain test host has no Java server. It comes from the matrix profile,
+   * which installs `redhat.java`, forces `java.server.launchMode: Standard` and
+   * waits out the Maven import already — `src/test/integration/matrix.test.ts`
+   * writes `matrix-java.json` when `LSP_UML_CAPTURE_DIR` is set. Same
+   * `VscodeSymbolSource`, same folder scope, a different server answering.
    */
-  const selfModel = await dump(process.env.LSP_UML_SELF_DUMP ?? 'model-src-harvest.json');
-  const selfHeight = Number(process.env.LSP_UML_SELF_HEIGHT ?? 1400);
+  const javaModel = await dump(process.env.LSP_UML_JAVA_DUMP ?? 'matrix-java.json');
+  const javaHeight = Number(process.env.LSP_UML_JAVA_HEIGHT ?? 1180);
   const checkout = await dump('corpus-calls-checkout.json');
-  /** The canvas sequence figure: a real self-harvest walk at the shipped defaults. */
-  const canvasCalls = await dump(process.env.LSP_UML_SEQ_DUMP ?? 'calls-buildScene3dModel.json');
   /**
-   * Narrower than the gallery's 1400 on purpose. A three-lifeline diagram is
-   * about 340px of drawing, and `fitView` caps at zoom 1.1, so a 1400px frame
-   * would be three quarters empty background. Shrinking the frame instead of
-   * blowing up the diagram keeps the pixels honest: this is the canvas at the
-   * zoom it actually uses.
+   * The canvas sequence figure: the same corpus walk the PlantUML sequence
+   * figure draws, so the two renderers can be compared on one call graph
+   * instead of the reader having to take it on trust that they agree.
    */
-  const seqWidth = Number(process.env.LSP_UML_SEQ_WIDTH ?? 900);
-  const seqHeight = Number(process.env.LSP_UML_SEQ_HEIGHT ?? 800);
+  const canvasCalls = await dump(process.env.LSP_UML_SEQ_DUMP ?? 'corpus-calls-checkout.json');
+  /**
+   * Narrower than the gallery's 1400 on purpose. The checkout walk is about
+   * 800px of drawing, and `fitView` caps at zoom 1.1, so a bigger frame would
+   * only add empty background. Shrinking the frame instead of blowing up the
+   * diagram keeps the pixels honest: this is the canvas at the zoom it actually
+   * uses, and 1000 is the narrowest frame that still fits the header's caveat
+   * sentence in full.
+   */
+  const seqWidth = Number(process.env.LSP_UML_SEQ_WIDTH ?? 1000);
+  const seqHeight = Number(process.env.LSP_UML_SEQ_HEIGHT ?? 520);
   const scene = await dump('corpus-scene.json');
 
   const classSource = production.emitClassDiagram(classModel, { title: classTitle });
@@ -348,7 +360,7 @@ async function main() {
   await context.addInitScript(hostShim(variables));
 
   try {
-    // --- PlantUML: a real corpus harvest, and a real self-harvest ------------
+    // --- PlantUML: two views of the same corpus -----------------------------
     if (wanted('class-diagram.png') || wanted('sequence-diagram.png')) {
       const uml = await plantumlPage(context, origin);
       if (wanted('class-diagram.png')) {
@@ -363,6 +375,10 @@ async function main() {
     // --- The canvas, on the corpus harvest -----------------------------------
     if (wanted('canvas.png')) {
       const canvas = await context.newPage();
+      // Taller than the 900 default frame for the same reason the Java figure
+      // is: `fitView` fits the graph to the viewport, so the apparent text size
+      // in a README (which scales by width) is bought back by height alone.
+      await canvas.setViewportSize({ width: WIDTH, height: canvasHeight });
       await canvas.goto(`${origin}/page/canvas`);
       await canvas.evaluate(
         ([model, theme]) => {
@@ -376,21 +392,21 @@ async function main() {
       await canvas.close();
     }
 
-    // --- The canvas, on one folder of lsp-uml's own src -----------------------
-    if (wanted('self-harvest.png')) {
-      const self = await context.newPage();
-      await self.setViewportSize({ width: WIDTH, height: selfHeight });
-      await self.goto(`${origin}/page/canvas`);
-      await self.evaluate(
+    // --- The canvas, on the Java corpus harvested by jdtls --------------------
+    if (wanted('java-canvas.png')) {
+      const java = await context.newPage();
+      await java.setViewportSize({ width: WIDTH, height: javaHeight });
+      await java.goto(`${origin}/page/canvas`);
+      await java.evaluate(
         ([model, theme]) => {
           window.postMessage(theme, '*');
           window.postMessage(model, '*');
         },
-        [production.modelMessage(selfModel, 1), production.themeMessage('dark')],
+        [production.modelMessage(javaModel, 1), production.themeMessage('dark')],
       );
-      await canvasSettled(self, Math.min(selfModel.entities.length, 100));
-      await shot(self, 'self-harvest.png');
-      await self.close();
+      await canvasSettled(java, javaModel.entities.length);
+      await shot(java, 'java-canvas.png');
+      await java.close();
     }
 
     // --- The canvas, on a real sequence walk ----------------------------------
@@ -425,11 +441,15 @@ async function main() {
       await preview.goto(`${origin}/page/preview`);
       await preview.waitForSelector('#diagram svg', { timeout: 120_000 });
       await preview.click('#toggle-source');
-      // Two clicks of the zoom-out button: at 100% the diagram is wider than the
+      // Clicks of the zoom-out button: at 100% the diagram is wider than the
       // half-pane the source view leaves it, and a clipped diagram in a figure
-      // about a panel reads as a broken panel.
-      await preview.click('#zoom-out');
-      await preview.click('#zoom-out');
+      // about a panel reads as a broken panel. How many is a readability
+      // trade-off against the member rows, so it is measured per scope rather
+      // than fixed.
+      const zooms = Number(process.env.LSP_UML_PREVIEW_ZOOMS ?? 1);
+      for (let click = 0; click < zooms; click += 1) {
+        await preview.click('#zoom-out');
+      }
       await wait(500);
       await shot(preview, 'preview-panel.png');
       await preview.close();

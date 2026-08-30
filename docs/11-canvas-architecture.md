@@ -500,6 +500,18 @@ long-range message can never squeeze a short one (gaps only grow, and a shorter
 distance is monotone in a longer one's fix). A multi-gap requirement is spread
 evenly rather than dumped on the first gap.
 
+A **self-call** is the one message with no midpoint to put its label on: the
+loop leaves and returns on the same stem, so "the middle of the message" is the
+stem — and the stem is where the activation bar is drawn. Its label is therefore
+parked in a slot beside the loop (`SELF_LOOP_WIDTH + SELF_LABEL_GAP` right of
+the stem), and that whole run — loop, gap, label box, badges included — is what
+the row contributes to the pitch of the gap beside its own column. On the *last*
+column there is no gap to widen, so it counts into the diagram width instead.
+`SequenceMessage.labelDx`/`labelWidth` carry the answer to `MessageEdge.svelte`,
+which pins the label box to the reserved width: `EdgeLabel` centres on the point
+it is given, so a box narrower than the reservation would drift back left,
+towards the bar (boards/project-backlog/33).
+
 Consequences: no worker, no `laying out…` phase, no grid fallback, no async at
 all. A `callGraph` message becomes a finished picture in the same tick it is
 reduced.

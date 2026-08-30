@@ -59,7 +59,19 @@
       : `M ${sourceX} ${sourceY} L ${targetX} ${targetY}`,
   );
 
-  const labelX = $derived(isSelf ? sourceX + SELF_LOOP_WIDTH : (sourceX + targetX) / 2);
+  /**
+   * A self-message has no midpoint to sit on. The middle of a loop is the stem
+   * it left from, which is exactly where the activation bar is drawn, so
+   * centring the label there buried it under the bar and clipped it
+   * (boards/project-backlog/33). `sequenceLayout.ts` parks it past the loop
+   * instead and widens the column gap to hold it, and `data.labelDx` is that
+   * answer — this component still decides nothing.
+   *
+   * Every other label keeps the midpoint of the two *measured* handles. The
+   * layout agrees with that to within half a pixel, and preferring its number
+   * would only introduce a second opinion about the same point.
+   */
+  const labelX = $derived(isSelf ? sourceX + data.labelDx : (sourceX + targetX) / 2);
   const labelY = $derived(isSelf ? (sourceY + targetY) / 2 : sourceY - 11);
 
   /** Where clicking the message takes you: the call site, else the declaration. */
@@ -114,9 +126,24 @@
   style={truncated ? 'stroke-dasharray: 7 4;' : ''}
 />
 
-<EdgeLabel x={labelX} y={labelY} class="seq-message-label">
+<!--
+  A self-message's box is pinned to the width the layout reserved for it, and
+  the content inside is `w-fit` and therefore left-aligned in it. `EdgeLabel`
+  centres on `x`: without the pin, the box would be as wide as the text really
+  measured, and since the estimate deliberately errs generous, the label would
+  drift *left* of the slot — back towards the activation bar the slot exists to
+  clear. Left-aligning in a reserved box makes a wide estimate leave air on the
+  right, which is the harmless direction.
+-->
+<EdgeLabel
+  x={labelX}
+  y={labelY}
+  width={isSelf ? data.labelWidth : undefined}
+  class="seq-message-label"
+>
   <span
     class="pointer-events-auto flex items-center gap-1 whitespace-nowrap rounded-[var(--radius-vscode)] bg-background/85 px-1 text-[11px] leading-tight"
+    class:w-fit={isSelf}
     data-message={id}
     data-marker={data.marker ?? ''}
   >

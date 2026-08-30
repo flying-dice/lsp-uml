@@ -100,6 +100,20 @@ export interface SequenceMessage {
   readonly y: number;
   /** For a self-message, where the loop comes back; equal to `y` otherwise. */
   readonly returnY: number;
+  /**
+   * The box the label is drawn in, badges included. Reserved by the layout, so
+   * an estimate that came out wide leaves air rather than moving the label.
+   */
+  readonly labelWidth: number;
+  /**
+   * Centre of that box, in pixels right of the *source* stem.
+   *
+   * Relative rather than absolute because the edge component only ever knows
+   * where svelte-flow put the handles, and a delta survives that translation
+   * whatever the viewport is doing. For a self-message it clears the loop; for
+   * every other message it is the midpoint between the two stems.
+   */
+  readonly labelDx: number;
 }
 
 export interface SequenceSummary {
