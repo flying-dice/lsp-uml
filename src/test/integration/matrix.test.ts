@@ -144,7 +144,7 @@ async function awaitServer(language: MatrixLanguage): Promise<string | undefined
     );
   }
 
-  console.log(`[matrix] ${language.label}: server ready in ${waited}ms (${outcome.attempts} attempt(s))`);
+  console.log(`[matrix] ${language.label}: server ready in ${waited}ms`);
   const names = outcome.value.map((symbol) => symbol.name);
   if (!names.some((name) => name === language.probeSymbol)) {
     return `server answered but did not report ${language.probeSymbol}; got ${JSON.stringify(names)}`;
@@ -190,7 +190,7 @@ async function awaitHierarchy(language: MatrixLanguage): Promise<boolean> {
 
   console.log(
     `[matrix] ${language.label}: implementations of ${language.probeSymbol} — ` +
-      `${outcome.value.length} hit(s) after ${waited}ms (${outcome.attempts} attempt(s))`,
+      `${outcome.value.length} hit(s) after ${waited}ms`,
   );
   return !outcome.degraded;
 }

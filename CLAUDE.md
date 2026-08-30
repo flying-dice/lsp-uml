@@ -21,7 +21,8 @@ A VS Code extension that harvests information from the **active language server*
 1. Renderers consume **only the UML IR** — never raw LSP data.
 2. Only the harvest layer (`src/harvest/`, planned) touches VS Code provider commands.
 3. The webview talks to the extension host **only** through the typed message bridge.
+4. **`src/app/` is the use-case layer** — one module per user gesture, owning the *sequence* of a gesture and nothing else. It may import `vscode` (progress, notifications, the active editor, settings — all UX), the driven-side **ports** and the IR from `src/ir/`, the delivery panels (`src/preview/`, `src/canvas/`, `src/three/`) through their barrels, and the renderers' **emitters** (`src/render`'s `emitClassDiagram` / `emitSequenceDiagram`). It must **not** import `src/harvest/` concretes — a use case states the contract (`src/ir/ports.ts`) and the composition root decides which adapter satisfies it — nor reach past `src/render`'s barrel into an emitter's internals, nor import anything from `webview/`, which is a different bundle on the other side of the bridge. It constructs no adapters: `src/extension.ts` does that and injects them.
 
-Boundaries 1 and 2 are now enforced by lint (`npm run lint`) — see the rule-by-rule note at the top of `eslint.config.mjs` for exactly what the checks catch and what they cannot.
+Boundaries 1, 2 and the no-harvest-concretes half of 4 are now enforced by lint (`npm run lint`) — see the rule-by-rule note at the top of `eslint.config.mjs` for exactly what the checks catch and what they cannot.
 
 See `.claude/skills/ddd-hexagonal/SKILL.md` for the full ports-and-adapters mapping, and the other skills in `.claude/skills/` for review/commit discipline.

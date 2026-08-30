@@ -22,4 +22,4 @@ export {
   requestExportMessage,
 } from './protocol';
 export { BOOT_ELEMENT_ID, escapeHtml, renderPreviewHtml } from './html';
-export { createPlantumlPreview } from './plantumlPreview';
+export { PREVIEW_VIEW_TYPE, createPlantumlPreview } from './plantumlPreview';

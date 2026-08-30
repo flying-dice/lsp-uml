@@ -38,7 +38,7 @@ import { Color, Fog } from 'three';
 import type { Scene3dModel } from '../../../src/ir';
 import type { ThreeThemeKind } from '../../../src/threeBridge/protocol';
 import { createThreeBridge, type VsCodeApi } from './bridge';
-import { paintCounts, paintLegend, paintNotes, showWebglFailure } from './chrome';
+import { paintCounts, paintDisclosure, paintLegend, paintNotes, showWebglFailure } from './chrome';
 import { paletteFor, parseCssColor, type ThreePalette } from './palette';
 import { createPicker } from './picking';
 import { createRenderLoop } from './renderLoop';
@@ -93,6 +93,11 @@ restoreCamera();
 // ---------------------------------------------------------------------------
 
 function draw(next: Scene3dModel): void {
+  // First, and before anything that can touch the renderer: the disclosure is
+  // the one thing that must be on screen even on a machine with no WebGL
+  // (decisions/16), and it comes off the scene rather than out of a constant —
+  // see `paintDisclosure`.
+  paintDisclosure(next);
   built?.dispose();
   if (built !== undefined) {
     scene.remove(built.root);

@@ -15,4 +15,4 @@ export type {
   CanvasSubscription,
 } from './types';
 export { escapeHtml, renderCanvasHtml } from './html';
-export { createCanvasPanel } from './canvasPanel';
+export { CANVAS_VIEW_TYPE, createCanvasPanel } from './canvasPanel';

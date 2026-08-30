@@ -19,6 +19,17 @@ import tseslint from 'typescript-eslint';
  *      not import from src/harvest/**.
  *      Matches relative and aliased specifiers containing a `harvest` segment.
  *      A renderer that needs harvest data needs a richer IR instead.
+ *   2b. src/app/** may not import from src/harvest/** either (CLAUDE.md
+ *      boundary 4, added by card 31). `src/app/` is the use-case layer: it
+ *      *states* the driven-side contracts (`src/ir/ports.ts`) and the
+ *      composition root chooses which adapter satisfies them. A use case that
+ *      names `VscodeSymbolSource` — or even the harvest barrel — has stopped
+ *      being a use case and become a second composition root. Same syntactic
+ *      shape as rule 2, and the same limit: a dynamic require slips through.
+ *      Note this is one *half* of boundary 4; the rest of it (no reaching past
+ *      src/render's barrel, no importing webview/) is review-enforced, because
+ *      a deep import into src/render is legitimate from src/render itself and
+ *      the rule cannot tell the two apart without a per-file allow-list.
  *   3. Only src/harvest/** may execute VS Code *provider* commands.
  *      Approximated by flagging any `…executeCommand(…)` call that has a
  *      `'vscode.execute…' | 'vscode.prepare…' | 'vscode.provide…'` string
@@ -43,6 +54,28 @@ const noHarvestImport = {
       group: ['**/harvest', '**/harvest/**', '../harvest', '../harvest/*', '../../harvest/*'],
       message:
         'Boundary: renderers and the webview consume the UML IR only — never harvest output. Extend src/ir/ instead.',
+    },
+  ],
+};
+
+/*
+ * Rule 2b: the use-case layer may not name a harvest concrete.
+ *
+ * Same patterns as {@link noHarvestImport}, different message, because the
+ * reason is different: a renderer must not see harvest *output*, whereas
+ * `src/app/` must not see the harvest *adapter*. What it depends on is
+ * `src/ir/ports.ts`, which the harvest package implements and the composition
+ * root wires up — dependency inversion, and the whole reason the ports moved out
+ * of `src/harvest/` in card 31's first wave.
+ */
+const noHarvestFromApp = {
+  patterns: [
+    {
+      group: ['**/harvest', '**/harvest/**', '../harvest', '../harvest/*', '../../harvest/*'],
+      message:
+        'Boundary: src/app/** is the use-case layer — depend on the ports (src/ir/ports.ts, ' +
+        're-exported from src/ir), never on the harvest adapter. The composition root ' +
+        '(src/extension.ts) is the only place that names a concrete SymbolSource.',
     },
   ],
 };
@@ -186,6 +219,18 @@ export default tseslint.config(
     ],
     rules: {
       'no-restricted-imports': ['error', noProviderGateway],
+    },
+  },
+  {
+    // Rule 2b: the use-case layer. After the 3b block on purpose — flat config
+    // replaces `no-restricted-imports` rather than merging it, so this block
+    // has to restate the gateway patterns alongside its own.
+    files: ['src/app/**/*.ts'],
+    rules: {
+      'no-restricted-imports': [
+        'error',
+        { patterns: [...noProviderGateway.patterns, ...noHarvestFromApp.patterns] },
+      ],
     },
   },
   {

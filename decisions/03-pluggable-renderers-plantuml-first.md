@@ -26,6 +26,18 @@ The rich interactive canvas is the second renderer, behind the same interface.
 - PlantUML text is immediately useful, but rendering it to an image requires a rendering path: a local PlantUML jar (needs Java), a PlantUML server (network/privacy implications), or a WASM build (bundle size, maturity). **This sub-choice is deliberately left open and flagged as a follow-up decision record.** Until it is made, the PlantUML renderer's guaranteed output is text.
 - Two renderers over one IR keeps feature parity honest: anything the canvas can show, PlantUML can at least approximate, and gaps show up as IR gaps rather than renderer divergence.
 
+## Amendment — 2026-08-31: the port was retired, the decision held
+
+*(boards/project-backlog/31, the wave-2 clean-code sprint. Appended, not a rewrite: what follows is what happened to this decision in practice, not a change of mind about it.)*
+
+The `Renderer<TOptions>`/`RenderArtifact` interface described above was built (`src/render/types.ts`, `src/render/plantuml/renderer.ts`) and then never used. Both renderers shipped, exactly as this decision predicted — the PlantUML emitter first, the svelte-flow canvas second, and later a third view in three.js (decisions/16) — and **not one call site went through the port**. Every consumer imports the emitter it wants: `src/app/classDiagramCommand.ts` and `src/app/exportCommand.ts` call `emitClassDiagram`, `src/app/sequenceDiagramCommand.ts` calls `emitSequenceDiagram`, and the canvas and 3D commands post the IR itself across a typed bridge. `plantumlRenderer` had zero production importers and one test.
+
+The reason is structural, and visible in hindsight in this decision's own wording — "text, image, **or webview**". Those are not one return type. A renderer that hands back `{ kind: 'text', content }` and a renderer that *is* a live webview panel holding user-dragged node positions have no useful common interface: the second one's "output" never leaves the webview, which is why `lsp-uml.exportDiagram` has to ask it for a picture over the bridge (docs/02, "Export is a webview round trip"). What the two do share is their **input** — the IR — and that contract is decisions/02's, not this one's. It is doing all the work this decision wanted done; the port was a second, weaker statement of it.
+
+So: the port is deleted, and what replaces it is what was already there — **direct emitters plus per-view delivery**. `src/render/` exports `emitClassDiagram`/`emitSequenceDiagram` and nothing else; a new text renderer (card 19's Mermaid emitter) is a new function beside them, and a new interactive one is a new bundle behind a bridge of its own. `PLANTUML_MIME_TYPE` went with it: export picks its extension in `src/app/exportNaming.ts`, never from a media type.
+
+**What still stands, unchanged:** PlantUML first, for the reasons above; renderers consume the IR and nothing else (still enforced by `eslint.config.mjs`); and the parity argument in the consequences below — which was always about one IR, not about one interface.
+
 ## See also
 
 - [Research: Prior Art](../docs/03-research-prior-art.md) — survey confirming PlantUML-first for time-to-value ("ride, don't build, the rendering stack") and interactivity as the moat.

@@ -19,7 +19,7 @@ import * as assert from 'node:assert/strict';
 
 import * as vscode from 'vscode';
 
-import type { LspUmlApi } from '../../extension';
+import type { LspUmlApi, LspUmlTestApi } from '../../extension';
 
 const EXTENSION_ID = 'jonathanturnock.lsp-uml';
 const COMMAND = 'lsp-uml.open3dView';
@@ -46,14 +46,16 @@ async function waitFor(predicate: () => boolean, what: string): Promise<void> {
 describe('3D system view command, end to end', function () {
   this.timeout(300_000);
 
-  let api: LspUmlApi;
+  let api: LspUmlTestApi;
   let extensionUri: vscode.Uri;
 
   before(async () => {
     const extension = vscode.extensions.getExtension<LspUmlApi>(EXTENSION_ID);
     assert.ok(extension, `extension ${EXTENSION_ID} not found in the host`);
     extensionUri = extension.extensionUri;
-    api = await extension.activate();
+    // Everything a host test can observe lives under `__test` — the extension
+    // itself has no public API (src/extension.ts).
+    api = (await extension.activate()).__test;
     assert.ok(api, 'activate() returned no API — this suite reads lastThreeView from it');
   });
 
@@ -111,7 +113,6 @@ describe('3D system view command, end to end', function () {
     assert.ok(opened, 'the command did not record a scene');
     assert.equal(opened.title, 'media.ts');
     assert.ok(opened.scene.spheres.length > 0, 'harvested no types from media.ts');
-    assert.equal(opened.scene.meta.sceneVersion, '1');
 
     // Every sphere has finished coordinates: the layout runs host-side, so a
     // scene that reached the panel un-laid-out would be a silent black screen.
@@ -129,9 +130,11 @@ describe('3D system view command, end to end', function () {
     // The bounded call pass really ran: it walked at least one root, and no more
     // than the cap. Whether it *found* edges depends on the language server, so
     // the count of flows is deliberately not asserted.
+    // (`rootCap` left the budget in card 31: `rootsSkipped` is the only thing
+    // anything asked it, and the cap itself is a constant in threeViewCommand.)
     const budget = opened.scene.meta.callBudget;
     assert.ok(budget.rootsWalked > 0, 'the call-graph pass walked no roots');
-    assert.ok(budget.rootsWalked <= budget.rootCap, 'the call pass exceeded its root cap');
+    assert.ok(budget.rootsSkipped >= 0, 'the budget did not report what it skipped');
     assert.equal(budget.depth, 1);
 
     // A second invocation reuses the one panel rather than stacking.

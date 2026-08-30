@@ -68,7 +68,7 @@ import type {
   CancellationLike,
   HarvestProgress,
   ResolvedCallable,
-} from './ports';
+} from '../ir/ports';
 import { PROVIDER_COMMANDS, executeProviderList } from './providerCommands';
 import type { RetryOptions } from './retry';
 import { mapWithConcurrency } from './retry';

@@ -31,21 +31,34 @@
  * a count of invocations. {@link Scene3dMeta.staticCallDisclosure} carries the
  * sentence the view must show, on the data rather than in the webview, so a
  * renderer cannot ship without it.
+ *
+ * TODO: clean-code (boards/project-backlog/31, COUPLING 0.5) — this module does
+ * not belong in `src/ir/`. The IR is the language-neutral contract *every*
+ * renderer consumes; a scene is *one* renderer's projection of it, in that
+ * renderer's vocabulary (spheres, radii, world coordinates, hue families) and
+ * with a version number of its own. The intended destination is a render-side
+ * module — `src/render/three/scene3d.ts`, beside `src/render/plantuml/` — with
+ * `src/threeBridge/` importing it from there instead of from the barrel.
+ *
+ * The solver half has already moved out, to `./scene3dLayout.ts`. The projection
+ * half is deferred because the move lands on `src/ir/index.ts`,
+ * `src/threeBridge/protocol.ts`, `src/app/threeViewCommand.ts` and
+ * `webview/three/`'s imports at once, and `webview/three/` currently reaches the
+ * extension source tree only through `../../../src/ir` — so relocating it means
+ * changing the "webviews import `src/ir` and nothing else" rule in CLAUDE.md.
+ * That is a decision record, not a refactor batch.
  */
 
 import type { CallGraph } from './callGraph';
 import type {
   EntityId,
-  HarvestScope,
   RelationshipKind,
   SourceLocation,
   UmlEntity,
   UmlModel,
 } from './model';
-import { IR_VERSION, makeRelationshipKey, parseEntityId } from './model';
-
-/** Bumped when a shape below changes incompatibly. Independent of {@link IR_VERSION}. */
-export const SCENE3D_VERSION = '1';
+import { makeRelationshipKey, parseEntityId } from './model';
+import { ORIGIN, layoutSpheres, round } from './scene3dLayout';
 
 /**
  * The sentence every 3D view must carry, in the same voice the sequence view
@@ -78,21 +91,23 @@ export interface Vec3 {
 /**
  * One entity, as a sphere.
  *
- * `radius` is derived from {@link SceneSphere.memberCount} and is already
- * resolved to world units — the webview scales nothing. `group` is a directory
- * family index used for hue, *not* for position: decision 16 rejects layering by
- * directory because the picture is meant to be about calls and relationships,
- * not about the filesystem.
+ * `radius` is derived from the entity's member count and is already resolved to
+ * world units — the webview scales nothing, and does not see the count itself.
+ *
+ * There was a `group` here too: a directory family index, which decisions/16
+ * promised would become the sphere **hue family**. It never was, and it is
+ * dropped rather than wired — see the dated amendment on decisions/16. There
+ * were also `qualifiedName` and `memberCount`; the webview labels a sphere with
+ * `name` (truncated to 26 characters, `webview/three/src/visual.ts:120`) and
+ * sizes it with `radius`, so both crossed the bridge for nobody.
  */
 export interface SceneSphere {
   readonly id: EntityId;
   /** Display name, e.g. `Book`. */
   readonly name: string;
-  readonly qualifiedName: string;
   readonly kind: UmlEntity['kind'];
   readonly position: Vec3;
   readonly radius: number;
-  readonly memberCount: number;
   /**
    * An endpoint referenced by an edge but never harvested — the same convention
    * the canvas's ghost nodes use (docs/11-canvas-architecture.md, "External
@@ -102,20 +117,24 @@ export interface SceneSphere {
   readonly isGhost: boolean;
   /** Any `completeness` axis below `'full'`. Drawn wireframe. */
   readonly isPartial: boolean;
-  /** Directory family index, assigned in first-appearance order. Hue only. */
-  readonly group: number;
   /** Where to open on a click. Ghosts point at their file's first line. */
   readonly location: SourceLocation;
 }
 
-/** One `UmlRelationship`, as a line. Styling is the webview's, per `kind`. */
+/**
+ * One `UmlRelationship`, as a line. Styling is the webview's, per `kind`.
+ *
+ * No `label`: the 3D view draws lines, not labelled edges — a caption per link
+ * in a scene that orbits would need a billboard sprite per link, which
+ * decisions/16 rejected on legibility grounds. The relationship's label stays on
+ * the `UmlModel`, for the renderers that can show it.
+ */
 export interface SceneLink {
   /** {@link makeRelationshipKey} — stable, and unique per drawn line. */
   readonly id: string;
   readonly from: EntityId;
   readonly to: EntityId;
   readonly kind: RelationshipKind;
-  readonly label?: string;
 }
 
 /**
@@ -135,24 +154,33 @@ export interface SceneFlow {
   readonly weight: number;
 }
 
-/** What the call-graph pass was allowed to do, so the legend can say it. */
+/**
+ * What the call-graph pass was allowed to do, so the notes can say it.
+ *
+ * No `rootCap`: the cap that *did* bite is already expressed by
+ * `rootsSkipped > 0`, which is the only question the note asks; the cap that did
+ * not bite is a fact about `src/app/threeViewCommand.ts`'s constants rather than
+ * about this scene.
+ */
 export interface CallBudget {
   /** Method/constructor members actually walked. */
   readonly rootsWalked: number;
-  /** The cap that stopped it, whether or not it bit. */
-  readonly rootCap: number;
   /** Levels of outgoing calls per root. 1 = "the calls this method makes". */
   readonly depth: number;
   /** Roots that existed but were not walked because the cap bit. */
   readonly rootsSkipped: number;
 }
 
+/**
+ * There were `sceneVersion`, `irVersion` and `scope` fields here. Nothing read
+ * any of them: version negotiation on this bridge is `THREE_PROTOCOL_VERSION`
+ * (`src/threeBridge/protocol.ts:47`), which `isThreeInbound`/`isThreeOutbound`
+ * really do check, and the scope is already in the panel title. Two unchecked
+ * version strings beside one checked one is worse than none.
+ */
 export interface Scene3dMeta {
-  readonly sceneVersion: string;
-  readonly irVersion: string;
   /** ISO 8601. A snapshot, never a persisted document. */
   readonly generatedAt: string;
-  readonly scope?: HarvestScope;
   readonly callBudget: CallBudget;
   /** Everything the picture cannot show, in sentences. Includes `model.meta.notes`. */
   readonly notes: readonly string[];
@@ -180,7 +208,7 @@ export interface BuildScene3dOptions {
   readonly maxEntities?: number;
 }
 
-const EMPTY_BUDGET: CallBudget = { rootsWalked: 0, rootCap: 0, depth: 0, rootsSkipped: 0 };
+const EMPTY_BUDGET: CallBudget = { rootsWalked: 0, depth: 0, rootsSkipped: 0 };
 
 // ---------------------------------------------------------------------------
 // The builder
@@ -209,18 +237,6 @@ export function buildScene3dModel(
     );
   }
 
-  const groups = new Map<string, number>();
-  const groupOf = (uri: string): number => {
-    const dir = directoryOf(uri);
-    const existing = groups.get(dir);
-    if (existing !== undefined) {
-      return existing;
-    }
-    const next = groups.size;
-    groups.set(dir, next);
-    return next;
-  };
-
   const maxMembers = kept.reduce((most, entity) => Math.max(most, entity.members.length), 0);
 
   const spheres = new Map<EntityId, SceneSphere>();
@@ -228,18 +244,15 @@ export function buildScene3dModel(
     spheres.set(entity.id, {
       id: entity.id,
       name: entity.name,
-      qualifiedName: entity.qualifiedName,
       kind: entity.kind,
-      // Overwritten wholesale once the solver has run; see `withPositions`.
+      // Overwritten wholesale once the solver has run; see `layoutSpheres`.
       position: ORIGIN,
       radius: radiusFor(entity.members.length, maxMembers),
-      memberCount: entity.members.length,
       isGhost: false,
       isPartial:
         entity.completeness.members !== 'full' ||
         entity.completeness.inheritance !== 'full' ||
         entity.completeness.associations !== 'full',
-      group: groupOf(entity.location.uri),
       location: entity.location,
     });
   }
@@ -262,14 +275,11 @@ export function buildScene3dModel(
     spheres.set(id, {
       id,
       name: parsed.qualifiedName.split('.').at(-1) ?? parsed.qualifiedName,
-      qualifiedName: parsed.qualifiedName,
       kind: 'unknown',
       position: ORIGIN,
       radius: GHOST_RADIUS,
-      memberCount: 0,
       isGhost: true,
       isPartial: true,
-      group: groupOf(parsed.uri),
       location: { uri: parsed.uri, range: { start: ZERO, end: ZERO } },
     });
     return true;
@@ -290,13 +300,7 @@ export function buildScene3dModel(
       continue;
     }
     seenLinks.add(id);
-    links.push({
-      id,
-      from: relationship.from,
-      to: relationship.to,
-      kind: relationship.kind,
-      ...(relationship.label === undefined ? {} : { label: relationship.label }),
-    });
+    links.push({ id, from: relationship.from, to: relationship.to, kind: relationship.kind });
   }
 
   const flows = aggregateFlows(options.callGraphs ?? [], ghost);
@@ -322,17 +326,14 @@ export function buildScene3dModel(
     );
   }
 
-  const positioned = withPositions([...spheres.values()], links, flows);
+  const positioned = layoutSpheres([...spheres.values()], links, flows);
 
   return {
     spheres: positioned,
     links,
     flows,
     meta: {
-      sceneVersion: SCENE3D_VERSION,
-      irVersion: model.meta.irVersion ?? IR_VERSION,
       generatedAt: options.generatedAt ?? model.meta.generatedAt,
-      ...(model.meta.scope === undefined ? {} : { scope: model.meta.scope }),
       callBudget: budget,
       notes,
       staticCallDisclosure: STATIC_CALL_DISCLOSURE,
@@ -393,7 +394,7 @@ function aggregateFlows(
       if (from === undefined || to === undefined || from === to) {
         continue;
       }
-      const key = `${from} ${to}`;
+      const key = `${from}\u0000${to}`;
       let seen = sites.get(key);
       if (seen === undefined) {
         seen = new Set<string>();
@@ -442,6 +443,9 @@ const MIN_RADIUS = 1.1;
 const MAX_RADIUS = 3.6;
 const GHOST_RADIUS = 0.7;
 
+/** A ghost has no declaration range of its own; its file's first line is the honest aim. */
+const ZERO = { line: 0, character: 0 } as const;
+
 /**
  * Area-proportional rather than radius-proportional: a `sqrt` keeps a
  * 40-member class from drawing a sphere forty times the volume of a 1-member
@@ -453,255 +457,4 @@ function radiusFor(memberCount: number, maxMembers: number): number {
   }
   const scaled = Math.sqrt(memberCount) / Math.sqrt(maxMembers);
   return round(MIN_RADIUS + (MAX_RADIUS - MIN_RADIUS) * scaled);
-}
-
-function directoryOf(uri: string): string {
-  const at = uri.lastIndexOf('/');
-  return at <= 0 ? uri : uri.slice(0, at);
-}
-
-// ---------------------------------------------------------------------------
-// Layout — seeded spring-electrical, in a bounded sphere
-// ---------------------------------------------------------------------------
-
-const ZERO = { line: 0, character: 0 } as const;
-const ORIGIN: Vec3 = { x: 0, y: 0, z: 0 };
-
-/** Fixed, because a converged-enough picture that is always the same beats a better one that is not. */
-const ITERATIONS = 300;
-const REPULSION = 430;
-const SPRING = 0.035;
-const REST_LENGTH = 17;
-const CENTRING = 0.012;
-const INITIAL_STEP = 3.2;
-/** World radius the finished layout is rescaled into, so camera framing is model-independent. */
-const BOUND = 46;
-
-interface Body {
-  x: number;
-  y: number;
-  z: number;
-}
-
-interface Spring {
-  readonly a: number;
-  readonly b: number;
-  readonly strength: number;
-}
-
-/**
- * Run the solver and stamp the result onto the spheres.
- *
- * Deterministic end to end: the seed is a hash of the entity ids in the order
- * they were collected, initial positions come from that seed, and every loop
- * below is a fixed-length scan in array order. No `Math.random`, no `Date`, no
- * iteration over an object's keys.
- */
-function withPositions(
-  spheres: readonly SceneSphere[],
-  links: readonly SceneLink[],
-  flows: readonly SceneFlow[],
-): SceneSphere[] {
-  const count = spheres.length;
-  if (count === 0) {
-    return [];
-  }
-  if (count === 1) {
-    return [{ ...(spheres[0] as SceneSphere), position: ORIGIN }];
-  }
-
-  const indexOf = new Map<EntityId, number>();
-  spheres.forEach((sphere, index) => indexOf.set(sphere.id, index));
-
-  const random = mulberry32(hashIds(spheres.map((sphere) => sphere.id)));
-  const bodies: Body[] = [];
-  for (let i = 0; i < count; i += 1) {
-    // A Fibonacci-ish spherical shell rather than a cube: starting inside a ball
-    // of roughly the final size means the solver spends its iterations
-    // separating neighbours instead of inflating the whole cloud.
-    const u = random() * 2 - 1;
-    const theta = random() * Math.PI * 2;
-    const r = BOUND * 0.6 * Math.cbrt(0.15 + 0.85 * random());
-    const planar = Math.sqrt(Math.max(0, 1 - u * u));
-    bodies.push({ x: r * planar * Math.cos(theta), y: r * planar * Math.sin(theta), z: r * u });
-  }
-
-  const springs: Spring[] = [];
-  for (const link of links) {
-    const a = indexOf.get(link.from);
-    const b = indexOf.get(link.to);
-    if (a !== undefined && b !== undefined && a !== b) {
-      springs.push({ a, b, strength: 1 });
-    }
-  }
-  for (const flow of flows) {
-    const a = indexOf.get(flow.from);
-    const b = indexOf.get(flow.to);
-    if (a !== undefined && b !== undefined && a !== b) {
-      // Heavier collaborators sit closer, saturating so one hot pair cannot
-      // collapse the rest of the picture onto itself.
-      springs.push({ a, b, strength: 0.6 + 0.5 * Math.min(1, Math.log2(flow.weight + 1) / 4) });
-    }
-  }
-
-  const fx = new Float64Array(count);
-  const fy = new Float64Array(count);
-  const fz = new Float64Array(count);
-
-  for (let iteration = 0; iteration < ITERATIONS; iteration += 1) {
-    fx.fill(0);
-    fy.fill(0);
-    fz.fill(0);
-
-    // Repulsion: every pair. O(n²), and see MAX_ENTITIES for why that is fine.
-    for (let i = 0; i < count; i += 1) {
-      const a = bodies[i] as Body;
-      for (let j = i + 1; j < count; j += 1) {
-        const b = bodies[j] as Body;
-        let dx = a.x - b.x;
-        let dy = a.y - b.y;
-        let dz = a.z - b.z;
-        let d2 = dx * dx + dy * dy + dz * dz;
-        if (d2 < 0.01) {
-          // Coincident bodies have no direction to separate along; nudge them
-          // apart along a fixed, index-derived axis so the result stays
-          // reproducible rather than depending on floating-point noise.
-          dx = 0.1 * (((i + j) % 3) - 1);
-          dy = 0.1 * (((i + j) % 5) - 2);
-          dz = 0.1 * (((i + j) % 7) - 3);
-          d2 = Math.max(0.01, dx * dx + dy * dy + dz * dz);
-        }
-        const d = Math.sqrt(d2);
-        const force = REPULSION / d2;
-        const ux = (dx / d) * force;
-        const uy = (dy / d) * force;
-        const uz = (dz / d) * force;
-        fx[i] = (fx[i] as number) + ux;
-        fy[i] = (fy[i] as number) + uy;
-        fz[i] = (fz[i] as number) + uz;
-        fx[j] = (fx[j] as number) - ux;
-        fy[j] = (fy[j] as number) - uy;
-        fz[j] = (fz[j] as number) - uz;
-      }
-    }
-
-    // Attraction along every drawn edge.
-    for (const spring of springs) {
-      const a = bodies[spring.a] as Body;
-      const b = bodies[spring.b] as Body;
-      const dx = b.x - a.x;
-      const dy = b.y - a.y;
-      const dz = b.z - a.z;
-      const d = Math.sqrt(dx * dx + dy * dy + dz * dz) || 0.0001;
-      const force = SPRING * spring.strength * (d - REST_LENGTH);
-      const ux = (dx / d) * force;
-      const uy = (dy / d) * force;
-      const uz = (dz / d) * force;
-      fx[spring.a] = (fx[spring.a] as number) + ux;
-      fy[spring.a] = (fy[spring.a] as number) + uy;
-      fz[spring.a] = (fz[spring.a] as number) + uz;
-      fx[spring.b] = (fx[spring.b] as number) - ux;
-      fy[spring.b] = (fy[spring.b] as number) - uy;
-      fz[spring.b] = (fz[spring.b] as number) - uz;
-    }
-
-    // A weak pull to the origin keeps disconnected components — which repulsion
-    // alone would fling to infinity — inside the same picture.
-    for (let i = 0; i < count; i += 1) {
-      const body = bodies[i] as Body;
-      fx[i] = (fx[i] as number) - CENTRING * body.x;
-      fy[i] = (fy[i] as number) - CENTRING * body.y;
-      fz[i] = (fz[i] as number) - CENTRING * body.z;
-    }
-
-    const step = INITIAL_STEP * (1 - iteration / ITERATIONS);
-    for (let i = 0; i < count; i += 1) {
-      const body = bodies[i] as Body;
-      const dx = fx[i] as number;
-      const dy = fy[i] as number;
-      const dz = fz[i] as number;
-      const magnitude = Math.sqrt(dx * dx + dy * dy + dz * dz);
-      const scale = magnitude > step ? step / magnitude : 1;
-      body.x += dx * scale;
-      body.y += dy * scale;
-      body.z += dz * scale;
-    }
-  }
-
-  return rescale(spheres, bodies);
-}
-
-/**
- * Centre on the centroid and scale the widest extent to {@link BOUND}, so the
- * webview's camera can frame any scene with one fixed distance. A single scene
- * of two nodes and one of a hundred both arrive filling the same ball.
- */
-function rescale(spheres: readonly SceneSphere[], bodies: readonly Body[]): SceneSphere[] {
-  let cx = 0;
-  let cy = 0;
-  let cz = 0;
-  for (const body of bodies) {
-    cx += body.x;
-    cy += body.y;
-    cz += body.z;
-  }
-  cx /= bodies.length;
-  cy /= bodies.length;
-  cz /= bodies.length;
-
-  let extent = 0;
-  for (const body of bodies) {
-    extent = Math.max(
-      extent,
-      Math.hypot(body.x - cx, body.y - cy, body.z - cz),
-    );
-  }
-  const scale = extent > 0.001 ? BOUND / extent : 1;
-
-  return spheres.map((sphere, index) => {
-    const body = bodies[index] as Body;
-    return {
-      ...sphere,
-      position: {
-        x: round((body.x - cx) * scale),
-        y: round((body.y - cy) * scale),
-        z: round((body.z - cz) * scale),
-      },
-    };
-  });
-}
-
-/** Four decimals: enough for a 46-unit world, and it keeps the JSON small. */
-function round(value: number): number {
-  return Math.round(value * 10_000) / 10_000;
-}
-
-/** FNV-1a over the ids, in collection order. Same model in, same seed out. */
-function hashIds(ids: readonly string[]): number {
-  let hash = 0x811c9dc5;
-  for (const id of ids) {
-    for (let i = 0; i < id.length; i += 1) {
-      hash ^= id.charCodeAt(i);
-      hash = Math.imul(hash, 0x01000193);
-    }
-    hash ^= 0x2f;
-    hash = Math.imul(hash, 0x01000193);
-  }
-  return hash >>> 0;
-}
-
-/**
- * mulberry32 — 32-bit, seedable, and a handful of arithmetic ops. Chosen over
- * `Math.random` for the reason the whole module exists: the same model must
- * produce the same picture (decisions/16).
- */
-function mulberry32(seed: number): () => number {
-  let state = seed >>> 0;
-  return () => {
-    state = (state + 0x6d2b79f5) >>> 0;
-    let t = state;
-    t = Math.imul(t ^ (t >>> 15), t | 1);
-    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
-    return ((t ^ (t >>> 14)) >>> 0) / 4_294_967_296;
-  };
 }

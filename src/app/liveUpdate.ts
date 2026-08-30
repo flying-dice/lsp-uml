@@ -28,7 +28,9 @@
 
 import * as vscode from 'vscode';
 
-import type { DiagramSession, DiagramSessionRegistry } from './diagramSession';
+import { COMMAND_IDS } from './commandIds';
+import type { DiagramSession } from './diagramSession';
+import type { DiagramSessionRegistry } from './diagramSessionRegistry';
 
 const CONFIG_SECTION = 'lsp-uml';
 const REFRESH_ON_SAVE = 'refreshOnSave';
@@ -48,16 +50,16 @@ export interface LiveUpdateDeps {
 }
 
 export interface LiveUpdate {
-  /** The `lsp-uml.refreshDiagram` handler. */
+  /** The {@link COMMAND_IDS.refreshDiagram} handler. */
   refreshDiagram(): Promise<void>;
-  /** The `lsp-uml.togglePinDiagram` handler. */
+  /** The {@link COMMAND_IDS.togglePinDiagram} handler. */
   togglePinDiagram(): Promise<void>;
   dispose(): void;
 }
 
 export function createLiveUpdate(deps: LiveUpdateDeps): LiveUpdate {
   const status = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Right, 100);
-  status.command = 'lsp-uml.refreshDiagram';
+  status.command = COMMAND_IDS.refreshDiagram;
 
   const disposables: vscode.Disposable[] = [
     status,

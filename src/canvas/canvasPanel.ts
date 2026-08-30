@@ -69,7 +69,25 @@ import {
 import { renderCanvasHtml } from './html';
 import type { CanvasPanel, CanvasPanelHandlers, CanvasSubscription } from './types';
 
-const VIEW_TYPE = 'lsp-uml.canvas';
+/**
+ * The webview view type this panel registers under — and the single source of
+ * that string for the extension host (card 31, COUPLING 0.55).
+ *
+ * It is exported because the export use case has to answer "which diagram is
+ * the user actually looking at", and the only way to ask that is to match the
+ * active tab's `TabInputWebview.viewType`. That used to be a private copy of
+ * this literal in `src/app/exportCommand.ts`; a rename here would have left the
+ * copy matching nothing, and the export command would have silently fallen back
+ * to "whichever view is open".
+ *
+ * The one copy that cannot be folded in is `package.json`'s
+ * `activeWebviewPanelId == 'lsp-uml.canvas'` when-clauses (four of them, on the
+ * `editor/title` menu): the manifest is read before any of our code runs.
+ * Renaming this constant means editing those too.
+ */
+export const CANVAS_VIEW_TYPE = 'lsp-uml.canvas';
+
+const VIEW_TYPE = CANVAS_VIEW_TYPE;
 
 /** The Svelte app, built into `out/media/canvas/` by webview/canvas/build.mjs. */
 const MEDIA_ROOT = ['out', 'media', 'canvas'];
@@ -86,11 +104,8 @@ type CanvasPayload =
   | { readonly kind: 'model'; readonly model: UmlModel }
   | { readonly kind: 'callgraph'; readonly graph: CallGraph };
 
-export function createCanvasPanel(
-  context: vscode.ExtensionContext,
-  handlers: CanvasPanelHandlers = {},
-): CanvasPanel {
-  const canvas = new CanvasWebviewPanel(context.extensionUri, handlers);
+export function createCanvasPanel(context: vscode.ExtensionContext): CanvasPanel {
+  const canvas = new CanvasWebviewPanel(context.extensionUri);
   context.subscriptions.push(canvas);
   return canvas;
 }
@@ -115,10 +130,17 @@ class CanvasWebviewPanel implements CanvasPanel, vscode.Disposable {
   /** Export round trips in flight — see {@link CanvasPanel.exportImage}. */
   private readonly exports = createPendingRequests<string>();
 
-  constructor(
-    private readonly extensionUri: vscode.Uri,
-    private readonly handlers: CanvasPanelHandlers,
-  ) {}
+  /**
+   * Set after construction by {@link CanvasPanel.setHandlers} — see the note on
+   * that method for why the composition root binds them late.
+   */
+  private handlers: CanvasPanelHandlers = {};
+
+  constructor(private readonly extensionUri: vscode.Uri) {}
+
+  setHandlers(handlers: CanvasPanelHandlers): void {
+    this.handlers = handlers;
+  }
 
   get isOpen(): boolean {
     return this.panel !== undefined;

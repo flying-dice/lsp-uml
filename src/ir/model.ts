@@ -161,15 +161,23 @@ export interface HarvestScope {
   readonly uri?: string;
 }
 
-/** The phases of decisions/07-phased-harvest-strategy.md that contributed. */
-export type HarvestPhase = 'structure' | 'dependencies' | 'associations';
-
+/**
+ * Provenance carried with a model.
+ *
+ * There was a `phases` field here — the phases of
+ * decisions/07-phased-harvest-strategy.md that contributed — written by the
+ * harvest passes and unioned by {@link mergeModels}. Nothing ever read it:
+ * per-entity `completeness` is what renderers and the UI actually consult, and
+ * it answers the useful question ("how far did we get *on this type*") rather
+ * than the bookkeeping one ("which pass ran"). Dropped in the wave-2 clean-code
+ * sprint (boards/project-backlog/31, KISS 0.35) rather than kept as a field two
+ * writers had to remember to set.
+ */
 export interface UmlModelMeta {
   readonly irVersion: string;
   /** ISO 8601. The model is a snapshot of a workspace, never a persisted doc. */
   readonly generatedAt: string;
   readonly scope?: HarvestScope;
-  readonly phases?: readonly HarvestPhase[];
   /** Human-readable degradation notes, surfaced in the UI. */
   readonly notes?: readonly string[];
 }
@@ -246,18 +254,19 @@ export function createModel(input: CreateModelInput = {}): UmlModel {
   };
 }
 
-export function findEntity(model: UmlModel, id: EntityId): UmlEntity | undefined {
-  return model.entities.find((entity) => entity.id === id);
-}
-
 // ---------------------------------------------------------------------------
 // Merging
 // ---------------------------------------------------------------------------
 
 const COMPLETENESS_RANK: Record<CompletenessLevel, number> = { none: 0, partial: 1, full: 2 };
 
-/** Knowledge only accumulates across harvest passes, so each axis takes the max. */
-export function mergeCompleteness(a: Completeness, b: Completeness): Completeness {
+/**
+ * Knowledge only accumulates across harvest passes, so each axis takes the max.
+ *
+ * Module-private: the only caller is {@link mergeEntities}, which is the one
+ * place two observations of the same entity ever meet.
+ */
+function mergeCompleteness(a: Completeness, b: Completeness): Completeness {
   const best = (x: CompletenessLevel, y: CompletenessLevel): CompletenessLevel =>
     COMPLETENESS_RANK[x] >= COMPLETENESS_RANK[y] ? x : y;
   return {
@@ -329,15 +338,11 @@ export function mergeModels(...models: readonly UmlModel[]): UmlModel {
 }
 
 function mergeMeta(metas: readonly UmlModelMeta[]): UmlModelMeta {
-  const phases = new Set<HarvestPhase>();
   const notes = new Set<string>();
   let generatedAt = '';
   let scope: HarvestScope | undefined;
 
   for (const meta of metas) {
-    for (const phase of meta.phases ?? []) {
-      phases.add(phase);
-    }
     for (const note of meta.notes ?? []) {
       notes.add(note);
     }
@@ -352,7 +357,6 @@ function mergeMeta(metas: readonly UmlModelMeta[]): UmlModelMeta {
     irVersion: IR_VERSION,
     generatedAt: generatedAt === '' ? new Date().toISOString() : generatedAt,
     ...(scope ? { scope } : {}),
-    ...(phases.size > 0 ? { phases: [...phases] } : {}),
     ...(notes.size > 0 ? { notes: [...notes] } : {}),
   };
 }

@@ -2,6 +2,7 @@
  * Shapes shared by the canvas host and its (vscode-free) HTML builder.
  */
 
+import type { CanvasExportFormat } from '../canvasBridge';
 import type { CallGraph, SourceLocation, UmlModel } from '../ir';
 
 export interface CanvasHtmlParams {
@@ -60,6 +61,24 @@ export interface CanvasSubscription {
 
 export interface CanvasPanel {
   /**
+   * Point the panel at the use cases that answer its forwarded requests
+   * (card 31).
+   *
+   * Late-bound on purpose. The panel and the use cases are mutually referential
+   * — the panel forwards `expandEntity`, the use case pushes the enlarged model
+   * back through {@link CanvasPanel.update} — and something has to be
+   * constructed first. Passing the handlers to the panel's factory meant the
+   * composition root handing over closures that read `const`s declared further
+   * down the same function: correct only because a webview message cannot
+   * arrive before `activate` returns, and a `ReferenceError` from the temporal
+   * dead zone the moment that stops being true. An explicit call *after* both
+   * sides exist says the ordering out loud instead of relying on it.
+   *
+   * Until it is called, forwarded requests are dropped — which is the right
+   * behaviour for a panel nobody has claimed yet.
+   */
+  setHandlers(handlers: CanvasPanelHandlers): void;
+  /**
    * Create the panel if needed, reveal it beside the editor, retitle it and
    * draw `model`. Safe to call repeatedly — one panel is reused.
    */
@@ -111,7 +130,7 @@ export interface CanvasPanel {
    * screen". `undefined` when there is nothing to hand back — no panel, a
    * hidden one, no model yet, or a rasterisation that failed. Never rejects.
    */
-  exportImage(format: 'svg' | 'png', scale: number): Promise<string | undefined>;
+  exportImage(format: CanvasExportFormat, scale: number): Promise<string | undefined>;
   /** Close the panel, if any. Registered as a disposable by the factory. */
   dispose(): void;
 }

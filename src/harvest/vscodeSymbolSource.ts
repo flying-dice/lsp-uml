@@ -38,7 +38,7 @@
 
 import * as vscode from 'vscode';
 
-import type { HarvestPhase, HarvestScope, Range, UmlEntity, UmlModel, UmlRelationship } from '../ir';
+import type { HarvestScope, Range, UmlEntity, UmlModel, UmlRelationship } from '../ir';
 import { createModel, mergeModels } from '../ir';
 import type { MappedDocument } from './mapSymbols';
 import { withCompletenessAxis } from './mapSymbols';
@@ -47,7 +47,7 @@ import { HierarchyPass } from './passes/hierarchy';
 import { makeProgressReporter } from './passes/progress';
 import { enrichSignatures } from './passes/signatures';
 import { StructurePass } from './passes/structure';
-import type { CancellationLike, HarvestOptions, SymbolSource } from './ports';
+import type { CancellationLike, HarvestOptions, SymbolSource } from '../ir/ports';
 import type { RetryOptions } from './retry';
 
 const DEFAULT_CONCURRENCY = 4;
@@ -131,7 +131,7 @@ export class VscodeSymbolSource implements SymbolSource {
 
     if (isCancelled(options.cancellation)) {
       notes.push('Harvest cancelled before hierarchy edges were resolved.');
-      return assemble(signatures.entities, [], scope, ['structure'], notes, false);
+      return assemble(signatures.entities, [], scope, notes, false);
     }
 
     const hierarchy = await this.hierarchy.run(
@@ -144,14 +144,7 @@ export class VscodeSymbolSource implements SymbolSource {
     );
     notes.push(...hierarchy.notes);
 
-    return assemble(
-      signatures.entities,
-      hierarchy.relationships,
-      scope,
-      ['structure'],
-      notes,
-      true,
-    );
+    return assemble(signatures.entities, hierarchy.relationships, scope, notes, true);
   }
 }
 
@@ -197,23 +190,20 @@ function foldDocuments(documents: readonly MappedDocument[]): FoldedDocuments {
 }
 
 function emptyModel(scope: HarvestScope, notes: readonly string[]): UmlModel {
-  return createModel({ meta: { scope, phases: ['structure'], notes } });
+  return createModel({ meta: { scope, notes } });
 }
 
 function assemble(
   entities: readonly UmlEntity[],
   relationships: readonly UmlRelationship[],
   scope: HarvestScope,
-  phases: readonly HarvestPhase[],
   notes: readonly string[],
   hierarchyAttempted: boolean,
 ): UmlModel {
   // mergeModels dedupes entities that two passes reported (and, once phases 2
   // and 3 exist, folds their contributions in) — cheaper to route through it
   // than to re-implement deduplication here.
-  const model = mergeModels(
-    createModel({ entities, relationships, meta: { scope, phases, notes } }),
-  );
+  const model = mergeModels(createModel({ entities, relationships, meta: { scope, notes } }));
 
   // 'partial', never 'full': the fallback path finds every subtype whose
   // supertype was in scope and silently misses every supertype that was not.

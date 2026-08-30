@@ -5,10 +5,8 @@ import {
   COMPLETENESS_NONE,
   IR_VERSION,
   createModel,
-  findEntity,
   makeEntityId,
   makeRelationshipKey,
-  mergeCompleteness,
   mergeEntities,
   mergeModels,
   parseEntityId,
@@ -103,11 +101,16 @@ describe('createModel', () => {
   });
 });
 
-describe('mergeCompleteness', () => {
+// `mergeCompleteness` is module-private now (only `mergeEntities` merges two
+// observations of one entity), so its rule — knowledge only accumulates, each
+// axis takes the best level seen — is asserted through its one caller.
+describe('completeness merging', () => {
   it('takes the best level per axis', () => {
-    const a = completeness({ members: 'full', inheritance: 'none' });
-    const b = completeness({ members: 'partial', inheritance: 'partial', associations: 'full' });
-    expect(mergeCompleteness(a, b)).toEqual({
+    const a = entity('Book', { completeness: completeness({ members: 'full', inheritance: 'none' }) });
+    const b = entity('Book', {
+      completeness: completeness({ members: 'partial', inheritance: 'partial', associations: 'full' }),
+    });
+    expect(mergeEntities(a, b).completeness).toEqual({
       members: 'full',
       inheritance: 'partial',
       associations: 'full',
@@ -115,9 +118,11 @@ describe('mergeCompleteness', () => {
   });
 
   it('is commutative', () => {
-    const a = completeness({ members: 'partial' });
-    const b = completeness({ members: 'full', associations: 'partial' });
-    expect(mergeCompleteness(a, b)).toEqual(mergeCompleteness(b, a));
+    const a = entity('Book', { completeness: completeness({ members: 'partial' }) });
+    const b = entity('Book', {
+      completeness: completeness({ members: 'full', associations: 'partial' }),
+    });
+    expect(mergeEntities(a, b).completeness).toEqual(mergeEntities(b, a).completeness);
   });
 });
 
@@ -207,29 +212,23 @@ describe('mergeModels', () => {
       }),
     );
     expect(merged.relationships).toHaveLength(1);
-    expect(findEntity(merged, 'file:///lib/std.ts#Date')).toBeUndefined();
+    expect(merged.entities.map((e) => e.id)).not.toContain('file:///lib/std.ts#Date');
   });
 
-  it('unions phases and notes and reports the newest timestamp', () => {
+  it('unions notes and reports the newest timestamp', () => {
     const merged = mergeModels(
       createModel({
         meta: {
           generatedAt: '2026-08-30T00:00:00.000Z',
-          phases: ['structure'],
           notes: ['no type hierarchy'],
           scope: { kind: 'workspace' },
         },
       }),
       createModel({
-        meta: {
-          generatedAt: '2026-08-30T01:00:00.000Z',
-          phases: ['structure', 'dependencies'],
-          notes: ['no type hierarchy'],
-        },
+        meta: { generatedAt: '2026-08-30T01:00:00.000Z', notes: ['no type hierarchy'] },
       }),
     );
     expect(merged.meta.generatedAt).toBe('2026-08-30T01:00:00.000Z');
-    expect(merged.meta.phases).toEqual(['structure', 'dependencies']);
     expect(merged.meta.notes).toEqual(['no type hierarchy']);
     expect(merged.meta.scope).toEqual({ kind: 'workspace' });
   });
@@ -255,13 +254,5 @@ describe('mergeModels', () => {
     const left = mergeModels(mergeModels(a, b), c);
     const right = mergeModels(a, mergeModels(b, c));
     expect(left.entities).toEqual(right.entities);
-  });
-});
-
-describe('findEntity', () => {
-  it('finds by id and returns undefined otherwise', () => {
-    const model = createModel({ entities: [entity('Book')] });
-    expect(findEntity(model, makeEntityId(URI, 'Book'))?.name).toBe('Book');
-    expect(findEntity(model, makeEntityId(URI, 'Missing'))).toBeUndefined();
   });
 });

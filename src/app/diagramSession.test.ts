@@ -23,15 +23,8 @@ import type {
   Scheduler,
   TimerHandle,
 } from './diagramSession';
-import {
-  CANVAS_SESSION_ID,
-  PREVIEW_SESSION_ID,
-  contributingUrisOfGraph,
-  contributingUrisOfModel,
-  createDiagramSession,
-  createDiagramSessionRegistry,
-  scopeContains,
-} from './diagramSession';
+import { CANVAS_SESSION_ID, PREVIEW_SESSION_ID, createDiagramSession } from './diagramSession';
+import { createDiagramSessionRegistry } from './diagramSessionRegistry';
 import { createCanvasTarget } from './canvasTarget';
 import { createPreviewTarget } from './previewTarget';
 
@@ -200,75 +193,6 @@ afterEach(() => {
 });
 
 // ---------------------------------------------------------------------------
-
-describe('contributing URIs', () => {
-  it('collects entity, member and relationship-endpoint files from a model', () => {
-    const model: UmlModel = createModel({
-      entities: [entity(FILE_A, 'Book')],
-      // The supertype lives in a file the harvest never visited — editing it
-      // still changes the diagram, so it counts as a contributor.
-      relationships: [
-        { from: makeEntityId(FILE_A, 'Book'), to: makeEntityId(FILE_B, 'MediaItem'), kind: 'inheritance' },
-      ],
-    });
-
-    expect([...contributingUrisOfModel(model)].sort()).toEqual([FILE_A, FILE_B].sort());
-  });
-
-  it('ignores malformed entity ids rather than inventing a file', () => {
-    const model = createModel({
-      relationships: [{ from: 'not-an-id', to: makeEntityId(FILE_A, 'Book'), kind: 'association' }],
-    });
-    expect(contributingUrisOfModel(model)).toEqual([FILE_A]);
-  });
-
-  it('collects participants, callables and call sites from a call graph', () => {
-    const graph: CallGraph = createCallGraph({
-      root: 'root',
-      participants: [
-        {
-          id: `${FILE_A}#Catalog`,
-          name: 'Catalog',
-          kind: 'entity',
-          isExternal: false,
-          location: { uri: FILE_A, range: { start: { line: 0, character: 0 }, end: { line: 0, character: 1 } } },
-        },
-        // No location, and outside the workspace: contributes nothing.
-        { id: 'external:Date', name: 'Date', kind: 'external', isExternal: true },
-      ],
-      nodes: [
-        {
-          id: 'root',
-          participantId: `${FILE_A}#Catalog`,
-          symbolName: 'find',
-          isExternal: false,
-          location: { uri: FILE_A, range: { start: { line: 2, character: 2 }, end: { line: 2, character: 6 } } },
-        },
-      ],
-      calls: [
-        {
-          from: 'root',
-          to: 'root',
-          depth: 1,
-          order: 0,
-          callSite: { uri: FILE_B, range: { start: { line: 9, character: 4 }, end: { line: 9, character: 8 } } },
-        },
-      ],
-    });
-
-    expect([...contributingUrisOfGraph(graph)].sort()).toEqual([FILE_A, FILE_B].sort());
-  });
-
-  it('decides scope membership by prefix, not by substring', () => {
-    const folder = { kind: 'folder', uri: 'file:///work/src' } as const;
-    expect(scopeContains(folder, 'file:///work/src/a.ts')).toBe(true);
-    expect(scopeContains(folder, 'file:///work/srcOther/a.ts')).toBe(false);
-    expect(scopeContains({ kind: 'file', uri: FILE_A }, FILE_A)).toBe(true);
-    expect(scopeContains({ kind: 'file', uri: FILE_A }, FILE_B)).toBe(false);
-    expect(scopeContains({ kind: 'workspace' }, FILE_B)).toBe(true);
-    expect(scopeContains(undefined, FILE_B)).toBe(false);
-  });
-});
 
 describe('what counts as a contributing file', () => {
   it('claims the harvested files, and rejects everything else', () => {
@@ -685,6 +609,7 @@ describe('the canvas target adapter', () => {
     let open = true;
 
     const target = createCanvasTarget({
+      setHandlers: () => undefined,
       show: () => undefined,
       update: (model: UmlModel) => updates.push(model),
       showCallGraph: () => undefined,

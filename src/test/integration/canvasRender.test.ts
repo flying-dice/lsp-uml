@@ -33,7 +33,7 @@ import * as assert from 'node:assert/strict';
 
 import * as vscode from 'vscode';
 
-import type { LspUmlApi } from '../../extension';
+import type { LspUmlApi, LspUmlTestApi } from '../../extension';
 
 const EXTENSION_ID = 'jonathanturnock.lsp-uml';
 const COMMAND = 'lsp-uml.openInCanvas';
@@ -60,14 +60,16 @@ async function waitFor(predicate: () => boolean, what: string): Promise<void> {
 describe('canvasrender: the canvas renders a harvested corpus file', function () {
   this.timeout(180_000);
 
-  let api: LspUmlApi;
+  let api: LspUmlTestApi;
   let extensionUri: vscode.Uri;
 
   before(async () => {
     const extension = vscode.extensions.getExtension<LspUmlApi>(EXTENSION_ID);
     assert.ok(extension, `extension ${EXTENSION_ID} not found in the host`);
     extensionUri = extension.extensionUri;
-    api = await extension.activate();
+    // Everything a host test can observe lives under `__test` — the extension
+    // itself has no public API (src/extension.ts).
+    api = (await extension.activate()).__test;
     assert.ok(api, 'activate() returned no API — this suite reads lastCanvas from it');
   });
 

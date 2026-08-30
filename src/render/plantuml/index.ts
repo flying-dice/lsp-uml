@@ -10,4 +10,3 @@ export type { EmitClassDiagramOptions } from './emit';
 export { DEFAULT_HEADER, emitClassDiagram } from './emit';
 export type { EmitSequenceDiagramOptions } from './emitSequence';
 export { DEFAULT_SEQUENCE_HEADER, emitSequenceDiagram } from './emitSequence';
-export { PLANTUML_MIME_TYPE, plantumlRenderer } from './renderer';

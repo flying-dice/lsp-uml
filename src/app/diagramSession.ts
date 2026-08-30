@@ -15,10 +15,18 @@
  * Nothing in this module imports `vscode`, touches a clock it was not given, or
  * knows what a webview is. Saves arrive as URI strings, time arrives as an
  * injectable {@link Scheduler}, and the render target is the
- * {@link DiagramTarget} interface below. That is what makes the stale rules, the
- * debounce and the contributing-URI extraction testable under bare vitest
- * (./diagramSession.test.ts), and it is what lets a second render target — the
- * interactive canvas — plug in later without this file changing.
+ * {@link DiagramTarget} interface below. That is what makes the stale rules and
+ * the debounce testable under bare vitest (./diagramSession.test.ts), and it is
+ * what lets a second render target — the interactive canvas — plug in later
+ * without this file changing.
+ *
+ * ## What this module is *not* (card 31, SRP 0.5)
+ *
+ * It used to be three things: the state machine below, the registry of live
+ * sessions, and a set of helpers that walked `UmlModel` / `CallGraph` internals
+ * to work out which files a diagram came from. Only the state machine is left.
+ * The registry is `./diagramSessionRegistry.ts`; the IR traversal is
+ * `src/ir/contributing.ts`, beside the structures it reads.
  *
  * ## The target seam (for the canvas owner)
  *
@@ -56,7 +64,7 @@
  */
 
 import type { CallGraph, HarvestScope, UmlModel } from '../ir';
-import { parseEntityId } from '../ir';
+import { scopeContains } from '../ir';
 
 // ---------------------------------------------------------------------------
 // The target seam
@@ -348,6 +356,18 @@ export function createDiagramSession(spec: DiagramSessionSpec): DiagramSession {
    * not exist. The extension check keeps the spec's "edits to unrelated files"
    * scenario honest: saving a README or a lockfile inside the folder is not a
    * change to the diagram.
+   *
+   * Card 31 asked whether "same kind of source" could be delegated to the scope
+   * instead of inferred from extensions. It cannot, and the reason is
+   * structural: {@link HarvestScope} is `{ kind, uri? }` (src/ir/model.ts:158-162)
+   * and carries no include/exclude at all — those live on `HarvestOptions`
+   * (src/ir/ports.ts:74-86), which a session is never given, because a session
+   * re-runs a harvest through its `regenerate` callback rather than by calling
+   * a port itself. Threading the options through purely so this line could read
+   * them would widen the session's contract to make one heuristic prettier. So
+   * the extension set stays, derived from the files the harvest actually
+   * produced — which is the closest honest proxy for "the kinds of file this
+   * diagram is made of" that this side of the seam has.
    */
   function contributes(uri: string): boolean {
     if (contributing.has(uri)) {
@@ -566,193 +586,8 @@ export function createDiagramSession(spec: DiagramSessionSpec): DiagramSession {
 }
 
 // ---------------------------------------------------------------------------
-// The registry
+// File-extension bookkeeping (see `contributes` above)
 // ---------------------------------------------------------------------------
-
-/**
- * Every live session, and the fan-out of workspace events to them.
- *
- * Today it holds at most one — the PlantUML preview is a single panel — but the
- * shape is a set on purpose: a canvas session is a second target with its own
- * id, and both want the same save events.
- */
-export interface DiagramSessionRegistry {
-  /**
-   * Take ownership of a session, disposing any existing one with the same id
-   * (they would be fighting over one panel). Returns the session.
-   */
-  adopt(session: DiagramSession): DiagramSession;
-  /** The most recently adopted live session, if any. */
-  readonly active: DiagramSession | undefined;
-  readonly all: readonly DiagramSession[];
-  notifySaved(uri: string): void;
-  markDirty(uri: string): void;
-  onDidChange(listener: (session: DiagramSession | undefined) => void): () => void;
-  dispose(): void;
-}
-
-export function createDiagramSessionRegistry(): DiagramSessionRegistry {
-  /** Insertion-ordered; the last entry is the most recently adopted. */
-  const sessions = new Map<string, DiagramSession>();
-  const unsubscribes = new Map<string, () => void>();
-  const listeners = new Set<(session: DiagramSession | undefined) => void>();
-
-  function announce(): void {
-    const current = active();
-    for (const listener of [...listeners]) {
-      listener(current);
-    }
-  }
-
-  function active(): DiagramSession | undefined {
-    let last: DiagramSession | undefined;
-    for (const session of sessions.values()) {
-      if (!session.disposed) {
-        last = session;
-      }
-    }
-    return last;
-  }
-
-  function drop(id: string): void {
-    unsubscribes.get(id)?.();
-    unsubscribes.delete(id);
-    sessions.delete(id);
-  }
-
-  return {
-    adopt(session: DiagramSession): DiagramSession {
-      const existing = sessions.get(session.id);
-      if (existing !== undefined && existing !== session) {
-        drop(session.id);
-        // Detaches only — the panel belongs to the new session now.
-        existing.dispose();
-      }
-      sessions.set(session.id, session);
-      unsubscribes.set(
-        session.id,
-        session.onDidChange((changed) => {
-          if (changed.disposed && sessions.get(changed.id) === changed) {
-            drop(changed.id);
-          }
-          announce();
-        }),
-      );
-      announce();
-      return session;
-    },
-    get active() {
-      return active();
-    },
-    get all() {
-      return [...sessions.values()];
-    },
-    notifySaved(uri: string): void {
-      for (const session of [...sessions.values()]) {
-        session.notifySaved(uri);
-      }
-    },
-    markDirty(uri: string): void {
-      for (const session of [...sessions.values()]) {
-        session.markDirty(uri);
-      }
-    },
-    onDidChange(listener) {
-      listeners.add(listener);
-      return () => {
-        listeners.delete(listener);
-      };
-    },
-    dispose(): void {
-      for (const session of [...sessions.values()]) {
-        session.dispose();
-      }
-      sessions.clear();
-      unsubscribes.clear();
-      listeners.clear();
-    },
-  };
-}
-
-// ---------------------------------------------------------------------------
-// Contributing URIs
-// ---------------------------------------------------------------------------
-
-/**
- * Which files a class diagram was built from.
- *
- * Entity and member locations are the obvious half. Relationship endpoints are
- * the half that is easy to miss: an edge may point at a supertype *outside* the
- * harvested scope (src/harvest/vscodeSymbolSource.ts's fallback finds subtypes
- * by asking the supertype), and editing that file genuinely changes the
- * diagram. Ids carry their URI (docs/07-ir-reference.md), so no extra data is
- * needed to recover it.
- *
- * Note the consequence of ids being `<uri>#<qualifiedName>`: a rename changes an
- * id, so a refresh is a delete+add rather than an update. That is fine here —
- * this set is rebuilt wholesale from every successful refresh.
- */
-export function contributingUrisOfModel(model: UmlModel): readonly string[] {
-  const uris = new Set<string>();
-  for (const entity of model.entities) {
-    uris.add(entity.location.uri);
-    for (const member of entity.members) {
-      uris.add(member.location.uri);
-    }
-  }
-  for (const relationship of model.relationships) {
-    for (const id of [relationship.from, relationship.to]) {
-      const parsed = parseEntityId(id);
-      if (parsed !== undefined) {
-        uris.add(parsed.uri);
-      }
-    }
-  }
-  return [...uris];
-}
-
-/**
- * Which files a sequence diagram was built from: the lifelines' declarations,
- * the callables on them, and the call sites. Externals carry no location and
- * contribute nothing — editing `lib.es5.d.ts` is not a thing the user does.
- */
-export function contributingUrisOfGraph(graph: CallGraph): readonly string[] {
-  const uris = new Set<string>();
-  for (const participant of graph.participants) {
-    if (participant.location !== undefined) {
-      uris.add(participant.location.uri);
-    }
-  }
-  for (const node of graph.nodes) {
-    if (node.location !== undefined) {
-      uris.add(node.location.uri);
-    }
-  }
-  for (const call of graph.calls) {
-    if (call.callSite !== undefined) {
-      uris.add(call.callSite.uri);
-    }
-  }
-  return [...uris];
-}
-
-/** Is `uri` inside the harvested scope? String comparison — URIs are normalised. */
-export function scopeContains(scope: HarvestScope | undefined, uri: string): boolean {
-  if (scope === undefined) {
-    return false;
-  }
-  if (scope.kind === 'workspace') {
-    return true;
-  }
-  if (scope.uri === undefined) {
-    return false;
-  }
-  if (scope.kind === 'file') {
-    return scope.uri === uri;
-  }
-  const folder = scope.uri.endsWith('/') ? scope.uri.slice(0, -1) : scope.uri;
-  return uri.startsWith(`${folder}/`);
-}
 
 function extensionOf(uri: string): string {
   const name = uri.slice(uri.lastIndexOf('/') + 1);

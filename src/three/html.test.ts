@@ -10,9 +10,13 @@
  *   labels as canvas-texture sprites instead of `CSS2DRenderer` objects;
  * - **no `worker-src` and no `blob:`** — there is no layout worker to start.
  *
- * It also asserts the static-call disclosure is in the *document*, not only in
- * the bundle: decision 16 requires it on screen from the first paint, including
- * on a machine where WebGL never initialises.
+ * It also asserts the static-call disclosure *panel* is in the document and
+ * cannot be dismissed — decision 16 requires it on screen on a machine where
+ * WebGL never initialises — while the sentence itself is deliberately NOT here:
+ * it is painted from `scene.meta.staticCallDisclosure` by
+ * `webview/three/src/chrome.ts` (boards/project-backlog/31, KISS 0.5), which is
+ * what makes `src/threeBridge/protocol.ts`'s "no disclosure, no scene" guard
+ * load-bearing instead of decorative.
  */
 
 import { describe, expect, it } from 'vitest';
@@ -100,10 +104,16 @@ describe('the CSP', () => {
 describe('the chrome written into the document', () => {
   const html = renderThreeHtml(PARAMS);
 
-  it('carries the static-call disclosure verbatim, before any script runs', () => {
-    // Decision 16: the disclosure must survive a machine with no WebGL.
-    expect(html).toContain(escapeHtml(STATIC_CALL_DISCLOSURE));
-    expect(html).toMatch(/not observed execution/);
+  it('reserves the disclosure panel but does not write the sentence itself', () => {
+    // The shell must NOT interpolate STATIC_CALL_DISCLOSURE. `Scene3dMeta`
+    // carries that sentence so a scene cannot be drawn without it, and
+    // `isThreeScene` rejects a scene that lacks it — a hard-coded copy in the
+    // document made the caveat appear whether or not the scene had one, so the
+    // guard could never actually bite. `webview/three/src/chrome.ts`
+    // `paintDisclosure` fills this element from `meta.staticCallDisclosure`.
+    expect(html).toContain('id="disclosure-text"');
+    expect(html).not.toContain(STATIC_CALL_DISCLOSURE);
+    expect(html).not.toMatch(/not observed execution/);
   });
 
   it('has no way to dismiss the disclosure', () => {

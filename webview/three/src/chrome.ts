@@ -1,12 +1,12 @@
 /**
  * Painting the DOM chrome `src/three/html.ts` wrote into the document.
  *
- * The host writes the legend, the controls hint and the static-call disclosure
- * as static markup so they are on screen from the first paint — before WebGL
- * has initialised, and even if it never does (decisions/16-3d-system-view.md).
- * This module fills in the parts that are only knowable at run time: the
- * palette's swatch colours, the scene's counts, and the caveats the harvest
- * attached to it.
+ * The host writes the legend and the controls hint as static markup so they are
+ * on screen from the first paint — before WebGL has initialised, and even if it
+ * never does (decisions/16-3d-system-view.md). This module fills in the parts
+ * that are only knowable at run time: the palette's swatch colours, the scene's
+ * counts, the caveats the harvest attached to it, and the static-call
+ * disclosure.
  *
  * It is all `document.getElementById` and `textContent`, which is exactly why
  * it does not belong in the middle of ./main.ts's renderer setup — and why
@@ -80,6 +80,29 @@ export function paintCounts(model: Scene3dModel): void {
     flows: model.flows.length,
     callSites: totalCallSites(model.flows),
   });
+}
+
+/**
+ * "What the pulses are not" — the standing static-call disclosure.
+ *
+ * Painted **from `model.meta.staticCallDisclosure`**, never from the
+ * `STATIC_CALL_DISCLOSURE` constant, and that is the entire point
+ * (boards/project-backlog/31, KISS 0.5). Decision 16 puts the sentence on the
+ * scene so that "a webview physically cannot render a scene without having been
+ * handed the disclosure that goes with it", and
+ * `src/threeBridge/protocol.ts:146-160` rejects any scene whose field is missing
+ * or empty. While the host shell interpolated the constant into the document,
+ * that mechanism was decorative: the caveat showed up regardless of what the
+ * scene said. Reading the field is what makes the guard load-bearing.
+ *
+ * `textContent`, like the notes below, and for the same reason — this is data
+ * off the bridge.
+ */
+export function paintDisclosure(model: Scene3dModel): void {
+  const text = element('disclosure-text');
+  if (text !== null) {
+    text.textContent = model.meta.staticCallDisclosure;
+  }
 }
 
 /**

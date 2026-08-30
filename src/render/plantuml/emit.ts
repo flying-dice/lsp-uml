@@ -35,10 +35,10 @@
  *   because PlantUML identifiers may not contain `.`, `<`, `>` or spaces.
  * - **Dangling endpoints.** `mergeModels` deliberately keeps relationships
  *   whose endpoints are out of harvest scope (docs/07-ir-reference.md). The
- *   default (`danglingEndpoints: 'stub'`) declares the missing endpoint as a
- *   `<<external>>` box so the edge is still visible and honestly marked as
- *   out-of-scope; `'skip'` drops those edges and leaves a `'` comment saying
- *   how many were dropped. Silently dropping them is never an option.
+ *   missing endpoint is declared as an `<<external>>` box so the edge is still
+ *   visible and honestly marked as out-of-scope. Silently dropping them is
+ *   never an option, and there is no longer a switch that tries: the `'skip'`
+ *   mode this emitter used to offer had no caller and no honest use.
  * - **Member order** follows the IR. Harvest order is whatever the language
  *   server reported (not necessarily source order) but it *is* stable, so the
  *   emitter preserves it rather than imposing an order of its own; if members
@@ -57,9 +57,8 @@ import type {
   UmlMember,
   UmlModel,
   UmlRelationship,
-  Visibility,
 } from '../../ir';
-import { parseEntityId } from '../../ir';
+import { VISIBILITY_GLYPHS, parseEntityId } from '../../ir';
 
 import { AliasTable, compareStrings, sanitizeDetail, sanitizeText } from './text';
 
@@ -67,6 +66,18 @@ import { AliasTable, compareStrings, sanitizeDetail, sanitizeText } from './text
 // Options
 // ---------------------------------------------------------------------------
 
+/**
+ * Three switches lived here and were removed in the wave-2 clean-code sprint
+ * (boards/project-backlog/31, KISS 0.45): `danglingEndpoints: 'stub' | 'skip'`,
+ * `skinparams: readonly string[] | false`, and `completenessNote: boolean`. No
+ * production call site ever set any of them — only the tests did, to keep their
+ * goldens short — and two of the three could only ever make the output *less*
+ * honest: `'skip'` drops edges the merge deliberately kept, and
+ * `completenessNote: false` hides the partial-data footer that decision 07
+ * exists to guarantee. The header is now always {@link DEFAULT_HEADER}, dangling
+ * endpoints are always stubbed as `<<external>>`, and the footer is always
+ * written.
+ */
 export interface EmitClassDiagramOptions {
   /** Emitted as `title <text>` directly after `@startuml`. */
   readonly title?: string;
@@ -76,15 +87,6 @@ export interface EmitClassDiagramOptions {
    * stripped so the names read as `domain`, `services`, … Default `'none'`.
    */
   readonly groupBy?: 'none' | 'directory';
-  /** How to handle relationship endpoints missing from `model.entities`. */
-  readonly danglingEndpoints?: 'stub' | 'skip';
-  /**
-   * Header directives emitted verbatim before the entities. `false` emits none;
-   * omitted uses {@link DEFAULT_HEADER}.
-   */
-  readonly skinparams?: readonly string[] | false;
-  /** Set `false` to suppress the partial-data footer note. Default `true`. */
-  readonly completenessNote?: boolean;
 }
 
 /** Neutral look: no attribute icons, no shadows, no empty compartments. */
@@ -112,20 +114,11 @@ export function emitClassDiagram(model: UmlModel, options: EmitClassDiagramOptio
   }
 
   const known = new Set(entities.map((entity) => entity.id));
-  const stubMode = options.danglingEndpoints ?? 'stub';
   const relationships = [...model.relationships];
   const dangling = collectDanglingEndpoints(relationships, known);
-  if (stubMode === 'stub') {
-    for (const id of dangling) {
-      aliases.assign(id, endpointLabel(id));
-    }
+  for (const id of dangling) {
+    aliases.assign(id, endpointLabel(id));
   }
-
-  const kept =
-    stubMode === 'stub'
-      ? relationships
-      : relationships.filter((rel) => known.has(rel.from) && known.has(rel.to));
-  const skipped = relationships.length - kept.length;
 
   const lines: string[] = ['@startuml'];
 
@@ -133,42 +126,30 @@ export function emitClassDiagram(model: UmlModel, options: EmitClassDiagramOptio
     lines.push(`title ${sanitizeText(options.title)}`);
   }
 
-  const header = options.skinparams === undefined ? DEFAULT_HEADER : options.skinparams;
-  if (header !== false && header.length > 0) {
-    lines.push('', ...header);
-  }
+  lines.push('', ...DEFAULT_HEADER);
 
   if (entities.length > 0) {
     lines.push('');
     lines.push(...emitEntities(entities, aliases, options.groupBy ?? 'none'));
   }
 
-  if (stubMode === 'stub' && dangling.length > 0) {
+  if (dangling.length > 0) {
     lines.push('', "' endpoints outside the harvest scope");
     for (const id of dangling) {
       lines.push(`class "${sanitizeText(endpointLabel(id))}" as ${aliases.require(id)} <<external>>`);
     }
   }
 
-  if (skipped > 0) {
-    lines.push(
-      '',
-      `' ${skipped} relationship(s) omitted: endpoint outside the harvest scope`,
-    );
-  }
-
-  if (kept.length > 0) {
+  if (relationships.length > 0) {
     lines.push('');
-    for (const rel of sortRelationships(kept, aliases)) {
+    for (const rel of sortRelationships(relationships, aliases)) {
       lines.push(relationshipLine(rel, aliases));
     }
   }
 
-  if (options.completenessNote !== false) {
-    const note = completenessNote(model);
-    if (note.length > 0) {
-      lines.push('', ...note);
-    }
+  const note = completenessNote(model);
+  if (note.length > 0) {
+    lines.push('', ...note);
   }
 
   lines.push('@enduml');
@@ -305,14 +286,6 @@ function declarationFor(entity: UmlEntity): { keyword: string; stereotype?: stri
 // Members
 // ---------------------------------------------------------------------------
 
-const VISIBILITY_SYMBOL: Record<Visibility, string> = {
-  public: '+',
-  private: '-',
-  protected: '#',
-  package: '~',
-  unknown: '',
-};
-
 function memberLine(member: UmlMember): string {
   const modifiers: string[] = [];
   if (member.isStatic === true) {
@@ -323,7 +296,7 @@ function memberLine(member: UmlMember): string {
   }
   // Enum constants carry no visibility in UML notation.
   const visibility =
-    member.kind === 'enumMember' ? '' : VISIBILITY_SYMBOL[member.visibility ?? 'unknown'];
+    member.kind === 'enumMember' ? '' : VISIBILITY_GLYPHS[member.visibility ?? 'unknown'];
   return [...modifiers, `${visibility}${memberBody(member)}`].join(' ');
 }
 

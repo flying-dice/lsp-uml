@@ -5,7 +5,7 @@
  * Real extension host, real tsserver, real saves. Every scenario in the feature
  * file that is not `@canvas` is exercised here as the user would: generate a
  * diagram, edit the file it came from, save, and look at what the preview was
- * handed — read back through `LspUmlApi.lastDiagram` and `LspUmlApi.activeSession`
+ * handed — read back through `LspUmlTestApi.lastDiagram` and `LspUmlTestApi.activeSession`
  * (src/extension.ts), because the host can see that a webview panel exists but
  * not what is drawn inside it.
  *
@@ -30,7 +30,7 @@ import * as path from 'node:path';
 
 import * as vscode from 'vscode';
 
-import type { LspUmlApi } from '../../extension';
+import type { LspUmlApi, LspUmlTestApi } from '../../extension';
 
 const EXTENSION_ID = 'jonathanturnock.lsp-uml';
 const CLASS_DIAGRAM = 'lsp-uml.generateClassDiagram';
@@ -77,7 +77,7 @@ async function setRefreshOnSave(value: boolean | undefined): Promise<void> {
 describe('live update: diagrams that track the code', function () {
   this.timeout(300_000);
 
-  let api: LspUmlApi;
+  let api: LspUmlTestApi;
   let workspaceRoot: string;
   let mediaUri: vscode.Uri;
   let unrelatedUri: vscode.Uri;
@@ -85,7 +85,9 @@ describe('live update: diagrams that track the code', function () {
   before(async () => {
     const extension = vscode.extensions.getExtension<LspUmlApi>(EXTENSION_ID);
     assert.ok(extension, `extension ${EXTENSION_ID} not found in the host`);
-    api = await extension.activate();
+    // Everything a host test can observe lives under `__test` — the extension
+    // itself has no public API (src/extension.ts).
+    api = (await extension.activate()).__test;
     assert.ok(api, 'activate() returned no API — this suite reads activeSession from it');
 
     const folder = vscode.workspace.workspaceFolders?.[0];
@@ -127,7 +129,7 @@ describe('live update: diagrams that track the code', function () {
     assert.ok(await document.save(), 'the document did not save');
   }
 
-  function session(): NonNullable<LspUmlApi['activeSession']> {
+  function session(): NonNullable<LspUmlTestApi['activeSession']> {
     const active = api.activeSession;
     assert.ok(active, 'no diagram session is live');
     return active;

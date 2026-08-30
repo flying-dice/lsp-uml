@@ -226,9 +226,7 @@ describe('harvesting corpus/typescript through a live language server', function
     }
   });
 
-  it('stamps scope and phase in the model meta', () => {
-    assert.equal(model.meta.phases?.length, 1);
-    assert.equal(model.meta.phases?.[0], 'structure');
+  it('stamps scope in the model meta', () => {
     assert.equal(model.meta.scope?.kind, 'folder');
     assert.ok(model.meta.scope?.uri?.endsWith('/corpus/typescript/src'));
     assert.equal(model.meta.irVersion, '1');

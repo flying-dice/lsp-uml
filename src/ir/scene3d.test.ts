@@ -19,7 +19,6 @@ import type { Call, CallGraph, CallParticipant, SourceLocation, UmlEntity, UmlMo
 import {
   COMPLETENESS_FULL,
   MAX_ENTITIES,
-  SCENE3D_VERSION,
   STATIC_CALL_DISCLOSURE,
   buildScene3dModel,
   createCallGraph,
@@ -125,9 +124,7 @@ describe('buildScene3dModel', () => {
       'association',
       'dependency',
     ]);
-    expect(scene.links[1]?.label).toBe('catalog');
-    expect(scene.meta.sceneVersion).toBe(SCENE3D_VERSION);
-    expect(scene.meta.scope).toEqual({ kind: 'folder', uri: 'file:///w/src' });
+    expect(scene.meta.generatedAt).toBe(AT);
   });
 
   it('carries the static-call disclosure on the model itself', () => {
@@ -145,8 +142,8 @@ describe('buildScene3dModel', () => {
     const media = scene.spheres.find((sphere) => sphere.name === 'Media');
     const book = scene.spheres.find((sphere) => sphere.name === 'Book');
 
-    expect(media?.memberCount).toBe(0);
-    expect(book?.memberCount).toBe(2);
+    // The count itself does not cross the bridge — `radius` is the finished
+    // world-unit answer, and is the only thing the webview draws with.
     expect(book?.radius).toBeGreaterThan(media?.radius ?? 0);
     // sqrt, not linear: a 2-member class is not twice the radius of a 0-member
     // one, or one big class would swallow the picture.
@@ -157,14 +154,6 @@ describe('buildScene3dModel', () => {
     const scene = buildScene3dModel(lendingModel());
     expect(scene.spheres.find((sphere) => sphere.name === 'LendingService')?.isPartial).toBe(true);
     expect(scene.spheres.find((sphere) => sphere.name === 'Book')?.isPartial).toBe(false);
-  });
-
-  it('groups spheres by directory for hue, not for position', () => {
-    const scene = buildScene3dModel(lendingModel());
-    const groupOf = (name: string) => scene.spheres.find((sphere) => sphere.name === name)?.group;
-    expect(groupOf('Book')).toBe(groupOf('Media'));
-    expect(groupOf('LendingService')).toBe(groupOf('Catalog'));
-    expect(groupOf('Book')).not.toBe(groupOf('Catalog'));
   });
 });
 
@@ -295,14 +284,14 @@ describe('call sites → flow edges', () => {
   it('says so when roots were walked but nothing came back', () => {
     const scene = buildScene3dModel(lendingModel(), {
       callGraphs: [],
-      callBudget: { rootsWalked: 5, rootCap: 50, depth: 1, rootsSkipped: 0 },
+      callBudget: { rootsWalked: 5, depth: 1, rootsSkipped: 0 },
     });
     expect(scene.meta.notes.join(' ')).toMatch(/No call edges were found/);
   });
 
   it('says so when the root cap stopped the walk', () => {
     const scene = buildScene3dModel(lendingModel(), {
-      callBudget: { rootsWalked: 50, rootCap: 50, depth: 1, rootsSkipped: 17 },
+      callBudget: { rootsWalked: 50, depth: 1, rootsSkipped: 17 },
     });
     expect(scene.meta.notes.join(' ')).toMatch(/17 more were not walked/);
     expect(scene.meta.callBudget.rootsSkipped).toBe(17);

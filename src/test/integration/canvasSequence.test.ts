@@ -25,7 +25,7 @@
  * | the merge | src/ir/callGraph.test.ts |
  * | the rendered arrows, labels, `＋` affordance, and the two clicks | `npm run test:storybook` — 31 sequence stories in a real Chromium |
  *
- * `expandCall` itself is reached through the `LspUmlApi` seam rather than
+ * `expandCall` itself is reached through the `LspUmlTestApi` seam rather than
  * through the webview, exactly as `expandCanvasEntity` is for the class canvas
  * (src/test/integration/canvasRender.test.ts): a webview cannot be driven from
  * an extension-host test, so the use case is called directly and the webview
@@ -37,7 +37,7 @@ import * as assert from 'node:assert/strict';
 
 import * as vscode from 'vscode';
 
-import type { LspUmlApi } from '../../extension';
+import type { LspUmlApi, LspUmlTestApi } from '../../extension';
 
 const EXTENSION_ID = 'jonathanturnock.lsp-uml';
 const SEQUENCE_DIAGRAM = 'lsp-uml.generateSequenceDiagram';
@@ -78,12 +78,14 @@ async function setSetting(key: string, value: unknown): Promise<void> {
 describe('canvasseq: sequence diagrams on the interactive canvas', function () {
   this.timeout(300_000);
 
-  let api: LspUmlApi;
+  let api: LspUmlTestApi;
 
   before(async () => {
     const extension = vscode.extensions.getExtension<LspUmlApi>(EXTENSION_ID);
     assert.ok(extension, `extension ${EXTENSION_ID} not found in the host`);
-    api = await extension.activate();
+    // Everything a host test can observe lives under `__test` — the extension
+    // itself has no public API (src/extension.ts).
+    api = (await extension.activate()).__test;
     assert.ok(api, 'activate() returned no API — this suite reads lastSequenceCanvas from it');
   });
 

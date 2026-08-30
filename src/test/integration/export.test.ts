@@ -18,7 +18,7 @@
  * | the SVG/PNG round trip through a live webview | the headless harness (journalled on card 11) |
  *
  * **The save seam.** `showSaveDialog` is a modal with no test API, so the
- * file-choosing step is injectable (`LspUmlApi.useResolveSavePath`). What is
+ * file-choosing step is injectable (`LspUmlTestApi.useResolveSavePath`). What is
  * swapped is *only* the dialog: the bytes handed to the seam, the proposed
  * name, the proposed directory and the write itself are all the same code the
  * user's gesture runs. The stub records the artifact and answers with a temp
@@ -41,7 +41,7 @@ import * as path from 'node:path';
 import * as vscode from 'vscode';
 
 import type { ExportArtifact, SaveRequest } from '../../app';
-import type { LspUmlApi } from '../../extension';
+import type { LspUmlApi, LspUmlTestApi } from '../../extension';
 
 const EXTENSION_ID = 'jonathanturnock.lsp-uml';
 const CLASS_DIAGRAM = 'lsp-uml.generateClassDiagram';
@@ -76,7 +76,7 @@ async function waitFor(predicate: () => boolean, what: string, timeoutMs = 40_00
 describe('export: taking a diagram out of the editor', function () {
   this.timeout(180_000);
 
-  let api: LspUmlApi;
+  let api: LspUmlTestApi;
   let outDir: string;
   /** Every save request the command made, in order, bytes included. */
   let requests: SaveRequest[];
@@ -102,7 +102,9 @@ describe('export: taking a diagram out of the editor', function () {
   before(async () => {
     const extension = vscode.extensions.getExtension<LspUmlApi>(EXTENSION_ID);
     assert.ok(extension, `extension ${EXTENSION_ID} not found in the host`);
-    api = await extension.activate();
+    // Everything a host test can observe lives under `__test` — the extension
+    // itself has no public API (src/extension.ts).
+    api = (await extension.activate()).__test;
     assert.ok(api, 'activate() returned no API — this suite drives the export seam through it');
     outDir = fs.mkdtempSync(path.join(os.tmpdir(), 'lsp-uml-export-'));
   });

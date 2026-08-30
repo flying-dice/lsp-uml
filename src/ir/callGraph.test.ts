@@ -3,19 +3,13 @@ import { describe, expect, it } from 'vitest';
 import type { Call, CallGraph, CallNode, CallParticipant, SourceLocation } from './index';
 import {
   IR_VERSION,
-  callsFrom,
   createCallGraph,
-  findCallNode,
-  findParticipant,
-  isExternalParticipantId,
   makeCallNodeId,
   makeExternalParticipantId,
   makeParticipantId,
   mergeCallGraphs,
   orderCallsFrom,
-  participantOf,
   participantsInFirstUseOrder,
-  qualifiedCallName,
   withoutExternals,
 } from './index';
 
@@ -51,10 +45,10 @@ describe('identity', () => {
   });
 
   it('marks external participant ids so they cannot be confused with a uri', () => {
-    const id = makeExternalParticipantId('Date');
-    expect(id).toBe('external:Date');
-    expect(isExternalParticipantId(id)).toBe(true);
-    expect(isExternalParticipantId(makeParticipantId(URI, 'LendingService'))).toBe(false);
+    // The prefix is the whole mechanism: a workspace id is `<uri>#<container>`,
+    // and no URI scheme is `external:`, so the two id spaces cannot collide.
+    expect(makeExternalParticipantId('Date')).toBe('external:Date');
+    expect(makeParticipantId(URI, 'LendingService')).not.toMatch(/^external:/);
   });
 
   it('includes the declaration position in a call node id so overloads stay distinct', () => {
@@ -110,23 +104,10 @@ describe('queries', () => {
     meta: { generatedAt: '2026-08-30T00:00:00.000Z', maxDepth: 3 },
   });
 
-  it('finds nodes and participants by id', () => {
-    expect(findCallNode(graph, find)?.symbolName).toBe('find');
-    expect(findCallNode(graph, 'nope')).toBeUndefined();
-    expect(findParticipant(graph, catalog)?.name).toBe('Catalog');
-    expect(participantOf(graph, find)?.name).toBe('Catalog');
-    expect(participantOf(graph, 'nope')).toBeUndefined();
-  });
-
-  it('qualifies a call name with its participant, falling back to the id', () => {
-    expect(qualifiedCallName(graph, find)).toBe('Catalog.find');
-    expect(qualifiedCallName(graph, 'nope')).toBe('nope');
-  });
-
   it('keeps repeated calls as separate messages', () => {
     // The whole reason a CallGraph is not a UmlModel: mergeModels would collapse
     // these two into one edge (decisions/08).
-    expect(callsFrom(graph, checkout)).toHaveLength(2);
+    expect(graph.calls.filter((entry) => entry.from === checkout)).toHaveLength(2);
   });
 });
 

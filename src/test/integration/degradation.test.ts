@@ -29,7 +29,7 @@ import * as assert from 'node:assert/strict';
 
 import * as vscode from 'vscode';
 
-import type { LspUmlApi } from '../../extension';
+import type { LspUmlApi, LspUmlTestApi } from '../../extension';
 import { VscodeSymbolSource } from '../../harvest';
 import type { UmlModel } from '../../ir';
 
@@ -99,7 +99,6 @@ function assertWellFormed(model: UmlModel, scopeUri: string, kind: 'file' | 'fol
   assert.equal(model.meta.irVersion, '1');
   assert.equal(model.meta.scope?.kind, kind);
   assert.equal(model.meta.scope?.uri, scopeUri);
-  assert.deepEqual(model.meta.phases, ['structure']);
   assert.equal(typeof model.meta.generatedAt, 'string');
   assert.ok(Array.isArray(model.entities) && Array.isArray(model.relationships));
   assert.deepEqual(JSON.parse(JSON.stringify(model)), model, 'the model does not survive the bridge');
@@ -210,12 +209,14 @@ describe('graceful degradation: a corpus language with no language server instal
 describe('graceful degradation: the command entry points', function () {
   this.timeout(180_000);
 
-  let api: LspUmlApi;
+  let api: LspUmlTestApi;
 
   before(async () => {
     const extension = vscode.extensions.getExtension<LspUmlApi>(EXTENSION_ID);
     assert.ok(extension, `extension ${EXTENSION_ID} not found in the host`);
-    api = await extension.activate();
+    // Everything a host test can observe lives under `__test` — the extension
+    // itself has no public API (src/extension.ts).
+    api = (await extension.activate()).__test;
   });
 
   beforeEach(async () => {

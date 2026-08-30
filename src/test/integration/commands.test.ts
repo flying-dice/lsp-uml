@@ -5,7 +5,7 @@
  * extension host, against `corpus/typescript` with a live tsserver. Nothing is
  * stubbed: the PlantUML asserted on is the string the command handed to the
  * preview panel, read back through the extension's activation API
- * (`LspUmlApi.lastDiagram`, src/extension.ts:17-19), because the host can see
+ * (`LspUmlTestApi.lastDiagram`, src/extension.ts:17-19), because the host can see
  * that a webview opened but not what is inside it.
  *
  * The three entry points shipped in package.json map onto the three arguments a
@@ -21,7 +21,7 @@ import * as assert from 'node:assert/strict';
 
 import * as vscode from 'vscode';
 
-import type { LspUmlApi } from '../../extension';
+import type { LspUmlApi, LspUmlTestApi } from '../../extension';
 
 const EXTENSION_ID = 'jonathanturnock.lsp-uml';
 const COMMAND = 'lsp-uml.generateClassDiagram';
@@ -54,12 +54,14 @@ async function waitFor(predicate: () => boolean, what: string): Promise<void> {
 describe('generate-class-diagram command, end to end', function () {
   this.timeout(180_000);
 
-  let api: LspUmlApi;
+  let api: LspUmlTestApi;
 
   before(async () => {
     const extension = vscode.extensions.getExtension<LspUmlApi>(EXTENSION_ID);
     assert.ok(extension, `extension ${EXTENSION_ID} not found in the host`);
-    api = await extension.activate();
+    // Everything a host test can observe lives under `__test` — the extension
+    // itself has no public API (src/extension.ts).
+    api = (await extension.activate()).__test;
     assert.ok(api, 'activate() returned no API — the e2e suite reads lastDiagram from it');
   });
 

@@ -96,7 +96,8 @@ The load-bearing properties:
   included they stay flagged so the emitter can badge them.
 
 **Port shape.** A second port, `CallGraphSource`, next to `SymbolSource` in
-`src/harvest/ports.ts` — not a new method on `SymbolSource`. `SymbolSource`'s contract is
+`src/ir/ports.ts` (`src/harvest/ports.ts` when this was written; card 31 moved both ports to
+the side that needs them and deleted the bridge) — not a new method on `SymbolSource`. `SymbolSource`'s contract is
 "give me a `UmlModel`"; a method returning a `CallGraph` would make it two ports wearing one
 name, and the class-diagram command would depend on a capability it never uses. One adapter
 class (`VscodeCallGraphSource`) implements it. `SymbolSource`'s existing surface is untouched.

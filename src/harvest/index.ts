@@ -28,8 +28,10 @@
  * public API".
  *
  * The **ports** are not re-exported here either — they live in `src/ir/ports.ts`
- * now, because a port belongs to the side that needs it. `./ports` remains as a
- * deprecated bridge for importers that have not moved yet.
+ * now, because a port belongs to the side that needs it. Card 31's wave-2 pass
+ * finished that migration: every importer (`src/app/**`, this package's own
+ * adapters and passes) names `src/ir` directly, and the deprecated
+ * `./ports.ts` bridge is gone.
  */
 
 export type { VscodeSymbolSourceOptions } from './vscodeSymbolSource';
@@ -37,19 +39,3 @@ export { VscodeSymbolSource } from './vscodeSymbolSource';
 
 export type { VscodeCallGraphSourceOptions } from './vscodeCallGraphSource';
 export { VscodeCallGraphSource } from './vscodeCallGraphSource';
-
-/**
- * Re-exported only because `src/app/**` and the integration suites still import
- * their port types from here. `src/ir` is the home; this line goes when they
- * move (see `./ports`).
- */
-export type {
-  CallGraphOptions,
-  CallGraphOutcome,
-  CallGraphSource,
-  CancellationLike,
-  HarvestOptions,
-  HarvestProgress,
-  ResolvedCallable,
-  SymbolSource,
-} from './ports';

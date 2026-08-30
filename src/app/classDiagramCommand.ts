@@ -40,47 +40,28 @@
 
 import * as vscode from 'vscode';
 
-import type { HarvestOptions, SymbolSource } from '../harvest';
-import type { HarvestScope, UmlModel } from '../ir';
-import type { PlantumlPreview } from '../preview';
+import type { HarvestOptions, SymbolSource, UmlModel } from '../ir';
+import { contributingUrisOfModel } from '../ir';
 import { emitClassDiagram } from '../render';
-import type { DiagramSessionRegistry, RefreshOutcome, RefreshRequest } from './diagramSession';
-import {
-  PREVIEW_SESSION_ID,
-  contributingUrisOfModel,
-  createDiagramSession,
-} from './diagramSession';
+import type { RefreshOutcome, RefreshRequest } from './diagramSession';
+import type { HarvestTarget } from './harvestTarget';
+import { resolveHarvestTarget } from './harvestTarget';
 import { refreshOnSaveEnabled } from './liveUpdate';
+import type { PreviewHost } from './previewHost';
 import { signatureLookup } from './settings';
-import { createPreviewTarget } from './previewTarget';
 
 export interface ClassDiagramDeps {
   readonly symbols: SymbolSource;
-  readonly preview: PlantumlPreview;
+  /**
+   * The preview and its single diagram session, behind one owner
+   * (./previewHost.ts). This command hands it a finished diagram and the recipe
+   * for re-making one; it never names the panel, the session id or the target
+   * adapter, because it is not the only use case that draws on this panel and
+   * two owners of one panel is precisely the bug card 31 found.
+   */
+  readonly preview: PreviewHost;
   /** The `LSP UML` output channel; owned and disposed by the composition root. */
   readonly log: vscode.OutputChannel;
-  /**
-   * Where the diagram session for this run is registered
-   * (boards/project-backlog/08). The session re-runs {@link regenerateFor} —
-   * the *same* harvest and the *same* emit, against the same target — whenever
-   * a contributing file is saved.
-   */
-  readonly sessions: DiagramSessionRegistry;
-}
-
-/** What the last successful run handed to the preview. */
-export interface GeneratedDiagram {
-  /** The panel/diagram title — the basename of the file or folder. */
-  readonly title: string;
-  /** The exact PlantUML source passed to `preview.show`. */
-  readonly source: string;
-  readonly model: UmlModel;
-  /**
-   * The file or folder it was harvested from, as a URI string — the harvest
-   * scope's own uri. Carried so "Save PlantUML Source" can propose the file
-   * *next to the code* (features/export.feature, boards/project-backlog/11).
-   */
-  readonly sourceUri: string | undefined;
 }
 
 export interface ClassDiagramCommand {
@@ -93,19 +74,6 @@ export interface ClassDiagramCommand {
    * Never rejects: every failure mode ends in a message the user can act on.
    */
   run(resource?: vscode.Uri): Promise<void>;
-  /**
-   * The most recent diagram handed to the preview, or `undefined` if none has
-   * been. Exposed through the extension's activation API so the end-to-end
-   * suite can assert on the real PlantUML the command produced rather than
-   * re-deriving it (src/test/integration/commands.test.ts).
-   */
-  readonly lastDiagram: GeneratedDiagram | undefined;
-}
-
-interface Target {
-  readonly scope: HarvestScope;
-  /** Basename of the file or folder — the diagram and panel title. */
-  readonly title: string;
 }
 
 interface HarvestOutcome {
@@ -114,10 +82,8 @@ interface HarvestOutcome {
 }
 
 export function createClassDiagramCommand(deps: ClassDiagramDeps): ClassDiagramCommand {
-  let lastDiagram: GeneratedDiagram | undefined;
-
   async function run(resource?: vscode.Uri): Promise<void> {
-    const target = await resolveTarget(resource);
+    const target = await resolveHarvestTarget(resource);
     if (target === undefined) {
       void vscode.window.showWarningMessage(
         'LSP UML: open a file, or right-click a file or folder in the Explorer, to generate a class diagram.',
@@ -129,7 +95,7 @@ export function createClassDiagramCommand(deps: ClassDiagramDeps): ClassDiagramC
     try {
       outcome = await harvest(deps.symbols, target);
     } catch (error) {
-      // The port contracts not to reject (src/harvest/ports.ts:20-25), so this
+      // The port contracts not to reject (src/ir/ports.ts:32-36), so this
       // is a bug rather than a weak language server. The stack goes to the
       // channel; the user gets a sentence.
       deps.log.appendLine(`[error] ${target.title}: ${describeError(error)}`);
@@ -168,9 +134,7 @@ export function createClassDiagramCommand(deps: ClassDiagramDeps): ClassDiagramC
     }
 
     const source = render(target, model);
-    deps.preview.show(source, previewTitle(target));
-    lastDiagram = { title: target.title, source, model, sourceUri: target.scope.uri };
-    startSession(target, model);
+    present(target, model, source);
 
     const notes = model.meta.notes ?? [];
     if (notes.length > 0) {
@@ -182,17 +146,21 @@ export function createClassDiagramCommand(deps: ClassDiagramDeps): ClassDiagramC
   }
 
   /**
-   * Tie the diagram just shown to the files it came from
-   * (boards/project-backlog/08). The session owns nothing the command does not
-   * already do — it just knows how to do it again.
+   * Hand the finished diagram to the preview, and tie it to the files it came
+   * from (boards/project-backlog/08).
+   *
+   * Two arguments because they are two different things: the *content* is what
+   * the panel shows and what "which diagram is on screen" means afterwards; the
+   * *session request* is only what the host cannot work out for itself — how to
+   * run this exact harvest and emit again. The session owns nothing the command
+   * does not already do; it just knows how to do it again.
    */
-  function startSession(target: Target, model: UmlModel): void {
-    deps.sessions.adopt(
-      createDiagramSession({
-        id: PREVIEW_SESSION_ID,
+  function present(target: HarvestTarget, model: UmlModel, source: string): void {
+    deps.preview.present(
+      { kind: 'class', title: target.title, source, model, sourceUri: target.scope.uri },
+      {
         kind: 'class',
         title: previewTitle(target),
-        target: createPreviewTarget(deps.preview),
         contributingUris: contributingUrisOfModel(model),
         scope: target.scope,
         refreshOnSave: refreshOnSaveEnabled,
@@ -200,13 +168,13 @@ export function createClassDiagramCommand(deps: ClassDiagramDeps): ClassDiagramC
         log: (line) => {
           deps.log.appendLine(line);
         },
-      }),
+      },
     );
   }
 
   /**
    * A refresh is the same harvest and the same emit as the original run —
-   * deliberately re-derived from the same `Target`, so a live diagram can never
+   * deliberately re-derived from the same `HarvestTarget`, so a live diagram can never
    * drift into being a *different* diagram.
    *
    * Two differences from `run`, both about not being in the user's way:
@@ -215,7 +183,7 @@ export function createClassDiagramCommand(deps: ClassDiagramDeps): ClassDiagramC
    * reported as `empty` rather than as a warning dialog — the session keeps the
    * last good diagram and shows the caveat in the status bar.
    */
-  async function regenerateFor(target: Target, request: RefreshRequest): Promise<RefreshOutcome> {
+  async function regenerateFor(target: HarvestTarget, request: RefreshRequest): Promise<RefreshOutcome> {
     let model: UmlModel;
     try {
       model = await harvestModel(deps.symbols, target, { cancellation: request.cancellation });
@@ -235,7 +203,16 @@ export function createClassDiagramCommand(deps: ClassDiagramDeps): ClassDiagramC
     }
 
     const source = render(target, model);
-    lastDiagram = { title: target.title, source, model, sourceUri: target.scope.uri };
+    // Recorded, not pushed: the session pushes the payload below through its own
+    // target, and doing it twice would send the webview two revisions of one
+    // diagram (./previewHost.ts).
+    deps.preview.record({
+      kind: 'class',
+      title: target.title,
+      source,
+      model,
+      sourceUri: target.scope.uri,
+    });
     return {
       status: 'ok',
       payload: { kind: 'plantuml', source },
@@ -243,63 +220,21 @@ export function createClassDiagramCommand(deps: ClassDiagramDeps): ClassDiagramC
     };
   }
 
-  return {
-    run,
-    get lastDiagram() {
-      return lastDiagram;
-    },
-  };
+  return { run };
 }
 
 /** The panel title, before a session appends any `(stale)` / `(pinned)` suffix. */
-function previewTitle(target: Target): string {
+function previewTitle(target: HarvestTarget): string {
   return `UML — ${target.title}`;
 }
 
-function render(target: Target, model: UmlModel): string {
+function render(target: HarvestTarget, model: UmlModel): string {
   return emitClassDiagram(model, {
     title: target.title,
     // A folder diagram is worth grouping by directory; a single file has only
     // one directory, so the package box would be pure noise.
     groupBy: target.scope.kind === 'file' ? 'none' : 'directory',
   });
-}
-
-// ---------------------------------------------------------------------------
-// Target resolution
-// ---------------------------------------------------------------------------
-
-/**
- * What did the user point at?
- *
- * A context menu hands us a URI with no indication of what it is, so the type
- * comes from `fs.stat`. A URI that cannot be stat'ed (an untitled or virtual
- * document) is treated as a file: the harvest will produce an honest empty
- * model with a note rather than a dialog about statting.
- */
-async function resolveTarget(resource: vscode.Uri | undefined): Promise<Target | undefined> {
-  const uri = resource ?? vscode.window.activeTextEditor?.document.uri;
-  if (uri === undefined) {
-    return undefined;
-  }
-
-  let isDirectory = false;
-  try {
-    const stat = await vscode.workspace.fs.stat(uri);
-    isDirectory = stat.type === vscode.FileType.Directory;
-  } catch {
-    isDirectory = false;
-  }
-
-  return {
-    scope: { kind: isDirectory ? 'folder' : 'file', uri: uri.toString() },
-    title: basename(uri),
-  };
-}
-
-function basename(uri: vscode.Uri): string {
-  const segments = uri.path.split('/').filter((segment) => segment.length > 0);
-  return segments[segments.length - 1] ?? uri.path;
 }
 
 // ---------------------------------------------------------------------------
@@ -313,7 +248,7 @@ function basename(uri: vscode.Uri): string {
  * adds units once the files are read), so the percentage is recomputed each
  * event and reported as a delta — the only shape `progress.report` accepts.
  */
-async function harvest(symbols: SymbolSource, target: Target): Promise<HarvestOutcome> {
+async function harvest(symbols: SymbolSource, target: HarvestTarget): Promise<HarvestOutcome> {
   return vscode.window.withProgress(
     {
       location: vscode.ProgressLocation.Notification,
@@ -347,11 +282,11 @@ async function harvest(symbols: SymbolSource, target: Target): Promise<HarvestOu
  */
 async function harvestModel(
   symbols: SymbolSource,
-  target: Target,
+  target: HarvestTarget,
   options: HarvestOptions,
 ): Promise<UmlModel> {
   // `lsp-uml.signatures` is read here, fresh, and passed *in*: src/harvest is
-  // settings-free by contract (src/harvest/ports.ts, decisions/15).
+  // settings-free by contract (src/ir/ports.ts, decisions/15).
   const withSettings: HarvestOptions = { ...options, signatures: signatureLookup() };
   return target.scope.kind === 'file' && target.scope.uri !== undefined
     ? symbols.harvestDocument(target.scope.uri, withSettings)
@@ -364,7 +299,7 @@ async function harvestModel(
 
 function logRun(
   log: vscode.OutputChannel,
-  target: Target,
+  target: HarvestTarget,
   model: UmlModel,
   cancelled: boolean,
 ): void {

@@ -211,7 +211,7 @@ const GRAPHS: CallGraph[] = [
 
 const SCENE = buildScene3dModel(MODEL, {
   callGraphs: GRAPHS,
-  callBudget: { rootsWalked: 50, rootCap: 50, depth: 1, rootsSkipped: 6 },
+  callBudget: { rootsWalked: 50, depth: 1, rootsSkipped: 6 },
 });
 
 // ---------------------------------------------------------------------------

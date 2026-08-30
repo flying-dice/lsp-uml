@@ -3,7 +3,22 @@ import { describe, expect, it } from 'vitest';
 import type { Call, CallGraph, CallNode, CallParticipant } from '../../ir';
 import { createCallGraph, makeExternalParticipantId, makeParticipantId } from '../../ir';
 
-import { emitSequenceDiagram } from './emitSequence';
+import { DEFAULT_SEQUENCE_HEADER, emitSequenceDiagram } from './emitSequence';
+
+/**
+ * Emit and strip the header block so a golden stays about the mapping.
+ *
+ * The emitter has no `skinparams` switch any more (boards/project-backlog/31,
+ * KISS 0.45 — nothing in production ever set one), so the test trims output the
+ * emitter really produced instead of asking for a different document.
+ * "drops autonumber from the default header…" below still pins that the header
+ * IS written, and which one.
+ */
+function bare(graph: CallGraph): string {
+  const full = DEFAULT_SEQUENCE_HEADER.join('\n');
+  const empty = DEFAULT_SEQUENCE_HEADER.filter((line) => line !== 'autonumber').join('\n');
+  return emitSequenceDiagram(graph).replace(`\n\n${full}`, '').replace(`\n\n${empty}`, '');
+}
 
 const URI = 'file:///w/src/services/lendingService.ts';
 const CATALOG_URI = 'file:///w/src/services/catalog.ts';
@@ -186,7 +201,7 @@ describe('recursion', () => {
   });
 
   it('renders the recursive case in full', () => {
-    expect(emitSequenceDiagram(recursive, { skinparams: false, staticNote: false })).toBe(
+    expect(bare(recursive)).toBe(
       `@startuml
 
 participant "LendingService" as LendingService
@@ -195,6 +210,12 @@ LendingService -> LendingService : overdueFine()
 activate LendingService
 note right of LendingService: recursive call — overdueFine() is not expanded again
 deactivate LendingService
+
+note across
+Static call sites, not observed execution:
+message order follows the order calls appear in the source,
+and conditional or repeated execution is not shown.
+end note
 @enduml
 `,
     );
@@ -292,12 +313,6 @@ describe('external participants', () => {
     );
   });
 
-  it('suppresses the notes footer on request', () => {
-    const source = emitSequenceDiagram(withExternal, { notesFooter: false });
-    expect(source).not.toContain('legend');
-    expect(source).not.toContain('Partial data');
-  });
-
   it('emits at most one legend, since PlantUML keeps only the last one', () => {
     const source = emitSequenceDiagram(withExternal);
     expect(source.split('\n').filter((line) => line === 'legend')).toHaveLength(1);
@@ -312,10 +327,13 @@ describe('the static-data caveat', () => {
     );
   });
 
-  it('can be turned off for an embedder that states it itself', () => {
-    expect(emitSequenceDiagram(chain(), { staticNote: false })).not.toContain(
-      'Static call sites',
-    );
+  it('cannot be turned off — there is no switch, deliberately', () => {
+    // The emitter used to expose `staticNote: false`. A static call hierarchy
+    // never sees a condition, so the caveat is never untrue; an option to omit
+    // it was an option to publish a diagram that reads as observed execution.
+    // Removed in boards/project-backlog/31.
+    const options: Record<string, unknown> = { staticNote: false };
+    expect(emitSequenceDiagram(chain(), options)).toContain('Static call sites');
   });
 
   it('uses `note across` while there is a lifeline for it to span', () => {
@@ -330,7 +348,7 @@ describe('the static-data caveat', () => {
       root: 'gone',
       meta: { generatedAt: AT, notes: ['The language server reported no call hierarchy.'] },
     });
-    const source = emitSequenceDiagram(nothing, { skinparams: false });
+    const source = bare(nothing);
     expect(source).not.toContain('note across');
     expect(source).toBe(
       `@startuml
@@ -361,12 +379,18 @@ describe('empty and degenerate graphs', () => {
       meta: { generatedAt: AT, maxDepth: 3 },
     });
 
-    expect(emitSequenceDiagram(empty, { skinparams: false, staticNote: false })).toBe(
+    expect(bare(empty)).toBe(
       `@startuml
 
 participant "LendingService" as LendingService
 
 ' no outgoing calls were reported for checkout
+
+note across
+Static call sites, not observed execution:
+message order follows the order calls appear in the source,
+and conditional or repeated execution is not shown.
+end note
 @enduml
 `,
     );
@@ -377,9 +401,20 @@ participant "LendingService" as LendingService
     // PlantUML answers it with a syntax error. The legend is both valid and the
     // only thing that tells the reader why the picture is empty.
     const nothing = createCallGraph({ root: 'gone', meta: { generatedAt: AT } });
-    const source = emitSequenceDiagram(nothing, { skinparams: false, staticNote: false });
-    expect(source).toBe(
-      '@startuml\n\nlegend\nNo lifelines: no calls were reported for gone.\nendlegend\n@enduml\n',
+    expect(bare(nothing)).toBe(
+      [
+        '@startuml',
+        '',
+        'legend',
+        'No lifelines: no calls were reported for gone.',
+        '',
+        'Static call sites, not observed execution:',
+        'message order follows the order calls appear in the source,',
+        'and conditional or repeated execution is not shown.',
+        'endlegend',
+        '@enduml',
+        '',
+      ].join('\n'),
     );
   });
 
@@ -417,13 +452,6 @@ describe('activation', () => {
     expect(lines.indexOf('deactivate Catalog')).toBeGreaterThan(
       lines.indexOf('Catalog -> Repository : get()'),
     );
-  });
-
-  it('can be switched off entirely', () => {
-    const source = emitSequenceDiagram(chain(), { activation: false });
-    expect(source).not.toContain('activate ');
-    expect(source).not.toContain('deactivate ');
-    expect(source).toContain('Catalog -> Repository : get()');
   });
 });
 

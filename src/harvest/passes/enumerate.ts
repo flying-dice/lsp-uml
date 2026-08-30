@@ -9,7 +9,7 @@
 import * as vscode from 'vscode';
 
 import type { HarvestScope } from '../../ir';
-import type { HarvestOptions } from '../ports';
+import type { HarvestOptions } from '../../ir/ports';
 
 const DEFAULT_MAX_FILES = 500;
 const DEFAULT_INCLUDE = '**/*';

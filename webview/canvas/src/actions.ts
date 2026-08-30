@@ -27,6 +27,7 @@ import type {
   SourceLocation,
   Visibility,
 } from '../../../src/ir';
+import { VISIBILITY_GLYPHS } from '../../../src/ir';
 
 export interface CanvasActions {
   /** "Go to Source" — for an entity header, a member row, or a ghost stub. */
@@ -72,24 +73,17 @@ export function getCanvasActions(): CanvasActions {
 // ---------------------------------------------------------------------------
 
 /**
- * UML visibility glyphs. `unknown` renders nothing — never guess `public`.
+ * UML visibility glyphs — re-exported, not restated.
  *
- * TODO: clean-code (card 31, DRY 0.55) — this table and the PlantUML emitter's
- * `VISIBILITY_SYMBOL` (src/render/plantuml/emit.ts:308) are the same UML
- * vocabulary maintained twice, and they had already silently diverged: this one
- * used U+2212 MINUS SIGN for `private` where the emitter uses ASCII `-`, so the
- * canvas and the `.puml` disagreed about the same member. Aligned here to the
- * emitter's ASCII set. The real fix is one table in `src/ir/` that both import;
- * `src/render/**` is another agent's area this sprint, so the hoist is handed
- * over rather than done half-way.
+ * The table lives in `src/ir/displayVocab.ts` now, and the PlantUML emitter
+ * reads the same one (card 31, DRY 0.55; the two private copies had already
+ * diverged — U+2212 here against ASCII `-` there — so a picture and the `.puml`
+ * of the same member disagreed). It is re-exported from this module because
+ * `actions.ts` is where every node component looks for presentation vocabulary,
+ * and a component should not have to know which half of the table is notation
+ * and which half is ours.
  */
-export const VISIBILITY_GLYPHS: Record<Visibility, string> = {
-  public: '+',
-  private: '-',
-  protected: '#',
-  package: '~',
-  unknown: '',
-};
+export { VISIBILITY_GLYPHS };
 
 export const VISIBILITY_TITLES: Record<Visibility, string> = {
   public: 'public',

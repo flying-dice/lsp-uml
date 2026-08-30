@@ -46,40 +46,30 @@
 
 import * as vscode from 'vscode';
 
-import type { CanvasPanel } from '../canvas';
-import type { HarvestOptions, SymbolSource } from '../harvest';
-import type { HarvestScope, UmlModel } from '../ir';
-import { mergeModels, parseEntityId } from '../ir';
-import { createCanvasTarget } from './canvasTarget';
-import type { DiagramSessionRegistry, RefreshOutcome, RefreshRequest } from './diagramSession';
-import {
-  CANVAS_SESSION_ID,
-  contributingUrisOfModel,
-  createDiagramSession,
-} from './diagramSession';
+import type { HarvestOptions, SymbolSource, UmlModel } from '../ir';
+import { contributingUrisOfModel, mergeModels, parseEntityId } from '../ir';
+import type { CanvasHost } from './canvasHost';
+import type { RefreshOutcome, RefreshRequest } from './diagramSession';
+import type { HarvestTarget } from './harvestTarget';
+import { resolveHarvestTarget } from './harvestTarget';
 import { refreshOnSaveEnabled } from './liveUpdate';
 import { signatureLookup } from './settings';
 
 export interface CanvasCommandDeps {
   readonly symbols: SymbolSource;
-  readonly canvas: CanvasPanel;
+  /**
+   * The canvas, its single session and the memory of what has been expanded on
+   * it — behind one owner (./canvasHost.ts).
+   *
+   * This use case is a *client* of the canvas, not its owner: the sequence
+   * command draws on the same panel, and before card 31 both of them kept a
+   * private "what the canvas is showing" that the other silently invalidated.
+   * Everything this command needs to know about the canvas it now asks the host,
+   * which cannot answer with a diagram that has been painted over.
+   */
+  readonly canvas: CanvasHost;
   /** The `LSP UML` output channel; owned and disposed by the composition root. */
   readonly log: vscode.OutputChannel;
-  /**
-   * Where the canvas's diagram session is registered
-   * (boards/project-backlog/23). Sessions are keyed by *target*, so a canvas
-   * session and a preview session coexist and both hear every save.
-   */
-  readonly sessions: DiagramSessionRegistry;
-}
-
-/** What the last successful run handed to the canvas. */
-export interface OpenedCanvas {
-  /** The panel title — the basename of the file or folder. */
-  readonly title: string;
-  readonly model: UmlModel;
-  /** The file or folder it was harvested from, as a URI string. */
-  readonly sourceUri: string | undefined;
 }
 
 export interface CanvasCommand {
@@ -101,33 +91,11 @@ export interface CanvasCommand {
    * does not: a weak language server is a sparser answer, not a failure.
    */
   expand(entityId: string): Promise<void>;
-  /**
-   * The most recent model handed to the canvas, exposed through the extension's
-   * activation API so the end-to-end suite can assert on what the command
-   * actually produced (src/test/integration/canvas.test.ts).
-   */
-  readonly lastCanvas: OpenedCanvas | undefined;
-}
-
-interface Target {
-  readonly scope: HarvestScope;
-  readonly title: string;
 }
 
 export function createCanvasCommand(deps: CanvasCommandDeps): CanvasCommand {
-  let lastCanvas: OpenedCanvas | undefined;
-  /**
-   * Files the user pulled in with "Expand Related Types", so a refresh
-   * re-harvests them too.
-   *
-   * Without this, the first save after an expansion would quietly shrink the
-   * diagram back to its original scope — the user's exploration undone by a
-   * `Cmd+S`. Reset on every fresh `run`, because that *is* a new diagram.
-   */
-  let expandedUris = new Set<string>();
-
   async function run(resource?: vscode.Uri): Promise<void> {
-    const target = await resolveTarget(resource);
+    const target = await resolveHarvestTarget(resource);
     if (target === undefined) {
       void vscode.window.showWarningMessage(
         'LSP UML: open a file, or right-click a file or folder in the Explorer, to open it on the canvas.',
@@ -140,7 +108,7 @@ export function createCanvasCommand(deps: CanvasCommandDeps): CanvasCommand {
     try {
       ({ model, cancelled } = await harvest(deps.symbols, target));
     } catch (error) {
-      // The port contracts not to reject (src/harvest/ports.ts:20-25), so this
+      // The port contracts not to reject (src/ir/ports.ts:32-36), so this
       // is a bug rather than a weak language server.
       deps.log.appendLine(`[error] canvas ${target.title}: ${describeError(error)}`);
       void vscode.window
@@ -173,28 +141,26 @@ export function createCanvasCommand(deps: CanvasCommandDeps): CanvasCommand {
       return;
     }
 
-    expandedUris = new Set();
-    deps.canvas.show(model, canvasTitle(target));
-    lastCanvas = { title: target.title, model, sourceUri: target.scope.uri };
-    startSession(target, model);
+    present(target, model);
   }
 
   /**
-   * Tie the canvas to the files it came from (boards/project-backlog/23).
+   * Hand the model to the canvas and tie it to the files it came from
+   * (boards/project-backlog/23).
    *
    * Everything about staleness, debouncing, pinning and the status bar is
-   * already in `createDiagramSession`; this only supplies the two things it
-   * cannot know — how to run this harvest again, and where to push the answer.
-   * The session's id is `CANVAS_SESSION_ID`, so it lives *alongside* a preview
-   * session rather than replacing it: one panel, one session.
+   * already in `createDiagramSession`; this supplies only the one thing it
+   * cannot know — how to run this harvest again. The panel, the session id, the
+   * target adapter and the reset of the expansion memory are all the host's
+   * (./canvasHost.ts): a fresh `present` *is* a new diagram, so the files the
+   * user expanded into the previous one go with it.
    */
-  function startSession(target: Target, model: UmlModel): void {
-    deps.sessions.adopt(
-      createDiagramSession({
-        id: CANVAS_SESSION_ID,
+  function present(target: HarvestTarget, model: UmlModel): void {
+    deps.canvas.present(
+      { kind: 'class', title: target.title, model, sourceUri: target.scope.uri },
+      {
         kind: 'class',
         title: canvasTitle(target),
-        target: createCanvasTarget(deps.canvas),
         contributingUris: contributingUrisOfModel(model),
         scope: target.scope,
         refreshOnSave: refreshOnSaveEnabled,
@@ -202,13 +168,13 @@ export function createCanvasCommand(deps: CanvasCommandDeps): CanvasCommand {
         log: (line) => {
           deps.log.appendLine(line);
         },
-      }),
+      },
     );
   }
 
   /**
    * A refresh is the same harvest as the original run, plus whatever the user
-   * expanded since — re-derived from the same `Target`, so a live canvas can
+   * expanded since — re-derived from the same `HarvestTarget`, so a live canvas can
    * never drift into being a *different* diagram.
    *
    * No progress notification: a save every few seconds must not throw a dialog.
@@ -219,11 +185,11 @@ export function createCanvasCommand(deps: CanvasCommandDeps): CanvasCommand {
    * is entirely the canvas's job, and it does it by pinning every id that
    * survived (webview/canvas/src/state.ts, `prunePositions` + `planLayout`).
    */
-  async function regenerateFor(target: Target, request: RefreshRequest): Promise<RefreshOutcome> {
+  async function regenerateFor(target: HarvestTarget, request: RefreshRequest): Promise<RefreshOutcome> {
     let model: UmlModel;
     try {
       model = await harvestModel(deps.symbols, target, { cancellation: request.cancellation });
-      for (const uri of expandedUris) {
+      for (const uri of deps.canvas.memory.expandedUris) {
         if (request.cancellation.isCancellationRequested) {
           return { status: 'cancelled' };
         }
@@ -250,7 +216,9 @@ export function createCanvasCommand(deps: CanvasCommandDeps): CanvasCommand {
       return { status: 'empty', detail: `no types found in ${target.title}` };
     }
 
-    lastCanvas = { title: target.title, model, sourceUri: target.scope.uri };
+    // Recorded, not pushed: the session pushes the payload below through its own
+    // target (./canvasHost.ts).
+    deps.canvas.record({ kind: 'class', title: target.title, model, sourceUri: target.scope.uri });
     return {
       status: 'ok',
       payload: { kind: 'model', model },
@@ -259,7 +227,11 @@ export function createCanvasCommand(deps: CanvasCommandDeps): CanvasCommand {
   }
 
   async function expand(entityId: string): Promise<void> {
-    const opened = lastCanvas;
+    // `model` is `undefined` unless a *class* diagram is the thing on screen —
+    // which is the point of the host owning the slot. Merging harvested types
+    // into a sequence diagram the user is looking at would be nonsense, and
+    // before card 31 it was reachable.
+    const opened = deps.canvas.model;
     if (opened === undefined) {
       return;
     }
@@ -290,49 +262,14 @@ export function createCanvasCommand(deps: CanvasCommandDeps): CanvasCommand {
         `+${added} entities, ${merged.relationships.length} relationships total`,
     );
 
-    // Remembered so the next refresh re-harvests it: see `expandedUris`.
-    expandedUris.add(parsed.uri);
-    lastCanvas = { title: opened.title, model: merged, sourceUri: opened.sourceUri };
-    deps.canvas.update(merged);
+    // Remembered so the next refresh re-harvests it (CanvasHost.memory).
+    deps.canvas.memory.rememberUri(parsed.uri);
+    deps.canvas.update({ ...opened, model: merged });
   }
 
-  return {
-    run,
-    expand,
-    get lastCanvas() {
-      return lastCanvas;
-    },
-  };
+  return { run, expand };
 }
 
-// ---------------------------------------------------------------------------
-// Target resolution — same rules as the class-diagram command
-// ---------------------------------------------------------------------------
-
-async function resolveTarget(resource: vscode.Uri | undefined): Promise<Target | undefined> {
-  const uri = resource ?? vscode.window.activeTextEditor?.document.uri;
-  if (uri === undefined) {
-    return undefined;
-  }
-
-  let isDirectory = false;
-  try {
-    const stat = await vscode.workspace.fs.stat(uri);
-    isDirectory = stat.type === vscode.FileType.Directory;
-  } catch {
-    isDirectory = false;
-  }
-
-  return {
-    scope: { kind: isDirectory ? 'folder' : 'file', uri: uri.toString() },
-    title: basename(uri),
-  };
-}
-
-function basename(uri: vscode.Uri): string {
-  const segments = uri.path.split('/').filter((segment) => segment.length > 0);
-  return segments[segments.length - 1] ?? uri.path;
-}
 
 // ---------------------------------------------------------------------------
 // The harvest, wrapped in progress + cancellation
@@ -340,7 +277,7 @@ function basename(uri: vscode.Uri): string {
 
 async function harvest(
   symbols: SymbolSource,
-  target: Target,
+  target: HarvestTarget,
 ): Promise<{ model: UmlModel; cancelled: boolean }> {
   return vscode.window.withProgress(
     {
@@ -374,7 +311,7 @@ async function harvest(
  */
 async function harvestModel(
   symbols: SymbolSource,
-  target: Target,
+  target: HarvestTarget,
   options: HarvestOptions,
 ): Promise<UmlModel> {
   // Read fresh and passed *in*, exactly as in classDiagramCommand: src/harvest
@@ -386,13 +323,13 @@ async function harvestModel(
 }
 
 /** The panel title, before a session appends any `(stale)` / `(pinned)` suffix. */
-function canvasTitle(target: Target): string {
+function canvasTitle(target: HarvestTarget): string {
   return `Canvas — ${target.title}`;
 }
 
 function logRun(
   log: vscode.OutputChannel,
-  target: Target,
+  target: HarvestTarget,
   model: UmlModel,
   cancelled: boolean,
 ): void {

@@ -14,30 +14,22 @@ same options always produces byte-identical output, which is what makes golden t
 "did anything actually change?" checks possible. The boundary is enforced by lint —
 `src/render/**` may not import `vscode` or `src/harvest/**` (see `eslint.config.mjs`).
 
-## The port
+## The entry points
+
+Two pure functions, and nothing wrapping them:
 
 ```ts
-interface Renderer<TOptions = unknown> {
-  readonly id: string;      // 'plantuml'
-  readonly label: string;   // 'PlantUML'
-  render(model: UmlModel, options?: TOptions): RenderArtifact;
-}
-
-interface RenderArtifact {
-  readonly kind: 'text';
-  readonly mimeType: string; // 'text/vnd.plantuml'
-  readonly content: string;
-}
-```
-
-`plantumlRenderer` implements it by delegating to the emitter, which callers that only want the
-text can use directly:
-
-```ts
-import { emitClassDiagram, plantumlRenderer } from './render';
+import { emitClassDiagram, emitSequenceDiagram } from './render';
 
 const source = emitClassDiagram(model, { groupBy: 'directory', title: 'Library' });
 ```
+
+There was a `Renderer<TOptions>`/`RenderArtifact` port here until 2026-08-31 (decision 03). It was
+implemented once, by `plantumlRenderer`, and called by nothing: the commands, the preview and the
+export path all import the emitter directly, and the two interactive renderers never produce an
+artifact at all — they receive the IR over a bridge and draw it in a webview. It was deleted in the
+wave-2 clean-code sprint (boards/project-backlog/31); see the dated amendment on
+decisions/03-pluggable-renderers-plantuml-first.md and the as-built note in docs/02-architecture.md.
 
 ## Mapping
 
@@ -251,10 +243,10 @@ adds a sibling structure, `CallGraph` (`src/ir/callGraph.ts`), and the emitter t
 emitSequenceDiagram(graph: CallGraph, options?: EmitSequenceDiagramOptions): string
 ```
 
-The `Renderer<TOptions>` port is typed for `UmlModel`, so there is deliberately **no**
-`sequenceRenderer` in v0.1.0 — the command calls the emitter directly, as the preview and export
-paths already do for classes. Generalising `Renderer` over its input type is a later decision
-(it affects card 19's Mermaid emitter too).
+There is deliberately no `sequenceRenderer` wrapper: the command calls the emitter directly, as the
+preview and export paths do for classes. That used to be a note about the `Renderer<TOptions>` port
+being typed for `UmlModel`; the port is gone (see "The entry points" above), and calling the emitter
+directly is simply what every caller does now.
 
 ## Mapping
 

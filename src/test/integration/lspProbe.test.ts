@@ -43,7 +43,7 @@ async function documentSymbols(uri: vscode.Uri): Promise<vscode.DocumentSymbol[]
   );
   console.log(
     `[probe] documentSymbols ${uri.path.split('/').pop()}: ${outcome.value.length} top-level, ` +
-      `${outcome.attempts} attempt(s), degraded=${outcome.degraded}`,
+      `degraded=${outcome.degraded}`,
   );
   return [...outcome.value];
 }

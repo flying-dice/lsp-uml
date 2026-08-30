@@ -5,12 +5,13 @@ import type {
   SourceLocation,
   UmlEntity,
   UmlMember,
+  UmlModel,
   UmlRelationship,
 } from '../../ir';
 import { COMPLETENESS_FULL, createModel, makeEntityId } from '../../ir';
 
+import type { EmitClassDiagramOptions } from './emit';
 import { DEFAULT_HEADER, emitClassDiagram } from './emit';
-import { PLANTUML_MIME_TYPE, plantumlRenderer } from './renderer';
 
 const URI = 'file:///work/src/library.ts';
 const GENERATED_AT = '2026-08-30T00:00:00.000Z';
@@ -49,12 +50,23 @@ function model(
   });
 }
 
-/** Most goldens drop the header so the expected string stays about the mapping. */
-const bare = { skinparams: false } as const;
+/**
+ * Emit and strip {@link DEFAULT_HEADER} so a golden stays about the IR→PlantUML
+ * mapping rather than restating five `skinparam` lines twenty times.
+ *
+ * A helper rather than the `skinparams: false` option this file used to pass:
+ * the emitter has no header switch any more (boards/project-backlog/31, KISS
+ * 0.45 — nothing in production ever set one), so the test does its own trimming
+ * on output the emitter really produces. "emits the default skinparam header and
+ * a title" below still pins that the header IS written.
+ */
+function bare(source: UmlModel, options: EmitClassDiagramOptions = {}): string {
+  return emitClassDiagram(source, options).replace(`\n\n${DEFAULT_HEADER.join('\n')}`, '');
+}
 
 describe('emitClassDiagram — document shape', () => {
   it('emits a bare wrapper for an empty model', () => {
-    expect(emitClassDiagram(model([]), bare)).toBe('@startuml\n@enduml\n');
+    expect(bare(model([]))).toBe('@startuml\n@enduml\n');
   });
 
   it('emits the default skinparam header and a title', () => {
@@ -71,8 +83,8 @@ describe('emitClassDiagram — document shape', () => {
   });
 
   it('is deterministic: entity order does not depend on IR order', () => {
-    const a = emitClassDiagram(model([entity('Zebra'), entity('Apple')]), bare);
-    const b = emitClassDiagram(model([entity('Apple'), entity('Zebra')]), bare);
+    const a = bare(model([entity('Zebra'), entity('Apple')]));
+    const b = bare(model([entity('Apple'), entity('Zebra')]));
     expect(a).toBe(b);
     expect(a).toBe(
       ['@startuml', '', 'class "Apple" as Apple', 'class "Zebra" as Zebra', '@enduml', ''].join('\n'),
@@ -94,7 +106,7 @@ describe('emitClassDiagram — entities and members', () => {
       ],
     });
 
-    expect(emitClassDiagram(model([book]), bare)).toBe(
+    expect(bare(model([book]))).toBe(
       [
         '@startuml',
         '',
@@ -137,7 +149,7 @@ describe('emitClassDiagram — entities and members', () => {
       members: [member('Active', { kind: 'enumMember', detail: '= "active"' })],
     });
 
-    expect(emitClassDiagram(model([service, status]), bare)).toBe(
+    expect(bare(model([service, status]))).toBe(
       [
         '@startuml',
         '',
@@ -177,7 +189,7 @@ describe('emitClassDiagram — entities and members', () => {
       entity('Mystery', { kind: 'unknown' }),
     ];
 
-    expect(emitClassDiagram(model(entities), bare)).toBe(
+    expect(bare(model(entities))).toBe(
       [
         '@startuml',
         '',
@@ -205,7 +217,7 @@ describe('emitClassDiagram — entities and members', () => {
       entity('Member', { location: loc(0, 'file:///work/src/domain/member.ts') }),
     ];
 
-    expect(emitClassDiagram(model(entities), { ...bare, groupBy: 'directory' })).toBe(
+    expect(bare(model(entities), { groupBy: 'directory' })).toBe(
       [
         '@startuml',
         '',
@@ -240,7 +252,7 @@ describe('emitClassDiagram — relationships', () => {
       { from: id('Derived'), to: id('Base'), kind: 'inheritance' as const },
     ];
 
-    expect(emitClassDiagram(model(entities, relationships), bare)).toBe(
+    expect(bare(model(entities, relationships))).toBe(
       [
         '@startuml',
         '',
@@ -269,7 +281,7 @@ describe('emitClassDiagram — relationships', () => {
       },
     ];
 
-    expect(emitClassDiagram(model([entity('Book')], relationships), bare)).toBe(
+    expect(bare(model([entity('Book')], relationships))).toBe(
       [
         '@startuml',
         '',
@@ -285,48 +297,16 @@ describe('emitClassDiagram — relationships', () => {
     );
   });
 
-  it('omits dangling edges with a visible comment when asked to skip', () => {
-    const relationships = [
-      {
-        from: makeEntityId(URI, 'Book'),
-        to: makeEntityId('file:///work/src/people.ts', 'Member'),
-        kind: 'association' as const,
-      },
-      {
-        from: makeEntityId('file:///work/src/people.ts', 'Member'),
-        to: makeEntityId(URI, 'Book'),
-        kind: 'dependency' as const,
-      },
-    ];
-
-    expect(
-      emitClassDiagram(model([entity('Book')], relationships), {
-        ...bare,
-        danglingEndpoints: 'skip',
-      }),
-    ).toBe(
-      [
-        '@startuml',
-        '',
-        'class "Book" as Book',
-        '',
-        "' 2 relationship(s) omitted: endpoint outside the harvest scope",
-        '@enduml',
-        '',
-      ].join('\n'),
-    );
-  });
 });
 
 describe('emitClassDiagram — completeness', () => {
   const partial: Completeness = { members: 'full', inheritance: 'none', associations: 'partial' };
 
   it('appends a partial-data note covering each incomplete axis and any meta note', () => {
-    const diagram = emitClassDiagram(
+    const diagram = bare(
       model([entity('Book', { completeness: partial })], [], [
         'Type hierarchy provider unavailable for TypeScript',
       ]),
-      bare,
     );
 
     expect(diagram).toBe(
@@ -352,19 +332,11 @@ describe('emitClassDiagram — completeness', () => {
       entity('Book', { completeness: COMPLETENESS_FULL }),
       entity('Member', { completeness: { ...COMPLETENESS_FULL, members: 'partial' } }),
     ]);
-    expect(emitClassDiagram(mixed, bare)).toContain(
+    expect(bare(mixed)).toContain(
       '* members partial — some entities were only partially enumerated',
     );
 
-    expect(emitClassDiagram(model([entity('Book')]), bare)).not.toContain('PARTIAL_DATA');
-  });
-
-  it('can be suppressed', () => {
-    const diagram = emitClassDiagram(model([entity('Book', { completeness: partial })]), {
-      ...bare,
-      completenessNote: false,
-    });
-    expect(diagram).not.toContain('PARTIAL_DATA');
+    expect(bare(model([entity('Book')]))).not.toContain('PARTIAL_DATA');
   });
 });
 
@@ -381,7 +353,7 @@ describe('emitClassDiagram — escaping', () => {
       entity('Say"Hi"'),
     ];
 
-    expect(emitClassDiagram(model(entities), bare)).toBe(
+    expect(bare(model(entities))).toBe(
       [
         '@startuml',
         '',
@@ -410,7 +382,7 @@ describe('emitClassDiagram — escaping', () => {
       },
     ];
 
-    expect(emitClassDiagram(model(entities, relationships), bare)).toBe(
+    expect(bare(model(entities, relationships))).toBe(
       [
         '@startuml',
         '',
@@ -422,17 +394,5 @@ describe('emitClassDiagram — escaping', () => {
         '',
       ].join('\n'),
     );
-  });
-});
-
-describe('plantumlRenderer', () => {
-  it('wraps the emitter in a text artifact', () => {
-    const artifact = plantumlRenderer.render(model([entity('Book')]), bare);
-    expect(artifact).toEqual({
-      kind: 'text',
-      mimeType: PLANTUML_MIME_TYPE,
-      content: emitClassDiagram(model([entity('Book')]), bare),
-    });
-    expect(plantumlRenderer.id).toBe('plantuml');
   });
 });

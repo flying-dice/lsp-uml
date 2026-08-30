@@ -9,10 +9,8 @@
 export type {
   Completeness,
   CompletenessLevel,
-  CreateModelInput,
   EntityId,
   EntityKind,
-  HarvestPhase,
   HarvestScope,
   MemberKind,
   Position,
@@ -22,7 +20,6 @@ export type {
   UmlEntity,
   UmlMember,
   UmlModel,
-  UmlModelMeta,
   UmlRelationship,
   Visibility,
 } from './model';
@@ -32,20 +29,21 @@ export {
   COMPLETENESS_NONE,
   IR_VERSION,
   createModel,
-  findEntity,
   makeEntityId,
   makeRelationshipKey,
-  mergeCompleteness,
   mergeEntities,
   mergeModels,
   parseEntityId,
 } from './model';
 
+/** UML notation shared by every view — visibility glyphs (`./displayVocab.ts`). */
+export { VISIBILITY_GLYPHS } from './displayVocab';
+
 /**
  * The driven-side ports (`src/ir/ports.ts`). They live in the core because a
  * port belongs to the side that needs it: `src/app/` states these contracts and
- * `src/harvest/` satisfies them. `src/harvest/ports.ts` still re-exports them
- * for importers that have not moved yet.
+ * `src/harvest/` satisfies them. every importer names this barrel or
+ * `./ports` directly since card 31.
  */
 export type {
   CallGraphOptions,
@@ -57,6 +55,17 @@ export type {
   ResolvedCallable,
   SymbolSource,
 } from './ports';
+
+/** Which files a diagram was built from, and whether a URI is inside a scope (`./contributing.ts`). */
+export { contributingUrisOfGraph, contributingUrisOfModel, scopeContains } from './contributing';
+
+/** Questions about a model's members that more than one caller asks (`./memberQueries.ts`). */
+export type { CallableMember } from './memberQueries';
+export {
+  CALLABLE_MEMBER_KINDS,
+  callableMembers,
+  isCallableMemberKind,
+} from './memberQueries';
 
 /**
  * The call graph — the sequence-diagram IR
@@ -73,7 +82,6 @@ export type {
   CallNodeId,
   CallParticipant,
   CreateCallGraphInput,
-  OrderableCall,
   ParticipantId,
   ParticipantKind,
 } from './callGraph';
@@ -87,9 +95,7 @@ export type {
  * `src/canvasBridge/`.
  */
 export type {
-  BuildScene3dOptions,
   CallBudget,
-  Scene3dMeta,
   Scene3dModel,
   SceneFlow,
   SceneLink,
@@ -99,24 +105,17 @@ export type {
 
 export {
   MAX_ENTITIES,
-  SCENE3D_VERSION,
   STATIC_CALL_DISCLOSURE,
   buildScene3dModel,
 } from './scene3d';
 
 export {
-  callsFrom,
   createCallGraph,
-  findCallNode,
-  findParticipant,
-  isExternalParticipantId,
   makeCallNodeId,
   makeExternalParticipantId,
   makeParticipantId,
   mergeCallGraphs,
   orderCallsFrom,
-  participantOf,
   participantsInFirstUseOrder,
-  qualifiedCallName,
   withoutExternals,
 } from './callGraph';

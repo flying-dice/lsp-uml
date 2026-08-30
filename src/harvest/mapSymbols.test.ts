@@ -284,9 +284,8 @@ describe('mapDocumentSymbols', () => {
     });
   });
 
-  it('stamps the structure phase and a caller-supplied timestamp', () => {
+  it('stamps a caller-supplied timestamp', () => {
     const model = mapDocumentModel(URI, [symbol('Book', SymbolKindCode.Class, [0, 1])], '2026-08-30T00:00:00.000Z');
-    expect(model.meta.phases).toEqual(['structure']);
     expect(model.meta.generatedAt).toBe('2026-08-30T00:00:00.000Z');
     expect(model.entities).toHaveLength(1);
   });

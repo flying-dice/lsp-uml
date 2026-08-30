@@ -6,7 +6,7 @@
  * Real extension host, real tsserver, real saves — the same shape as
  * src/test/integration/liveupdate.test.ts, and for the same reason: a session's
  * staleness, pin state and refresh count are host-side facts with no UI the
- * host can read back, so they are read through `LspUmlApi.activeSession`.
+ * host can read back, so they are read through `LspUmlTestApi.activeSession`.
  *
  * ## The split, again
  *
@@ -34,7 +34,7 @@ import * as path from 'node:path';
 
 import * as vscode from 'vscode';
 
-import type { LspUmlApi } from '../../extension';
+import type { LspUmlApi, LspUmlTestApi } from '../../extension';
 
 const EXTENSION_ID = 'jonathanturnock.lsp-uml';
 const CLASS_DIAGRAM = 'lsp-uml.generateClassDiagram';
@@ -76,14 +76,16 @@ async function setDefaultRenderer(value: string | undefined): Promise<void> {
 describe('canvassession: the canvas as a live render target', function () {
   this.timeout(300_000);
 
-  let api: LspUmlApi;
+  let api: LspUmlTestApi;
   let workDir: string;
   let mediaFile: vscode.Uri;
 
   before(async () => {
     const extension = vscode.extensions.getExtension<LspUmlApi>(EXTENSION_ID);
     assert.ok(extension, `extension ${EXTENSION_ID} not found in the host`);
-    api = await extension.activate();
+    // Everything a host test can observe lives under `__test` — the extension
+    // itself has no public API (src/extension.ts).
+    api = (await extension.activate()).__test;
     assert.ok(api, 'activate() returned no API');
 
     const folder = vscode.workspace.workspaceFolders?.[0];

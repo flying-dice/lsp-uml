@@ -65,10 +65,6 @@ export function makeExternalParticipantId(name: string): ParticipantId {
   return `${EXTERNAL_PREFIX}${name}`;
 }
 
-export function isExternalParticipantId(id: ParticipantId): boolean {
-  return id.startsWith(EXTERNAL_PREFIX);
-}
-
 export function makeCallNodeId(
   participantId: ParticipantId,
   symbolName: string,
@@ -228,42 +224,16 @@ export function createCallGraph(input: CreateCallGraphInput): CallGraph {
 // Queries
 // ---------------------------------------------------------------------------
 
-export function findCallNode(graph: CallGraph, id: CallNodeId): CallNode | undefined {
-  return graph.nodes.find((node) => node.id === id);
-}
-
-export function findParticipant(
-  graph: CallGraph,
-  id: ParticipantId,
-): CallParticipant | undefined {
-  return graph.participants.find((participant) => participant.id === id);
-}
-
-/** The participant a callable belongs to, or `undefined` if either is unknown. */
-export function participantOf(graph: CallGraph, id: CallNodeId): CallParticipant | undefined {
-  const node = findCallNode(graph, id);
-  return node === undefined ? undefined : findParticipant(graph, node.participantId);
-}
-
-/** `Catalog.find` — for logs, titles and messages. Falls back to the bare name. */
-export function qualifiedCallName(graph: CallGraph, id: CallNodeId): string {
-  const node = findCallNode(graph, id);
-  if (node === undefined) {
-    return id;
-  }
-  const participant = findParticipant(graph, node.participantId);
-  return participant === undefined ? node.symbolName : `${participant.name}.${node.symbolName}`;
-}
-
 /**
- * The calls made by one callable, in message order.
- *
- * Used by the emitter to walk the graph depth-first from the root; a plain
- * filter is fine because a sequence-diagram graph is small by construction
- * (bounded by `maxDepth` and by how much a human can read).
+ * Module-private: the only caller is {@link participantsInFirstUseOrder}. There
+ * used to be a public family of these (`findParticipant`, `participantOf`,
+ * `qualifiedCallName`, `callsFrom`) written in anticipation of renderers that
+ * would want them; none ever did — the emitter and the canvas layout each build
+ * the index they need once, which is the right shape for a walk — so they were
+ * dropped in the wave-2 clean-code sprint (boards/project-backlog/31, KISS 0.45).
  */
-export function callsFrom(graph: CallGraph, id: CallNodeId): readonly Call[] {
-  return graph.calls.filter((call) => call.from === id);
+function findCallNode(graph: CallGraph, id: CallNodeId): CallNode | undefined {
+  return graph.nodes.find((node) => node.id === id);
 }
 
 /**
@@ -396,7 +366,7 @@ function callIdentity(call: Call): string {
     call.callSite === undefined
       ? '-'
       : `${call.callSite.uri}@${call.callSite.range.start.line}:${call.callSite.range.start.character}`;
-  return `${call.from} ${call.to} ${at}`;
+  return `${call.from}\u0000${call.to}\u0000${at}`;
 }
 
 /** The depth `node` sits at in `graph`: 0 for the root, else the call that reaches it. */

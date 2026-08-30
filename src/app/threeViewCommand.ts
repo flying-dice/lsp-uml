@@ -46,21 +46,28 @@
 
 import * as vscode from 'vscode';
 
-import type { CallGraphSource, HarvestOptions, SymbolSource } from '../harvest';
-import type { CallBudget, CallGraph, HarvestScope, Scene3dModel, UmlModel } from '../ir';
+import type {
+  CallBudget,
+  CallGraph,
+  CallGraphSource,
+  HarvestOptions,
+  Scene3dModel,
+  SymbolSource,
+  UmlModel,
+} from '../ir';
 import { buildScene3dModel } from '../ir';
+import { CALL_DEPTH, ROOT_CAP, emptyCallBudget, sampleCallFlows } from './callFlowPass';
 import type { ThreePanel } from '../three';
+import type { HarvestTarget } from './harvestTarget';
+import { resolveHarvestTarget } from './harvestTarget';
 import { signatureLookup } from './settings';
 
 /**
- * How many method/constructor members the call pass walks. Fifty is the number
- * decision 16 fixes: enough to populate a scene from the busiest types in
- * scope, small enough that the pass stays a few seconds on a warm server.
+ * The bounds of the call pass live with the pass itself
+ * (./callFlowPass.ts). Re-exported because they are part of what card 30's
+ * end-to-end suite asserts against and because decision 16 names them.
  */
-export const ROOT_CAP = 50;
-
-/** Levels of outgoing calls per root. See the header for why this is 1. */
-export const CALL_DEPTH = 1;
+export { CALL_DEPTH, ROOT_CAP };
 
 export interface ThreeViewCommandDeps {
   readonly symbols: SymbolSource;
@@ -102,16 +109,12 @@ export interface ThreeViewCommand {
   readonly lastThreeView: OpenedThreeView | undefined;
 }
 
-interface Target {
-  readonly scope: HarvestScope;
-  readonly title: string;
-}
 
 export function createThreeViewCommand(deps: ThreeViewCommandDeps): ThreeViewCommand {
   let lastThreeView: OpenedThreeView | undefined;
 
   async function run(resource?: vscode.Uri): Promise<void> {
-    const target = await resolveTarget(resource);
+    const target = await resolveHarvestTarget(resource);
     if (target === undefined) {
       void vscode.window.showWarningMessage(
         'LSP UML: open a file, or right-click a file or folder in the Explorer, to open it in the 3D view.',
@@ -123,7 +126,7 @@ export function createThreeViewCommand(deps: ThreeViewCommandDeps): ThreeViewCom
     try {
       harvested = await harvestScene(deps, target);
     } catch (error) {
-      // Both ports contract not to reject (src/harvest/ports.ts), so this is a
+      // Both ports contract not to reject (src/ir/ports.ts), so this is a
       // bug rather than a weak language server.
       deps.log.appendLine(`[error] 3d view ${target.title}: ${describeError(error)}`);
       void vscode.window
@@ -172,34 +175,6 @@ export function createThreeViewCommand(deps: ThreeViewCommandDeps): ThreeViewCom
   };
 }
 
-// ---------------------------------------------------------------------------
-// Target resolution — same rules as the canvas command
-// ---------------------------------------------------------------------------
-
-async function resolveTarget(resource: vscode.Uri | undefined): Promise<Target | undefined> {
-  const uri = resource ?? vscode.window.activeTextEditor?.document.uri;
-  if (uri === undefined) {
-    return undefined;
-  }
-
-  let isDirectory = false;
-  try {
-    const stat = await vscode.workspace.fs.stat(uri);
-    isDirectory = stat.type === vscode.FileType.Directory;
-  } catch {
-    isDirectory = false;
-  }
-
-  return {
-    scope: { kind: isDirectory ? 'folder' : 'file', uri: uri.toString() },
-    title: basename(uri),
-  };
-}
-
-function basename(uri: vscode.Uri): string {
-  const segments = uri.path.split('/').filter((segment) => segment.length > 0);
-  return segments[segments.length - 1] ?? uri.path;
-}
 
 // ---------------------------------------------------------------------------
 // The two passes, under one progress notification
@@ -212,12 +187,14 @@ function basename(uri: vscode.Uri): string {
  * The two halves are reported differently on purpose. The symbol harvest knows
  * its total once files are enumerated and reports a percentage; the call pass
  * knows its total up front (the roots it selected) and reports "n of m", which
- * is the only honest number a call walk has (src/app/sequenceDiagramCommand.ts
- * makes the same distinction).
+ * is the only honest number a call walk has (src/app/sequenceHarvest.ts makes
+ * the same distinction). Splitting the bar between them is *this* function's
+ * job — it is the only place that knows both passes share one notification —
+ * which is exactly why `sampleCallFlows` reports counts rather than percentages.
  */
 async function harvestScene(
   deps: ThreeViewCommandDeps,
-  target: Target,
+  target: HarvestTarget,
 ): Promise<{ model: UmlModel; graphs: CallGraph[]; budget: CallBudget; cancelled: boolean }> {
   return vscode.window.withProgress(
     {
@@ -246,122 +223,29 @@ async function harvestScene(
           : await deps.symbols.harvestScope(target.scope, options);
 
       if (token.isCancellationRequested) {
-        return { model, graphs: [], budget: emptyBudget(), cancelled: true };
+        return { model, graphs: [], budget: emptyCallBudget(), cancelled: true };
       }
 
-      const roots = selectRoots(model);
-      const { graphs, walked } = await walkRoots(deps, roots.walk, token, (done) => {
-        const percent = 50 + Math.round((done / Math.max(1, roots.walk.length)) * 50);
+      const { graphs, budget } = await sampleCallFlows(deps, model, token, (done, total) => {
+        const percent = 50 + Math.round((done / Math.max(1, total)) * 50);
         progress.report({
           increment: percent - reported,
-          message: `outgoing calls ${done}/${roots.walk.length}`,
+          message: `outgoing calls ${done}/${total}`,
         });
         reported = percent;
       });
 
-      return {
-        model,
-        graphs,
-        budget: {
-          rootsWalked: walked,
-          rootCap: ROOT_CAP,
-          depth: CALL_DEPTH,
-          rootsSkipped: roots.skipped,
-        },
-        cancelled: token.isCancellationRequested,
-      };
+      return { model, graphs, budget, cancelled: token.isCancellationRequested };
     },
   );
 }
 
-/** Where one call walk starts. */
-interface Root {
-  readonly uri: string;
-  readonly line: number;
-  readonly character: number;
-  readonly label: string;
-}
-
-/**
- * The methods and constructors of the harvested entities, in model order,
- * truncated at {@link ROOT_CAP}.
- *
- * Fields, properties and enum members are not roots: `prepareCallHierarchy` on
- * a field either answers nothing or answers about its initialiser, and either
- * way it is a round trip spent on something that cannot call anything.
- */
-function selectRoots(model: UmlModel): { walk: Root[]; skipped: number } {
-  const all: Root[] = [];
-  for (const entity of model.entities) {
-    for (const member of entity.members) {
-      if (member.kind !== 'method' && member.kind !== 'constructor') {
-        continue;
-      }
-      all.push({
-        uri: member.location.uri,
-        line: member.location.range.start.line,
-        character: member.location.range.start.character,
-        label: `${entity.name}.${member.name}`,
-      });
-    }
-  }
-  return { walk: all.slice(0, ROOT_CAP), skipped: Math.max(0, all.length - ROOT_CAP) };
-}
-
-/**
- * Walk each root sequentially.
- *
- * Sequential rather than concurrent on purpose: a language server is one
- * process, the port already fans out inside a single walk
- * (`CallGraphOptions.maxConcurrency`), and stacking fifty independent walks on
- * top of that is how a harvest turns into a hung editor. `crabviz` goes fully
- * sequential for the same reason (src/harvest/ports.ts).
- *
- * A root that fails contributes nothing and does not stop the pass: one method
- * the server cannot answer about must not cost the user the whole scene.
- */
-async function walkRoots(
-  deps: ThreeViewCommandDeps,
-  roots: readonly Root[],
-  token: vscode.CancellationToken,
-  onProgress: (done: number) => void,
-): Promise<{ graphs: CallGraph[]; walked: number }> {
-  const graphs: CallGraph[] = [];
-  let walked = 0;
-
-  for (const root of roots) {
-    if (token.isCancellationRequested) {
-      break;
-    }
-    try {
-      const outcome = await deps.calls.harvestCallGraph(
-        root.uri,
-        { line: root.line, character: root.character },
-        { maxDepth: CALL_DEPTH, includeExternal: false, cancellation: token },
-      );
-      if (outcome.status === 'ok') {
-        graphs.push(outcome.graph);
-      }
-    } catch (error) {
-      deps.log.appendLine(`[warn] 3d view: call walk from ${root.label} failed: ${describeError(error)}`);
-    }
-    walked += 1;
-    onProgress(walked);
-  }
-
-  return { graphs, walked };
-}
-
-function emptyBudget(): CallBudget {
-  return { rootsWalked: 0, rootCap: ROOT_CAP, depth: CALL_DEPTH, rootsSkipped: 0 };
-}
-
 /** The panel title. No `(stale)` / `(pinned)` suffix: the view has no session. */
-function threeTitle(target: Target): string {
+function threeTitle(target: HarvestTarget): string {
   return `3D — ${target.title}`;
 }
 
-function logRun(log: vscode.OutputChannel, target: Target, scene: Scene3dModel): void {
+function logRun(log: vscode.OutputChannel, target: HarvestTarget, scene: Scene3dModel): void {
   const { callBudget } = scene.meta;
   log.appendLine(
     `[${scene.meta.generatedAt}] 3d view ${target.scope.kind} ${target.title}: ` +

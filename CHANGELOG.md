@@ -151,6 +151,56 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   Diagram-tab title-bar icons (refresh/pin/export) are untouched; they are
   toolbar affordances, not context-menu entries.
 
+- **The 3D view's static-call disclosure is now painted from the scene**, not
+  from a copy of the sentence baked into the page. The scene model carries
+  `meta.staticCallDisclosure` precisely so that a view cannot draw pulses
+  without it, and the bridge rejects a scene that arrives without it — but the
+  page had the sentence hard-coded, so the caveat showed up whether or not the
+  scene supplied one and the guard could never actually bite. The panel is now
+  empty until a scene fills it. Nothing looks different; the difference is that
+  the guarantee is real.
+
+### Removed
+
+*Internal API only — nothing here is user-visible.*
+
+- **The pluggable renderer port** (`Renderer<TOptions>`, `RenderArtifact`,
+  `plantumlRenderer`, `PLANTUML_MIME_TYPE`). Decision 03 specified it and it was
+  built, but no call site ever went through it: the commands, the preview and
+  the export path all call `emitClassDiagram` / `emitSequenceDiagram` directly,
+  and the two interactive renderers never produce an artifact at all — they
+  receive the IR over a bridge and draw it in a webview. "Text, image, or
+  webview" was never one return type; what renderers share is their *input*,
+  which decisions/02 already guarantees. `src/render/` now exports the two
+  emitters and nothing else. See the dated amendment on
+  `decisions/03-pluggable-renderers-plantuml-first.md`.
+- **Seven emitter options no production caller ever set** —
+  `danglingEndpoints`, `skinparams`, `completenessNote` on the class emitter;
+  `skinparams`, `activation`, `staticNote`, `notesFooter` on the sequence
+  emitter. Two of them could only make the output less honest: `'skip'` dropped
+  relationship endpoints the merge deliberately keeps, and `staticNote: false`
+  suppressed the standing "static call sites, not observed execution" caveat —
+  the one disclosure a static call graph can never truthfully omit. Defaults are
+  now the behaviour.
+- **Eight write-only fields on the 3D scene model** — `SceneSphere.group`,
+  `qualifiedName` and `memberCount`, `SceneLink.label`, `Scene3dMeta`'s
+  `sceneVersion` / `irVersion` / `scope`, and `CallBudget.rootCap` — plus
+  `SCENE3D_VERSION`. All were written by the builder and read by nothing; bridge
+  compatibility is negotiated by `THREE_PROTOCOL_VERSION`, which is checked.
+  `group` was the one decisions/16 promised would become a directory hue family;
+  it is dropped rather than wired, because the legend paints one swatch per
+  entity *kind* from the same palette the spheres use, and a second meaning for
+  hue would make that legend lie. Recorded as a dated amendment on
+  `decisions/16-3d-system-view.md`.
+- **`UmlModelMeta.phases`** and the `HarvestPhase` union — written by the
+  harvest passes, merged by `mergeModels`, read by nobody. Per-entity
+  `completeness` is what renderers and the partial-data footer actually consult,
+  and it answers the more useful question.
+- **Six speculative IR query helpers** (`findEntity`, `findParticipant`,
+  `participantOf`, `qualifiedCallName`, `callsFrom`,
+  `isExternalParticipantId`), six unused barrel re-exports, and
+  `RetryOptions.factor` / `RetryOutcome.attempts` / `RetryOutcome.errors`.
+
 ### Fixed
 
 - **Sequence diagrams rendered as "Syntax Error?" instead of a diagram.** The

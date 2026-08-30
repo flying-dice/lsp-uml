@@ -66,34 +66,47 @@ export async function withTimeout<T>(
 export interface RetryOptions {
   /** Total attempts, including the first. Default 6. */
   readonly attempts?: number;
-  /** Delay before the second attempt, doubled thereafter. Default 300ms. */
+  /** Delay before the second attempt, {@link BACKOFF_FACTOR}×'d thereafter. Default 300ms. */
   readonly initialDelayMs?: number;
   /** Ceiling for the backoff delay. Default 3000ms. */
   readonly maxDelayMs?: number;
-  /** Backoff multiplier. Default 2. */
-  readonly factor?: number;
   /** Per-attempt timeout. Default 15000ms — cold jdtls/Roslyn starts are slow. */
   readonly timeoutMs?: number;
   /** Injectable for deterministic tests. */
   readonly sleep?: (ms: number) => Promise<void>;
 }
 
+/**
+ * Doubling, and not configurable. It was a `factor` option; six call sites
+ * across the harvest passes configure retries and not one of them ever set it
+ * (boards/project-backlog/31, KISS 0.4). What those call sites *do* vary is how
+ * long to wait and how many times — `initialDelayMs`, `maxDelayMs`, `attempts`,
+ * `timeoutMs` — which is the shape of the question a cold language server
+ * actually poses.
+ */
+const BACKOFF_FACTOR = 2;
+
 const DEFAULTS = {
   attempts: 6,
   initialDelayMs: 300,
   maxDelayMs: 3_000,
-  factor: 2,
   timeoutMs: 15_000,
 } as const;
 
+/**
+ * Two fields left this shape in the wave-2 clean-code sprint: `attempts` (the
+ * 1-based index of the attempt that produced `value`) and `errors` (the errors
+ * and timeouts swallowed along the way, "for diagnostics"). Neither was ever
+ * read by production code — `errors` was read nowhere at all, and `attempts`
+ * only inside one probe suite's log line. What callers act on is `degraded`,
+ * which they turn into a completeness flag or an `meta.notes` line; that is the
+ * honest disclosure surface, and an unread `Error[]` beside it only suggested
+ * there was another one.
+ */
 export interface RetryOutcome<T> {
   readonly value: T;
-  /** 1-based index of the attempt that produced `value`. */
-  readonly attempts: number;
   /** True when no attempt ever satisfied `isSatisfactory` (degraded, not failed). */
   readonly degraded: boolean;
-  /** Errors and timeouts swallowed along the way, for diagnostics. */
-  readonly errors: readonly Error[];
 }
 
 /**
@@ -114,12 +127,10 @@ export async function retryUntil<T>(
   label = 'provider command',
 ): Promise<RetryOutcome<T>> {
   const attempts = options.attempts ?? DEFAULTS.attempts;
-  const factor = options.factor ?? DEFAULTS.factor;
   const maxDelayMs = options.maxDelayMs ?? DEFAULTS.maxDelayMs;
   const timeoutMs = options.timeoutMs ?? DEFAULTS.timeoutMs;
   const sleep = options.sleep ?? defaultSleep;
 
-  const errors: Error[] = [];
   let last = fallback;
   let delay = options.initialDelayMs ?? DEFAULTS.initialDelayMs;
 
@@ -127,20 +138,21 @@ export async function retryUntil<T>(
     try {
       const value = await withTimeout(operation, timeoutMs, label);
       if (isSatisfactory(value)) {
-        return { value, attempts: attempt, degraded: false, errors };
+        return { value, degraded: false };
       }
       last = value;
-    } catch (error) {
-      errors.push(error instanceof Error ? error : new Error(String(error)));
+    } catch {
+      // Swallowed on purpose: a thrown provider command and an unhelpful one are
+      // the same situation to a caller, and `degraded` is how both are reported.
     }
 
     if (attempt < attempts) {
       await sleep(delay);
-      delay = Math.min(delay * factor, maxDelayMs);
+      delay = Math.min(delay * BACKOFF_FACTOR, maxDelayMs);
     }
   }
 
-  return { value: last, attempts, degraded: true, errors };
+  return { value: last, degraded: true };
 }
 
 /** The everyday "a provider answered with something" predicate. */

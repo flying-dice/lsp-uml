@@ -63,7 +63,8 @@ describe('retryUntil', () => {
       [],
       { sleep },
     );
-    expect(outcome).toMatchObject({ value: [1, 2], attempts: 1, degraded: false });
+    expect(outcome).toEqual({ value: [1, 2], degraded: false });
+    // No sleep at all is the assertion that matters: one attempt happened.
     expect(delays).toEqual([]);
   });
 
@@ -79,21 +80,23 @@ describe('retryUntil', () => {
       { sleep, initialDelayMs: 100 },
     );
     expect(outcome.value).toEqual(['MediaItem']);
-    expect(outcome.attempts).toBe(3);
     expect(outcome.degraded).toBe(false);
+    // Two sleeps — so three attempts — and the second one doubled.
     expect(delays).toEqual([100, 200]);
   });
 
-  it('backs off exponentially up to the cap', async () => {
+  it('doubles the delay up to the cap', async () => {
+    // The factor is fixed at 2 and no longer an option — no call site ever set
+    // one (boards/project-backlog/31). What callers do vary is the two ends:
+    // where the backoff starts and where it stops.
     const { sleep, delays } = recordingSleep();
     await retryUntil(() => Promise.resolve([]), isNonEmptyArray, [], {
       sleep,
       attempts: 6,
       initialDelayMs: 100,
-      factor: 3,
-      maxDelayMs: 1_000,
+      maxDelayMs: 400,
     });
-    expect(delays).toEqual([100, 300, 900, 1_000, 1_000]);
+    expect(delays).toEqual([100, 200, 400, 400, 400]);
   });
 
   it('reports degraded rather than throwing when every attempt is empty', async () => {
@@ -103,11 +106,10 @@ describe('retryUntil', () => {
       sleep,
       attempts: 3,
     });
-    expect(outcome).toMatchObject({ value: [], attempts: 3, degraded: true });
-    expect(outcome.errors).toEqual([]);
+    expect(outcome).toEqual({ value: [], degraded: true });
   });
 
-  it('swallows thrown errors, collects them, and keeps trying', async () => {
+  it('swallows thrown errors and keeps trying', async () => {
     let call = 0;
     const { sleep } = recordingSleep();
     const outcome = await retryUntil(
@@ -122,12 +124,11 @@ describe('retryUntil', () => {
       [],
       { sleep },
     );
+    // Two rejections, then a success: the run neither throws nor degrades, and
+    // `call === 3` is the proof it kept going rather than short-circuiting.
     expect(outcome.value).toEqual(['ok']);
     expect(outcome.degraded).toBe(false);
-    expect(outcome.errors.map((error) => error.message)).toEqual([
-      'attempt 1 failed',
-      'attempt 2 failed',
-    ]);
+    expect(call).toBe(3);
   });
 
   it('falls back to the supplied value when nothing ever succeeded', async () => {
@@ -140,7 +141,6 @@ describe('retryUntil', () => {
     );
     expect(outcome.value).toEqual(['fallback']);
     expect(outcome.degraded).toBe(true);
-    expect(outcome.errors).toHaveLength(2);
   });
 
   it('treats a per-attempt timeout as a failed attempt, not a failed run', async () => {
@@ -155,8 +155,12 @@ describe('retryUntil', () => {
       [],
       { sleep, timeoutMs: 10 },
     );
+    // The first attempt never settles; `withTimeout` abandons it and the run
+    // goes on to the second, which is exactly what "a failed attempt, not a
+    // failed run" means.
     expect(outcome.value).toEqual(['late']);
-    expect(outcome.errors[0]).toBeInstanceOf(TimeoutError);
+    expect(outcome.degraded).toBe(false);
+    expect(call).toBe(2);
   });
 });
 

@@ -46,7 +46,16 @@ import { isPreviewOutbound, renderMessage, requestExportMessage } from './protoc
 import type { PreviewExportFormat } from './protocol';
 import type { PlantumlPreview, PreviewSubscription } from './types';
 
-const VIEW_TYPE = 'lsp-uml.plantumlPreview';
+/**
+ * The webview view type this panel registers under — the single source of that
+ * string for the extension host (card 31, COUPLING 0.55). See the twin note on
+ * `CANVAS_VIEW_TYPE` (src/canvas/canvasPanel.ts) for why it is exported and
+ * which copy remains: `package.json`'s `activeWebviewPanelId ==
+ * 'lsp-uml.plantumlPreview'` when-clauses.
+ */
+export const PREVIEW_VIEW_TYPE = 'lsp-uml.plantumlPreview';
+
+const VIEW_TYPE = PREVIEW_VIEW_TYPE;
 
 /**
  * Everything the page loads, all under `out/media` — which is why

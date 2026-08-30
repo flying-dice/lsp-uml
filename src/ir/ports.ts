@@ -11,7 +11,9 @@
  * wrong way: on paper the application layer depended on the VS Code adapter.
  * Nothing broke, because the file itself is `vscode`-free, but the layering was
  * only true by accident. Card 31 moved them here, beside the IR they speak in.
- * `src/harvest/ports.ts` re-exports them for compatibility.
+ * The compatibility re-export that
+ * `src/harvest/ports.ts` carried through wave 1 is gone: every importer names
+ * `src/ir` now.
  *
  * The composition root (`src/extension.ts`) constructs the concrete
  * implementations — today `VscodeSymbolSource` and `VscodeCallGraphSource`,

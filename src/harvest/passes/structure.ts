@@ -31,7 +31,7 @@ import * as vscode from 'vscode';
 
 import type { MappedDocument, PlainDocumentSymbol } from '../mapSymbols';
 import { mapDocument } from '../mapSymbols';
-import type { CancellationLike, HarvestOptions } from '../ports';
+import type { CancellationLike, HarvestOptions } from '../../ir/ports';
 import { PROVIDER_COMMANDS, executeProviderList } from '../providerCommands';
 import type { RetryOptions } from '../retry';
 import { mapWithConcurrency } from '../retry';

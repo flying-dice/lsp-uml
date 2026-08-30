@@ -6,8 +6,35 @@
  * ever calls `new` on one.
  */
 
-export type { ClassDiagramCommand, ClassDiagramDeps, GeneratedDiagram } from './classDiagramCommand';
+export type { ClassDiagramCommand, ClassDiagramDeps } from './classDiagramCommand';
 export { createClassDiagramCommand } from './classDiagramCommand';
+
+/**
+ * One owner per panel (card 31). Each host owns its panel handle, its single
+ * diagram-session slot and the tagged record of what that panel was last
+ * handed — so "what is on screen" has exactly one answer and no use case keeps
+ * a copy that another can silently invalidate.
+ */
+export type {
+  CallExpansion,
+  CanvasContent,
+  CanvasExpansionMemory,
+  CanvasHost,
+  CanvasHostDeps,
+  CanvasSessionRequest,
+  OpenedCanvas,
+  OpenedSequenceCanvas,
+} from './canvasHost';
+export { createCanvasHost } from './canvasHost';
+export type {
+  GeneratedDiagram,
+  GeneratedSequenceDiagram,
+  PreviewContent,
+  PreviewHost,
+  PreviewHostDeps,
+  PreviewSessionRequest,
+} from './previewHost';
+export { createPreviewHost } from './previewHost';
 
 /**
  * Live update (boards/project-backlog/08, features/live-update.feature): a
@@ -20,7 +47,6 @@ export type {
   DiagramKind,
   DiagramPayload,
   DiagramSession,
-  DiagramSessionRegistry,
   DiagramSessionSnapshot,
   DiagramSessionSpec,
   DiagramTarget,
@@ -35,13 +61,32 @@ export {
   CANVAS_SESSION_ID,
   DEFAULT_DEBOUNCE_MS,
   PREVIEW_SESSION_ID,
-  contributingUrisOfGraph,
-  contributingUrisOfModel,
   createDiagramSession,
-  createDiagramSessionRegistry,
   globalScheduler,
-  scopeContains,
 } from './diagramSession';
+
+/**
+ * The registry of live sessions — split out of `./diagramSession.ts` by card 31
+ * (SRP 0.5). The state machine and the set of live targets are different jobs
+ * that change for different reasons.
+ *
+ * The IR traversal that used to sit alongside them (`contributingUrisOfModel`,
+ * `contributingUrisOfGraph`, `scopeContains`) is not re-exported here at all —
+ * it lives in `src/ir/contributing.ts` and callers import it from `src/ir`.
+ */
+export type { DiagramSessionRegistry } from './diagramSessionRegistry';
+export { createDiagramSessionRegistry } from './diagramSessionRegistry';
+
+/**
+ * The command ids the manifest contributes, so the host code and the status-bar
+ * item cannot drift from each other (card 31, DRY 0.35).
+ */
+export type { CommandId } from './commandIds';
+export { COMMAND_IDS } from './commandIds';
+
+/** "What did the user point at?" — shared by the three URI-scoped commands. */
+export type { HarvestTarget } from './harvestTarget';
+export { basenameOfUri, resolveHarvestTarget } from './harvestTarget';
 
 export type { LiveUpdate, LiveUpdateDeps } from './liveUpdate';
 export { createLiveUpdate, refreshOnSaveEnabled } from './liveUpdate';
@@ -49,30 +94,34 @@ export { createLiveUpdate, refreshOnSaveEnabled } from './liveUpdate';
 export { createPreviewTarget } from './previewTarget';
 export { createCanvasTarget } from './canvasTarget';
 
-export type { CanvasCommand, CanvasCommandDeps, OpenedCanvas } from './canvasCommand';
+export type { CanvasCommand, CanvasCommandDeps } from './canvasCommand';
 export { createCanvasCommand } from './canvasCommand';
 
-/** Export (boards/project-backlog/11, features/export.feature). */
+/**
+ * Export (boards/project-backlog/11, features/export.feature) — three modules
+ * since card 31: choosing the format (`./exportCommand.ts`), producing the
+ * bytes (`./exportArtifacts.ts`) and saving them (`./exportSave.ts`).
+ */
+export type { ExportCommand, ExportDeps } from './exportCommand';
+export { createExportCommand } from './exportCommand';
 export type {
+  ArtifactSource,
+  ArtifactSourceDeps,
   CanvasDiagram,
   ExportArtifact,
-  ExportCommand,
-  ExportDeps,
   ExportFormat,
-  ExportMemento,
   ExportRenderer,
   ImageFormat,
   PlantumlDiagram,
-  ResolveSavePath,
-  SaveRequest,
-} from './exportCommand';
+} from './exportArtifacts';
 export {
   EXPORT_FORMATS,
-  LAST_DIRECTORY_KEY,
   activeRenderer,
-  createExportCommand,
+  createArtifactSource,
   isExportFormat,
-} from './exportCommand';
+} from './exportArtifacts';
+export type { ExportMemento, ResolveSavePath, SavePipeline, SaveRequest } from './exportSave';
+export { LAST_DIRECTORY_KEY, createSavePipeline } from './exportSave';
 export {
   basenameOfPath,
   exportBaseName,
@@ -104,12 +153,28 @@ export type {
   ThreeViewCommand,
   ThreeViewCommandDeps,
 } from './threeViewCommand';
-export { CALL_DEPTH, ROOT_CAP, createThreeViewCommand } from './threeViewCommand';
+export { createThreeViewCommand } from './threeViewCommand';
 
-export type {
-  GeneratedSequenceDiagram,
-  OpenedSequenceCanvas,
-  SequenceDiagramCommand,
-  SequenceDiagramDeps,
-} from './sequenceDiagramCommand';
+/** The 3D view's bounded call-flow pass, and the two caps decision 16 fixes. */
+export type { CallFlowPassDeps, Root } from './callFlowPass';
+export {
+  CALL_DEPTH,
+  ROOT_CAP,
+  emptyCallBudget,
+  sampleCallFlows,
+  selectRoots,
+} from './callFlowPass';
+
+/**
+ * One walk, two deliveries (card 31, SRP 0.6). The shared resolve-and-harvest
+ * step answers every failure mode in one voice; the two command modules do
+ * nothing but deliver what it produced.
+ */
+export type { Harvested, SequenceHarvest, SequenceHarvestDeps } from './sequenceHarvest';
+export { DEFAULT_MAX_DEPTH, createSequenceHarvest, sequenceTitle } from './sequenceHarvest';
+
+export type { SequenceDiagramCommand, SequenceDiagramDeps } from './sequenceDiagramCommand';
 export { createSequenceDiagramCommand } from './sequenceDiagramCommand';
+
+export type { SequenceCanvasCommand, SequenceCanvasDeps } from './sequenceCanvasCommand';
+export { createSequenceCanvasCommand } from './sequenceCanvasCommand';

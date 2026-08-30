@@ -10,7 +10,7 @@
  * that lies.
  */
 
-import type { HarvestProgress } from '../ports';
+import type { HarvestProgress } from '../../ir/ports';
 
 export interface ProgressReporter {
   readonly total: number;

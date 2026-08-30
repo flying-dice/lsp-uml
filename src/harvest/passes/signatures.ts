@@ -13,7 +13,7 @@ import * as vscode from 'vscode';
 import type { Range, UmlEntity } from '../../ir';
 import type { PlainHover } from '../hoverSignature';
 import { hoverMarkdown } from '../hoverSignature';
-import type { CancellationLike, HarvestOptions } from '../ports';
+import type { CancellationLike, HarvestOptions } from '../../ir/ports';
 import { PROVIDER_COMMANDS, executeProviderList } from '../providerCommands';
 import type { RetryOptions } from '../retry';
 import { mapWithConcurrency } from '../retry';

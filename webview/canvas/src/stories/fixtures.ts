@@ -104,7 +104,6 @@ export function model(
     meta: {
       generatedAt: '2026-08-30T09:00:00.000Z',
       scope: { kind: 'folder', uri: ROOT },
-      phases: ['structure', 'dependencies'],
       ...(notes.length > 0 ? { notes } : {}),
     },
   });

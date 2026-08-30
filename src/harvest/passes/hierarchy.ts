@@ -29,7 +29,7 @@ import * as vscode from 'vscode';
 import type { Range, UmlEntity, UmlRelationship } from '../../ir';
 import type { PlainLocation } from '../mapSymbols';
 import { dedupeReversedHierarchy, relationshipsFromImplementations } from '../mapSymbols';
-import type { CancellationLike, HarvestOptions } from '../ports';
+import type { CancellationLike, HarvestOptions } from '../../ir/ports';
 import { PROVIDER_COMMANDS, executeProvider, executeProviderList } from '../providerCommands';
 import type { HierarchyObservation } from '../readiness';
 import { HIERARCHY_REPROBE_SAMPLE, hierarchyNote, reprobeUntilAnswered } from '../readiness';

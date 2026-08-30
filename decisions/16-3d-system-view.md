@@ -118,6 +118,7 @@ The two alternatives considered and rejected:
   card asks to see is the *call and relationship structure*. It also degrades
   badly on the flat single-directory scopes this extension is most often pointed
   at. Directory grouping survives as the sphere **hue family**, not as position.
+  *(It did not — see the 2026-08-31 amendment at the end of this record.)*
 - **elk in 3D** does not exist; elk is 2D by construction.
 
 ### Data: a bounded second pass for call edges
@@ -215,8 +216,8 @@ Where they fit, they are adopted verbatim.
   maintain in an experimental view.
 - **Containment-gateway edge routing** (structure edges routed child→parent→child
   through package nodes) is **not** adopted. It is a genuinely better picture for
-  a system with a clean package tree, and `SceneSphere.group` already carries the
-  directory grouping it would need — but it also changes what an edge *is*, which
+  a system with a clean package tree, and `SceneSphere.group` carried the
+  directory grouping it would need (until the 2026-08-31 amendment removed it) — but it also changes what an edge *is*, which
   is more than an experimental first cut should decide. Recorded as the first
   follow-up if this view graduates.
 
@@ -244,3 +245,15 @@ Where they fit, they are adopted verbatim.
 - **Animation pauses when the panel is hidden** (`visibilitychange`), so a
   backgrounded 3D view costs no frames. `retainContextWhenHidden` stays off, as
   it is for the canvas.
+
+## Amendment — 2026-08-31: `SceneSphere.group` was dropped, not wired
+
+*(boards/project-backlog/31, the wave-2 clean-code sprint. Appended, not a rewrite.)*
+
+Two places above promise something for the directory grouping: "Directory grouping survives as the sphere **hue family**, not as position", and the containment-gateway note's "`SceneSphere.group` already carries the directory grouping it would need". The field was built and written — a first-appearance-order index per source directory — and **nothing ever read it**. Neither promise was kept: the sphere's colour is `palette.entity[sphere.kind]` (`webview/three/src/sceneGraph.ts:484`), and no edge routing was adopted.
+
+Given the choice between wiring it and dropping it, this amendment drops it, because **the hue-family promise conflicts with a stronger commitment this view already made**. The legend paints one swatch per entity kind from the same palette the spheres are drawn from (`webview/three/src/chrome.ts:38-53`), *specifically* so "a swatch cannot keep claiming 'class is orange' after someone changed `palette.entity.class`". Varying a sphere's hue by its directory breaks exactly that: the legend would say "class = this colour" while classes in four directories rendered in four shades, and the reader would have no way to tell a directory family from a wireframe partial or a ghost. Hue on this screen is already spoken for — kind on the spheres, hash-per-edge on the flows — and a third meaning for it is not a few surgical lines, it is a legend redesign.
+
+So `SceneSphere.group` is deleted, along with the `groupOf` bookkeeping and `directoryOf` in the builder. Nothing observable changes; the picture never used it. If the containment-gateway routing above is ever taken up, or a directory encoding is wanted for its own sake, the index is three lines to re-derive from `SceneSphere.location.uri`, which the sphere still carries — and it should arrive **with** the legend change that makes it readable, not before it.
+
+Dropped in the same pass, for the same reason (written, never read): `SceneSphere.qualifiedName` and `memberCount` — the webview labels with `name` and sizes with `radius`; `SceneLink.label` — the 3D view draws lines, not captioned edges; `Scene3dMeta.sceneVersion` / `irVersion` / `scope` and the now-unused `SCENE3D_VERSION` — bridge compatibility is negotiated by `THREE_PROTOCOL_VERSION`, which `isThreeInbound`/`isThreeOutbound` actually check, and two unchecked version strings beside one checked one is worse than none; and `CallBudget.rootCap` — `rootsSkipped > 0` is the only question the notes ask.

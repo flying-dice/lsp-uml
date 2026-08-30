@@ -52,7 +52,7 @@ export function defaultRenderer(): RendererChoice {
  *
  * Read here rather than in `src/harvest/`: that package is settings-free by
  * contract, so it takes the answer as a `HarvestOptions` field
- * (src/harvest/ports.ts) and never learns that a Settings UI exists.
+ * (src/ir/ports.ts) and never learns that a Settings UI exists.
  */
 export function signatureLookup(): 'on' | 'off' {
   const value = vscode.workspace.getConfiguration(CONFIG_SECTION).get<string>('signatures', 'on');

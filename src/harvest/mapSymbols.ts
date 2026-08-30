@@ -573,7 +573,7 @@ export function mapDocumentModel(
 ): UmlModel {
   return createModel({
     entities: mapDocumentSymbols(uri, symbols),
-    meta: { phases: ['structure'], ...(generatedAt === undefined ? {} : { generatedAt }) },
+    meta: { ...(generatedAt === undefined ? {} : { generatedAt }) },
   });
 }
 

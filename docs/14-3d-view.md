@@ -50,10 +50,17 @@ the same as one on the hot path. A call made through an interface reference is
 attributed to whatever the server resolved statically, which may not be the type
 that runs.
 
-The disclosure is carried on the **data**, not written into the webview: the
-scene model has a `meta.staticCallDisclosure` field, and the bridge's guard
-rejects a scene that arrives without it. A future contributor cannot ship a
-version of this view that draws pulses without saying what they are.
+The disclosure is carried on the **data**: the scene model has a
+`meta.staticCallDisclosure` field, and the bridge's guard rejects a scene that
+arrives without it. A future contributor cannot ship a version of this view that
+draws pulses without saying what they are.
+
+*(Updated 2026-08-31, boards/project-backlog/31.)* The panel is painted **from
+that field**, by `paintDisclosure` in `webview/three/src/chrome.ts`. It used to
+be interpolated into the host shell from the `STATIC_CALL_DISCLOSURE` constant,
+which quietly defeated the mechanism: the caveat appeared whether or not the
+scene carried one, so the guard could never actually bite. The shell now writes
+the panel empty and the scene fills it.
 
 ## Layout
 
@@ -137,9 +144,11 @@ says so.
   `CSS2DRenderer` positions with inline styles, which would force
   `'unsafe-inline'` into this view's CSP.
 - **It needs WebGL.** Where the window cannot create a context, the view says so
-  in the legend rather than showing a black rectangle — and the disclosure and
-  the legend are still on screen, because they are written into the document
-  before any script runs.
+  in the legend rather than showing a black rectangle. The legend is still on
+  screen because it is written into the document before any script runs, and the
+  disclosure is still on screen because `createStage` degrades rather than
+  throwing — the bundle runs, and `draw()` paints the chrome from the scene
+  before it touches the renderer.
 
 ## How it is built
 

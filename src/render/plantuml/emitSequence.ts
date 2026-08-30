@@ -57,27 +57,19 @@ import { AliasTable, sanitizeText } from './text';
 // Options
 // ---------------------------------------------------------------------------
 
+/**
+ * Four switches lived here and were removed in the wave-2 clean-code sprint
+ * (boards/project-backlog/31, KISS 0.45): `skinparams`, `activation`,
+ * `staticNote` and `notesFooter`. No production call site ever set one — only
+ * the tests did — and `staticNote` in particular had **no honest reason to be
+ * turned off**: the standing "static call sites, not observed execution" caveat
+ * is disclosure requirement 3 above, it is the one thing a static call graph can
+ * never truthfully omit, and shipping the ability to omit it was shipping the
+ * ability to lie. The other three were formatting preferences nobody expressed.
+ */
 export interface EmitSequenceDiagramOptions {
   /** Emitted as `title <text>` directly after `@startuml`. */
   readonly title?: string;
-  /**
-   * Header directives emitted verbatim before the participants. `false` emits
-   * none; omitted uses {@link DEFAULT_SEQUENCE_HEADER}.
-   */
-  readonly skinparams?: readonly string[] | false;
-  /**
-   * Draw `activate`/`deactivate` bars around a call whose callee was expanded.
-   * Default `true`. Set `false` for a flatter diagram on very wide graphs.
-   */
-  readonly activation?: boolean;
-  /**
-   * Emit the standing "static call sites, not observed execution" caveat.
-   * Default `true`, and there is no honest reason to turn it off other than
-   * embedding the diagram somewhere that states the caveat itself.
-   */
-  readonly staticNote?: boolean;
-  /** Set `false` to suppress the `meta.notes` footer. Default `true`. */
-  readonly notesFooter?: boolean;
 }
 
 /** Neutral look, plus autonumbering so "message order" is readable as such. */
@@ -129,7 +121,7 @@ export function emitSequenceDiagram(
   }
 
   const nodes = new Map<string, CallNode>(graph.nodes.map((node) => [node.id, node]));
-  const messages = emitMessages(graph, nodes, aliases, options.activation !== false);
+  const messages = emitMessages(graph, nodes, aliases);
   const hasParticipants = participants.length > 0;
   const root = sanitizeText(rootLabel(graph, nodes));
 
@@ -139,15 +131,7 @@ export function emitSequenceDiagram(
     lines.push(`title ${sanitizeText(options.title)}`);
   }
 
-  const header =
-    options.skinparams === undefined
-      ? messages.length > 0
-        ? DEFAULT_SEQUENCE_HEADER
-        : EMPTY_SEQUENCE_HEADER
-      : options.skinparams;
-  if (header !== false && header.length > 0) {
-    lines.push('', ...header);
-  }
+  lines.push('', ...(messages.length > 0 ? DEFAULT_SEQUENCE_HEADER : EMPTY_SEQUENCE_HEADER));
 
   if (hasParticipants) {
     lines.push('');
@@ -172,7 +156,7 @@ export function emitSequenceDiagram(
     ? undefined
     : `No lifelines: no calls were reported for ${root}.`;
 
-  for (const block of footerBlocks(graph, options, hasParticipants, emptyExplanation)) {
+  for (const block of footerBlocks(graph, hasParticipants, emptyExplanation)) {
     lines.push('', ...block);
   }
 
@@ -209,7 +193,6 @@ function emitMessages(
   graph: CallGraph,
   nodes: ReadonlyMap<string, CallNode>,
   aliases: AliasTable,
-  activation: boolean,
 ): string[] {
   const bySource = new Map<string, Call[]>();
   for (const call of [...graph.calls].sort((a, b) => a.order - b.order)) {
@@ -248,9 +231,7 @@ function emitMessages(
       return;
     }
 
-    if (activation) {
-      lines.push(`activate ${toAlias}`);
-    }
+    lines.push(`activate ${toAlias}`);
     lines.push(...annotation);
     if (willExpand) {
       expanded.add(call.to);
@@ -258,9 +239,7 @@ function emitMessages(
         emitCall(child);
       }
     }
-    if (activation) {
-      lines.push(`deactivate ${toAlias}`);
-    }
+    lines.push(`deactivate ${toAlias}`);
   };
 
   expanded.add(graph.root);
@@ -293,8 +272,8 @@ function participantAlias(node: CallNode | undefined, aliases: AliasTable): stri
  * way to say "something is elided" — and which PlantUML refuses to have an
  * `activate` or a `deactivate` next to ("You cannot Activate/Deactivate just
  * after a ..."). A truncated call is almost always nested inside a caller's
- * activation bar, whose `deactivate` lands on the very next line, so with
- * `activation` on (the default) the marker took the whole diagram down. A blank
+ * activation bar, whose `deactivate` lands on the very next line, so the marker
+ * took the whole diagram down. A blank
  * line does not help; only distance does, and there is no distance to give it.
  * `npm run test:render` found this; the note has no such adjacency rule.
  */
@@ -353,7 +332,6 @@ function rootLabel(graph: CallGraph, nodes: ReadonlyMap<string, CallNode>): stri
 
 function footerBlocks(
   graph: CallGraph,
-  options: EmitSequenceDiagramOptions,
   hasParticipants: boolean,
   emptyExplanation: string | undefined,
 ): string[][] {
@@ -366,19 +344,15 @@ function footerBlocks(
     sections.push([emptyExplanation]);
   }
 
-  if (options.staticNote !== false) {
-    if (hasParticipants) {
-      blocks.push(['note across', ...STATIC_CAVEAT, 'end note']);
-    } else {
-      sections.push([...STATIC_CAVEAT]);
-    }
+  if (hasParticipants) {
+    blocks.push(['note across', ...STATIC_CAVEAT, 'end note']);
+  } else {
+    sections.push([...STATIC_CAVEAT]);
   }
 
-  if (options.notesFooter !== false) {
-    const bullets = (graph.meta.notes ?? []).map((note) => `* ${sanitizeText(note)}`);
-    if (bullets.length > 0) {
-      sections.push(['Partial data — this diagram is not a complete picture:', ...bullets]);
-    }
+  const bullets = (graph.meta.notes ?? []).map((note) => `* ${sanitizeText(note)}`);
+  if (bullets.length > 0) {
+    sections.push(['Partial data — this diagram is not a complete picture:', ...bullets]);
   }
 
   if (sections.length > 0) {

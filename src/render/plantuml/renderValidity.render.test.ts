@@ -549,35 +549,28 @@ const HOSTILE_GRAPH: CallGraph = createCallGraph({
 // Option matrices — every switch each emitter exposes
 // ---------------------------------------------------------------------------
 
-const CLASS_OPTIONS: readonly EmitClassDiagramOptions[] = (['none', 'directory'] as const).flatMap(
-  (groupBy) =>
-    (['stub', 'skip'] as const).flatMap((danglingEndpoints) =>
-      [true, false].flatMap((completenessNote) =>
-        [undefined, false as const].map((skinparams) => ({
-          groupBy,
-          danglingEndpoints,
-          completenessNote,
-          ...(skinparams === false ? { skinparams } : {}),
-          title: 'corpus/typescript — Library',
-        })),
-      ),
-    ),
+/*
+ * These matrices used to be 16 and 16 combinations wide. Both emitters shed
+ * their switches in the wave-2 clean-code sprint (boards/project-backlog/31,
+ * KISS 0.45): `danglingEndpoints`, `skinparams` and `completenessNote` on the
+ * class side, `skinparams`, `activation`, `staticNote` and `notesFooter` on the
+ * sequence side — every one of them exercised only from a test, and two of them
+ * (`'skip'`, `staticNote: false`) able only to make the output less honest.
+ *
+ * Nothing was lost here. None of the removed flags was a *negative control* for
+ * this gate: the suite's control is the hand-written broken document in "the
+ * gate itself" below, and its coverage comes from the five hostile models and
+ * five hostile graphs it sweeps — the diagram shapes PlantUML actually chokes
+ * on. `groupBy` survives because `src/app/classDiagramCommand.ts:264` really
+ * sets it, so both its values still reach the engine.
+ */
+const CLASS_OPTIONS: readonly EmitClassDiagramOptions[] = (['none', 'directory'] as const).map(
+  (groupBy) => ({ groupBy, title: 'corpus/typescript — Library' }),
 );
 
-const SEQUENCE_OPTIONS: readonly EmitSequenceDiagramOptions[] = [true, false].flatMap(
-  (activation) =>
-    [true, false].flatMap((staticNote) =>
-      [true, false].flatMap((notesFooter) =>
-        [undefined, false as const].map((skinparams) => ({
-          activation,
-          staticNote,
-          notesFooter,
-          ...(skinparams === false ? { skinparams } : {}),
-          title: 'LendingService.checkout',
-        })),
-      ),
-    ),
-);
+const SEQUENCE_OPTIONS: readonly EmitSequenceDiagramOptions[] = [
+  { title: 'LendingService.checkout' },
+];
 
 function describeOptions(options: object): string {
   return JSON.stringify(options);

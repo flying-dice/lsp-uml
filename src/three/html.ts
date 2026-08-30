@@ -31,14 +31,28 @@
  *
  * ## Why the chrome is here and not in the bundle
  *
- * The legend, the controls hint and — above all — the static-call disclosure
- * (decisions/16) are static text. Writing them into the document means they are
- * on screen from the first paint, before WebGL has initialised and even if it
- * never does: a machine with no GPU shows the caveat and an error, not a black
- * rectangle. The bundle fills in the counts and the notes once a scene arrives.
+ * The legend and the controls hint are static text. Writing them into the
+ * document means they are on screen from the first paint, before WebGL has
+ * initialised and even if it never does: a machine with no GPU shows an
+ * explanation, not a black rectangle. The bundle fills in the palette swatches,
+ * the counts, the notes and the disclosure once a scene arrives.
+ *
+ * ## Why the disclosure is *not* here
+ *
+ * The static-call disclosure panel is written empty, and painted from
+ * `scene.meta.staticCallDisclosure` by `webview/three/src/chrome.ts`
+ * (boards/project-backlog/31, KISS 0.5). `Scene3dMeta` carries that sentence on
+ * the data precisely so "a renderer cannot ship without it" — and
+ * `src/threeBridge/protocol.ts:146-160` enforces it, rejecting any scene whose
+ * `meta.staticCallDisclosure` is missing or empty. Interpolating the imported
+ * `STATIC_CALL_DISCLOSURE` constant here defeated that: the caveat appeared
+ * whether or not the scene carried one, so the guard could only ever fail
+ * *silently correct*. Now the panel is empty until a scene supplies the
+ * sentence, which is what the guard is guarding. It still survives a machine
+ * with no WebGL: `createStage` degrades rather than throwing, and `draw()` paints
+ * the chrome before it touches the renderer.
  */
 
-import { STATIC_CALL_DISCLOSURE } from '../ir';
 import { escapeHtml } from '../webviewRpc/htmlShell';
 import type { ThreeHtmlParams } from './types';
 
@@ -139,7 +153,7 @@ export function renderThreeHtml(params: ThreeHtmlParams): string {
 </section>
 <section class="panel" id="disclosure" aria-label="What the pulses mean">
 <span class="title">What the pulses are not</span>
-<span id="disclosure-text">${escapeHtml(STATIC_CALL_DISCLOSURE)}</span>
+<span id="disclosure-text">Waiting for the scene…</span>
 </section>
 <section class="panel" id="status" aria-label="Caveats" hidden></section>
 <script type="module" nonce="${nonce}" src="${escapeHtml(scriptUri)}"></script>
