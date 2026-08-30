@@ -39,9 +39,9 @@
 
 import * as vscode from 'vscode';
 
-import type { ThreeThemeKind } from '../threeBridge';
 import { isThreeOutbound, sceneMessage, threeThemeMessage } from '../threeBridge';
-import type { Scene3dModel, SourceLocation } from '../ir';
+import type { Scene3dModel } from '../ir';
+import { activeWebviewThemeKind, createNonce, revealLocation } from '../webviewRpc';
 import { renderThreeHtml } from './html';
 import type { ThreePanel, ThreeSubscription } from './types';
 
@@ -138,7 +138,7 @@ class ThreeWebviewPanel implements ThreePanel, vscode.Disposable {
     if (panel === undefined || !panel.visible) {
       return;
     }
-    void panel.webview.postMessage(threeThemeMessage(themeKindOf(vscode.window.activeColorTheme.kind)));
+    void panel.webview.postMessage(threeThemeMessage(activeWebviewThemeKind()));
   }
 
   private createPanel(title: string): vscode.WebviewPanel {
@@ -215,51 +215,9 @@ class ThreeWebviewPanel implements ThreePanel, vscode.Disposable {
   }
 }
 
-/**
- * Open the declaration behind a sphere. The same policy as the canvas's:
- * `preserveFocus: false` because the user asked to go there, and
- * `ViewColumn.One` so the editor replaces an editor rather than the view that
- * was clicked.
- */
-async function revealLocation(location: SourceLocation): Promise<void> {
-  let uri: vscode.Uri;
-  try {
-    uri = vscode.Uri.parse(location.uri, true);
-  } catch {
-    return;
-  }
-
-  const { start, end } = location.range;
-  const range = new vscode.Range(start.line, start.character, end.line, end.character);
-
-  try {
-    const document = await vscode.workspace.openTextDocument(uri);
-    await vscode.window.showTextDocument(document, {
-      viewColumn: vscode.ViewColumn.One,
-      preserveFocus: false,
-      selection: range,
-    });
-  } catch {
-    // A ghost sphere can point at a file that has since moved or been deleted.
-    void vscode.window.setStatusBarMessage('LSP UML: could not open that location', 3_000);
-  }
-}
-
-/** `vscode.ColorThemeKind` → the protocol's theme vocabulary. */
-function themeKindOf(kind: vscode.ColorThemeKind): ThreeThemeKind {
-  switch (kind) {
-    case vscode.ColorThemeKind.Light:
-      return 'light';
-    case vscode.ColorThemeKind.HighContrast:
-      return 'high-contrast';
-    case vscode.ColorThemeKind.HighContrastLight:
-      return 'high-contrast-light';
-    default:
-      return 'dark';
-  }
-}
-
-/** A fresh nonce per HTML write — reusing one would defeat the point. */
-function createNonce(): string {
-  return globalThis.crypto.randomUUID().replace(/-/g, '');
-}
+// `revealLocation` (opening the declaration behind a sphere), the theme-kind
+// mapping and `createNonce` were copied here from src/canvas/canvasPanel.ts
+// verbatim. They live in src/webviewRpc/panelHelpers.ts now, with the canvas's
+// own policy notes — `preserveFocus: false` because the user asked to go there,
+// `ViewColumn.One` so the editor replaces an editor rather than the view that
+// was clicked.

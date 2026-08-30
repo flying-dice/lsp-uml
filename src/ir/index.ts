@@ -42,6 +42,23 @@ export {
 } from './model';
 
 /**
+ * The driven-side ports (`src/ir/ports.ts`). They live in the core because a
+ * port belongs to the side that needs it: `src/app/` states these contracts and
+ * `src/harvest/` satisfies them. `src/harvest/ports.ts` still re-exports them
+ * for importers that have not moved yet.
+ */
+export type {
+  CallGraphOptions,
+  CallGraphOutcome,
+  CallGraphSource,
+  CancellationLike,
+  HarvestOptions,
+  HarvestProgress,
+  ResolvedCallable,
+  SymbolSource,
+} from './ports';
+
+/**
  * The call graph — the sequence-diagram IR
  * (decisions/08-sequence-call-model.md). A sibling of `UmlModel`, deliberately
  * not folded into it: a message list is ordered and keeps duplicates, which are

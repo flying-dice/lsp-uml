@@ -40,7 +40,7 @@
 
 import * as vscode from 'vscode';
 
-import { createPendingRequests } from '../webviewRpc';
+import { createNonce, createPendingRequests } from '../webviewRpc';
 import { renderPreviewHtml } from './html';
 import { isPreviewOutbound, renderMessage, requestExportMessage } from './protocol';
 import type { PreviewExportFormat } from './protocol';
@@ -48,10 +48,19 @@ import type { PlantumlPreview, PreviewSubscription } from './types';
 
 const VIEW_TYPE = 'lsp-uml.plantumlPreview';
 
-/** Engine assets, copied out of `@plantuml/core` into `out/media` by esbuild.mjs. */
+/**
+ * Everything the page loads, all under `out/media` — which is why
+ * `localResourceRoots` can be that one directory.
+ *
+ * The first two are the engine, copied verbatim out of `@plantuml/core` by
+ * esbuild.mjs. The third is *our* client, bundled by webview/preview/build.mjs;
+ * before card 31 it was a template literal inside ./html.ts and there was no
+ * third asset.
+ */
 const MEDIA_ROOT = ['out', 'media'];
 const PLANTUML_ASSET = [...MEDIA_ROOT, 'plantuml', 'plantuml.js'];
 const VIZ_ASSET = [...MEDIA_ROOT, 'plantuml', 'viz-global.js'];
+const PREVIEW_ASSET = [...MEDIA_ROOT, 'preview', 'preview.js'];
 
 export function createPlantumlPreview(context: vscode.ExtensionContext): PlantumlPreview {
   const preview = new PlantumlPreviewPanel(context.extensionUri);
@@ -262,23 +271,17 @@ class PlantumlPreviewPanel implements PlantumlPreview, vscode.Disposable {
       return;
     }
     const { webview } = panel;
+    const assetUri = (segments: readonly string[]): string =>
+      webview.asWebviewUri(vscode.Uri.joinPath(this.extensionUri, ...segments)).toString();
     panel.webview.html = renderPreviewHtml({
       nonce: createNonce(),
       cspSource: webview.cspSource,
-      plantumlUri: webview
-        .asWebviewUri(vscode.Uri.joinPath(this.extensionUri, ...PLANTUML_ASSET))
-        .toString(),
-      vizUri: webview
-        .asWebviewUri(vscode.Uri.joinPath(this.extensionUri, ...VIZ_ASSET))
-        .toString(),
+      plantumlUri: assetUri(PLANTUML_ASSET),
+      vizUri: assetUri(VIZ_ASSET),
+      previewUri: assetUri(PREVIEW_ASSET),
       source: this.currentSource,
       title,
     });
     this.renderedSource = this.currentSource;
   }
-}
-
-/** A fresh nonce per HTML write — reusing one would defeat the point. */
-function createNonce(): string {
-  return globalThis.crypto.randomUUID().replace(/-/g, '');
 }

@@ -58,21 +58,26 @@ import type {
   XY,
 } from './graph';
 import { DASHED_KINDS } from './graph';
-
 // ---------------------------------------------------------------------------
-// Geometry constants — deliberately the same numbers EntityNode.svelte uses
+// Geometry
+//
+// Imported, not restated. These six numbers used to be written out again here
+// under a comment reading "deliberately the same numbers EntityNode.svelte
+// uses" — which is what a drift bug looks like the day before it happens. The
+// same node is drawn three times (the live component, this exporter, and elk,
+// which is told the size the other two must match), so the numbers live in one
+// place: ./nodeGeometry.ts.
 // ---------------------------------------------------------------------------
+import {
+  CHAR_WIDTH,
+  COMPARTMENT_TOP_PAD,
+  HEADER_HEIGHT,
+  HEADER_TEXT_X,
+  MEMBER_ROW_HEIGHT,
+  MEMBER_TEXT_X,
+} from './nodeGeometry';
 
-/** Matches `HEADER_HEIGHT` in ./graph.ts; the header never wraps. */
-const HEADER_HEIGHT = 34;
-const MEMBER_ROW_HEIGHT = 18;
-/** `py-[5px]` on the members compartment. */
-const COMPARTMENT_TOP_PAD = 5;
-/** `px-2`, plus the width the collapse caret occupies in the live node. */
-const HEADER_TEXT_X = 10;
-const MEMBER_TEXT_X = 8;
-/** Roughly the advance width of the 11px UI font — same estimate as ./graph.ts. */
-const CHAR_WIDTH = 6.4;
+// --- this exporter's own chrome, which has no counterpart in the live canvas -
 
 const PADDING = 28;
 const TITLE_HEIGHT = 30;

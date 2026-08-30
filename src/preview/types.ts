@@ -11,6 +11,12 @@ export interface PreviewHtmlParams {
   readonly plantumlUri: string;
   /** `asWebviewUri` of `out/media/plantuml/viz-global.js`. */
   readonly vizUri: string;
+  /**
+   * `asWebviewUri` of `out/media/preview/preview.js` — the client bundle built
+   * by webview/preview/build.mjs. Before card 31 the client was a string inside
+   * src/preview/html.ts and there was nothing to point at.
+   */
+  readonly previewUri: string;
   /** The PlantUML source to render, and to show in the source pane. */
   readonly source: string;
   /** Panel title, used as the document title. */

@@ -29,6 +29,10 @@
   } from '../actions';
   import { memberDetailSuffix, memberLine } from '../graph';
   import type { CanvasMember, EntityNodeData } from '../graph';
+  // The node's dimensions come from ./nodeGeometry.ts rather than from Tailwind
+  // arbitrary values, because elk is told the same numbers before this ever
+  // renders and ./exportSvg.ts draws from them too — three consumers, one table.
+  import { COMPARTMENT_TOP_PAD, HEADER_HEIGHT, MEMBER_ROW_HEIGHT } from '../nodeGeometry';
 
   let { data, selected }: NodeProps & { data: EntityNodeData } = $props();
 
@@ -83,7 +87,8 @@
 >
   <!-- Header: stereotype, name, kind, and the two node actions. -->
   <div
-    class="uml-header flex h-[34px] shrink-0 items-center gap-1.5 px-2"
+    class="uml-header flex shrink-0 items-center gap-1.5 px-2"
+    style="height: {HEADER_HEIGHT}px"
     role="button"
     tabindex="0"
     title={`${data.qualifiedName}\nClick to open the declaration`}
@@ -135,11 +140,15 @@
     <!-- The compartment rule: a real UML separator, not a gap. -->
     <div class="uml-separator h-px shrink-0 bg-border"></div>
 
-    <div class="uml-members flex flex-col overflow-hidden py-[5px]">
+    <div
+      class="uml-members flex flex-col overflow-hidden"
+      style="padding-top: {COMPARTMENT_TOP_PAD}px; padding-bottom: {COMPARTMENT_TOP_PAD}px"
+    >
       {#each data.members as member (member.name + member.location.range.start.line)}
         <button
           type="button"
-          class="uml-member flex h-[18px] w-full shrink-0 items-center gap-1 px-2 text-left text-[11px] hover:bg-muted"
+          class="uml-member flex w-full shrink-0 items-center gap-1 px-2 text-left text-[11px] hover:bg-muted"
+          style="height: {MEMBER_ROW_HEIGHT}px"
           data-member={member.name}
           title={`${memberLine(member)}\n${VISIBILITY_TITLES[member.visibility] ?? ''}\nClick to open the declaration`}
           onclick={(event) => onMember(event, member)}
@@ -170,13 +179,19 @@
       {/each}
 
       {#if hidden > 0}
-        <span class="flex h-[18px] shrink-0 items-center px-2 text-[11px] text-muted-foreground">
+        <span
+          class="flex shrink-0 items-center px-2 text-[11px] text-muted-foreground"
+          style="height: {MEMBER_ROW_HEIGHT}px"
+        >
           + {hidden} more
         </span>
       {/if}
 
       {#if data.members.length === 0}
-        <span class="flex h-[18px] shrink-0 items-center px-2 text-[11px] text-muted-foreground">
+        <span
+          class="flex shrink-0 items-center px-2 text-[11px] text-muted-foreground"
+          style="height: {MEMBER_ROW_HEIGHT}px"
+        >
           {data.partialReasons.length > 0 ? 'no members harvested' : 'no members'}
         </span>
       {/if}

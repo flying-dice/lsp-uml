@@ -2,6 +2,7 @@ import { context } from 'esbuild';
 import { copyFile, mkdir } from 'node:fs/promises';
 
 import { buildCanvas } from './webview/canvas/build.mjs';
+import { buildPreview } from './webview/preview/build.mjs';
 import { buildThreeView } from './webview/three/build.mjs';
 
 const watch = process.argv.includes('--watch');
@@ -84,3 +85,12 @@ await buildCanvas({ watch, production });
  * every half of the extension.
  */
 await buildThreeView({ watch, production });
+
+/**
+ * The preview webview's client (boards/project-backlog/31). It used to be a
+ * template literal inside src/preview/html.ts, which is why it had no build
+ * entry and no types; it is a browser ES module like the other two now, driven
+ * from here for the same reason they are — so `npm run build -- --production`
+ * and `npm run watch` mean the same thing for every half of the extension.
+ */
+await buildPreview({ watch, production });

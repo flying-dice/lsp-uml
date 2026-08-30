@@ -103,6 +103,22 @@ export interface MatrixLanguage {
     readonly absent: readonly string[];
     readonly why: string;
   };
+  /**
+   * The **complete** member list of one entity, as `<kind> <name>` in source
+   * order — the assertion for a language whose members do not all live inside
+   * the type's own symbol.
+   *
+   * Only Rust needs it (card 22): rust-analyzer puts methods in `impl` blocks,
+   * which the harvest folds onto the impl'd type. Spot-checking a few names
+   * would not notice the fold silently reverting to "fields only", and it would
+   * not notice the honest oddity this language produces either — `Book` has a
+   * *field* `id` and a *method* `id()`, so the list is ordered and exhaustive
+   * rather than a name → kind map that one of the two would win.
+   */
+  readonly implBlockProbe?: {
+    readonly entity: string;
+    readonly members: readonly string[];
+  };
   /** Patience for the *first* answer from a cold server. jdtls needs minutes. */
   readonly readinessMs: number;
   /** Free text carried into docs/10-language-matrix.md. */
@@ -305,17 +321,22 @@ const ROWS: readonly MatrixLanguage[] = [
       Repository: 'struct',
     },
     /*
-     * Empty, and that is the measurement — not a relaxed assertion.
+     * Three edges since card 22, and every one of them is a trait impl.
      *
-     * The corpus has three trait impls. They live in `impl MediaItem for Book`
-     * blocks, and rust-analyzer's implementation provider points at the *impl
-     * item*, not at `Book`'s identifier. `resolveDeclarationAt`
-     * (src/harvest/mapSymbols.ts:404-422) accepts a hit only when it lands on a
-     * harvested type's name — the rule that stops tsserver's fictional
-     * `Member ──▷ Loan` edge (docs/04 addendum 9) — so it rejects Rust's real
-     * ones for the same reason. Fixing that is harvest work; card 12 records it.
+     * The corpus has no inheritance: `MediaItem` and `Notifier` are traits, so
+     * `hierarchyKindFor` calls all three edges `implementation` where the
+     * TypeScript row calls the first two `inheritance`. Until card 22 this list
+     * was empty, because rust-analyzer's implementation provider answers with
+     * the position of the target-type token inside `impl MediaItem for Book` —
+     * a range that names `Book` without being `Book`'s own identifier, so
+     * `resolveDeclarationAt` rejected it. `MappedDocument.declarationRanges`
+     * (src/harvest/mapSymbols.ts) now carries impl headers as naming ranges.
      */
-    expectedEdges: [],
+    expectedEdges: [
+      { from: 'Book', to: 'MediaItem', kind: 'implementation' },
+      { from: 'Dvd', to: 'MediaItem', kind: 'implementation' },
+      { from: 'EmailNotifier', to: 'Notifier', kind: 'implementation' },
+    ],
     memberProbe: {
       // A trait's methods are declared in the trait body, so they do arrive.
       entity: 'MediaItem',
@@ -334,16 +355,28 @@ const ROWS: readonly MatrixLanguage[] = [
         describe: 'fn(&self) -> String',
       },
     },
-    memberGap: {
+    // Card 22 closed the `memberGap` this row used to pin (`Book` without
+    // `describe`/`loan_period_days`). The replacement is stronger than the gap
+    // was: an exact member list for the struct whose methods all live in an
+    // `impl` block, so a regression to "fields only" fails here immediately.
+    implBlockProbe: {
       entity: 'Book',
-      absent: ['describe', 'loan_period_days'],
-      why:
-        'Rust methods live in `impl` blocks, which rust-analyzer reports as separate top-level symbols. ' +
-        'mapDocument walks through a non-entity symbol and drops its children, so a struct keeps its fields and loses every method.',
+      members: [
+        'field id',
+        'field title',
+        'field year',
+        'field author',
+        'field pages',
+        'method id',
+        'method title',
+        'method year',
+        'method loan_period_days',
+        'method describe',
+      ],
     },
     readinessMs: 240_000,
     caveat:
-      'Needs cargo/rustc on PATH (the extension bundles the rust-analyzer binary). No type hierarchy provider — same fallback path as TypeScript.',
+      'Needs cargo/rustc on PATH (the extension bundles the rust-analyzer binary). No type hierarchy provider — same fallback path as TypeScript. Methods live in `impl` blocks, which the harvest folds onto the impl’d type (card 22); a struct therefore shows a field and a method of the same name where the corpus has both.',
   },
   {
     id: 'go',

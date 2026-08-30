@@ -20,6 +20,7 @@ import {
   threeStateChangedMessage,
 } from '../../../src/threeBridge/protocol';
 import type { SourceLocation } from '../../../src/ir';
+import { mergePersistedPatch } from '../../shared/persistedState';
 
 /** The slice of `acquireVsCodeApi()` the 3D view uses. */
 export interface VsCodeApi {
@@ -69,16 +70,9 @@ export function createThreeBridge(api: VsCodeApi): ThreeBridge {
     },
 
     persist(patch: Partial<ThreePersistedState>): ThreePersistedState {
-      const next: ThreePersistedState = { ...state };
-      const merged: Record<string, unknown> = { ...next };
-      for (const [key, value] of Object.entries(patch)) {
-        if (value === undefined) {
-          delete merged[key];
-        } else {
-          merged[key] = value;
-        }
-      }
-      state = merged as ThreePersistedState;
+      // `undefined` in the patch removes the key rather than setting it — see
+      // ../../shared/persistedState.ts for why that matters through JSON.
+      state = mergePersistedPatch(state, patch);
       api.setState(state);
       api.postMessage(threeStateChangedMessage(state));
       return state;

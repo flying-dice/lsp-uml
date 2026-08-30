@@ -55,7 +55,7 @@ import {
   type Texture,
 } from 'three';
 
-import type { Scene3dModel, SceneFlow, SceneSphere } from '../../../src/ir';
+import type { Scene3dModel, SceneFlow, SceneLink, SceneSphere } from '../../../src/ir';
 import { createDotTexture, createLabel } from './labels';
 import { DIM_FACTOR, blendModeFor, flowColorFor, type ThreePalette } from './palette';
 import {
@@ -97,162 +97,74 @@ export interface BuiltScene {
   dispose(): void;
 }
 
+/**
+ * A sink for everything that owns GPU memory.
+ *
+ * Centralised and typed, per resource, rather than a `traverse` at dispose time
+ * that guesses what needs releasing — a geometry shared by two meshes must be
+ * released once, and a `traverse` cannot know that.
+ */
+type Disposables = { dispose(): void }[];
+
+/**
+ * Where every sphere ended up, so a raycast hit and a selection change can both
+ * be answered without walking the scene.
+ */
+interface SphereLayer {
+  readonly solidMesh: InstancedMesh | undefined;
+  readonly wireMesh: InstancedMesh | undefined;
+  /** sphere index → which mesh holds it, and at what instance slot. */
+  readonly slots: ReadonlyMap<number, { mesh: InstancedMesh; slot: number }>;
+  /** The reverse, keyed by mesh uuid, for raycast hits. */
+  readonly bySlot: ReadonlyMap<string, number[]>;
+}
+
+interface LabelHandle {
+  readonly material: SpriteMaterial;
+  readonly index: number;
+  readonly baseOpacity: number;
+}
+
+interface FlowLayer {
+  /** The flows actually drawn — one whose endpoints are missing is skipped. */
+  readonly drawnFlows: readonly SceneFlow[];
+  readonly flowLines: ReturnType<typeof makeFlowLines>;
+  readonly beads: readonly Bead[];
+  readonly beadObject: ReturnType<typeof makeBeads>;
+  /** flow index → the two sphere indices it touches, for hover emphasis. */
+  readonly flowEndpoints: readonly { from: number; to: number }[];
+}
+
+/**
+ * Compose the four layers, in draw order, and hand back the facade the view
+ * drives.
+ *
+ * The four `add…Layer` calls below are ordered on purpose: the spheres are
+ * opaque and go down first, the label sprites and the bead points are
+ * transparent and must come after everything they can be seen through. Each
+ * builder adds to `root` and files what it allocated with `disposables`; this
+ * function keeps only the handles the facade needs afterwards.
+ */
 export function buildScene(model: Scene3dModel, palette: ThreePalette): BuiltScene {
   const root = new Group();
-  /** Centralised, per resource type — never a `traverse` that guesses. */
-  const disposables: { dispose(): void }[] = [];
+  const disposables: Disposables = [];
 
-  const geometry = new SphereGeometry(1, 24, 16);
-  disposables.push(geometry);
-
-  const solid = model.spheres.filter((sphere) => !sphere.isPartial && !sphere.isGhost);
-  const wire = model.spheres.filter((sphere) => sphere.isPartial || sphere.isGhost);
-
-  const solidMaterial = new MeshStandardMaterial({ roughness: 0.45, metalness: 0.08 });
-  const wireMaterial = new MeshStandardMaterial({
-    roughness: 0.6,
-    metalness: 0,
-    wireframe: true,
-    side: DoubleSide,
-  });
-  disposables.push(solidMaterial, wireMaterial);
-
-  const solidMesh = makeInstances(geometry, solidMaterial, solid, palette);
-  const wireMesh = makeInstances(geometry, wireMaterial, wire, palette);
-  if (solidMesh !== undefined) {
-    root.add(solidMesh);
-  }
-  if (wireMesh !== undefined) {
-    root.add(wireMesh);
-  }
-
-  /** sphere index → which mesh holds it, and at what instance slot. */
-  const slots = new Map<number, { mesh: InstancedMesh; slot: number }>();
-  /** The reverse, keyed by mesh uuid, for raycast hits. */
-  const bySlot = new Map<string, number[]>();
-  const solidIndices: number[] = [];
-  const wireIndices: number[] = [];
-  model.spheres.forEach((sphere, index) => {
-    const wireframe = sphere.isPartial || sphere.isGhost;
-    const mesh = wireframe ? wireMesh : solidMesh;
-    const bucket = wireframe ? wireIndices : solidIndices;
-    if (mesh === undefined) {
-      return;
-    }
-    const slot = bucket.length;
-    bucket.push(index);
-    slots.set(index, { mesh, slot });
-  });
-  if (solidMesh !== undefined) {
-    bySlot.set(solidMesh.uuid, solidIndices);
-  }
-  if (wireMesh !== undefined) {
-    bySlot.set(wireMesh.uuid, wireIndices);
-  }
-
-  // --- labels --------------------------------------------------------------
-
-  const labels: { material: SpriteMaterial; index: number; baseOpacity: number }[] = [];
-  model.spheres.forEach((sphere, index) => {
-    const made = createLabel(labelTextFor(sphere), {
-      color: palette.label,
-      halo: palette.labelHalo,
-      worldHeight: 2.4 + sphere.radius * 0.35,
-      opacity: sphere.isGhost ? 0.65 : 0.95,
-    });
-    if (made === undefined) {
-      return;
-    }
-    made.sprite.position.set(
-      sphere.position.x,
-      sphere.position.y + labelHeightFor(sphere.radius, index),
-      sphere.position.z,
-    );
-    root.add(made.sprite);
-    disposables.push(made.texture, made.material);
-    labels.push({ material: made.material, index, baseOpacity: sphere.isGhost ? 0.65 : 0.95 });
-  });
-
-  // --- relationship lines --------------------------------------------------
-
+  /** Every sphere by id — both the label layer and the flow layer need it. */
   const positionOf = new Map<string, SceneSphere>();
   for (const sphere of model.spheres) {
     positionOf.set(sphere.id, sphere);
   }
 
-  const solidLinks = model.links.filter(
-    (link) => link.kind === 'inheritance' || link.kind === 'association',
+  const { solidMesh, wireMesh, slots, bySlot } = addSphereLayer(model, palette, root, disposables);
+  const labels = addLabelLayer(model, palette, root, disposables);
+  addLinkLayer(model, positionOf, palette, root, disposables);
+  const { drawnFlows, flowLines, beads, beadObject, flowEndpoints } = addFlowLayer(
+    model,
+    positionOf,
+    palette,
+    root,
+    disposables,
   );
-  const dashedLinks = model.links.filter(
-    (link) => link.kind === 'implementation' || link.kind === 'dependency',
-  );
-
-  const solidLineObject = makeLinkLines(solidLinks, positionOf, palette, false);
-  const dashedLineObject = makeLinkLines(dashedLinks, positionOf, palette, true);
-  for (const object of [solidLineObject, dashedLineObject]) {
-    if (object !== undefined) {
-      root.add(object.lines);
-      disposables.push(object.lines.geometry, object.lines.material);
-    }
-  }
-
-  // --- flow curves and beads ----------------------------------------------
-
-  const curves: QuadraticBezierCurve3[] = [];
-  const flowColors: Color[] = [];
-  const drawnFlows: SceneFlow[] = [];
-  for (const flow of model.flows) {
-    const from = positionOf.get(flow.from);
-    const to = positionOf.get(flow.to);
-    if (from === undefined || to === undefined) {
-      continue;
-    }
-    const control = curveControlPoint(from.position, to.position);
-    curves.push(
-      new QuadraticBezierCurve3(
-        new Vector3(from.position.x, from.position.y, from.position.z),
-        new Vector3(control.x, control.y, control.z),
-        new Vector3(to.position.x, to.position.y, to.position.z),
-      ),
-    );
-    flowColors.push(new Color(flowColorFor(flow.id)));
-    drawnFlows.push(flow);
-  }
-
-  const flowLines = makeFlowLines(curves, flowColors);
-  if (flowLines !== undefined) {
-    root.add(flowLines.lines);
-    disposables.push(flowLines.lines.geometry, flowLines.lines.material);
-  }
-
-  const beads: Bead[] = [];
-  drawnFlows.forEach((flow, flowIndex) => {
-    const curve = curves[flowIndex];
-    if (curve === undefined) {
-      return;
-    }
-    const count = beadCountFor(flow.weight);
-    const speed = beadSpeedFor(flow.weight);
-    for (const phase of beadPhases(count)) {
-      beads.push({ flowIndex, curve, phase, speed });
-    }
-  });
-
-  const dotTexture = createDotTexture();
-  if (dotTexture !== undefined) {
-    disposables.push(dotTexture);
-  }
-  const beadObject = makeBeads(beads, flowColors, palette, dotTexture);
-  if (beadObject !== undefined) {
-    root.add(beadObject.points);
-    disposables.push(beadObject.points.geometry, beadObject.points.material);
-  }
-
-  /** flow index → the two sphere indices it touches, for hover emphasis. */
-  const flowEndpoints = drawnFlows.map((flow) => ({
-    from: model.spheres.findIndex((sphere) => sphere.id === flow.from),
-    to: model.spheres.findIndex((sphere) => sphere.id === flow.to),
-  }));
 
   const scratch = new Vector3();
   let selected: number | undefined;
@@ -342,6 +254,229 @@ export function buildScene(model: Scene3dModel, palette: ThreePalette): BuiltSce
 }
 
 // ---------------------------------------------------------------------------
+// Layers
+//
+// One function per visual layer, each with the same contract: add your objects
+// to `root`, file everything you allocated with `disposables`, and return only
+// what the facade still needs. They are called in draw order by `buildScene`.
+// ---------------------------------------------------------------------------
+
+/**
+ * The spheres: two `InstancedMesh`es — solid and wireframe — sharing one
+ * geometry, plus the two index maps that make a raycast hit and a selection
+ * change answerable in constant time.
+ *
+ * A sphere is wireframe when it is partially harvested *or* a ghost, which is
+ * the one distinction that cannot be expressed per instance (see the header).
+ */
+function addSphereLayer(
+  model: Scene3dModel,
+  palette: ThreePalette,
+  root: Group,
+  disposables: Disposables,
+): SphereLayer {
+  const geometry = new SphereGeometry(1, 24, 16);
+  disposables.push(geometry);
+
+  const isWireframe = (sphere: SceneSphere): boolean => sphere.isPartial || sphere.isGhost;
+
+  const solidMaterial = new MeshStandardMaterial({ roughness: 0.45, metalness: 0.08 });
+  const wireMaterial = new MeshStandardMaterial({
+    roughness: 0.6,
+    metalness: 0,
+    wireframe: true,
+    side: DoubleSide,
+  });
+  disposables.push(solidMaterial, wireMaterial);
+
+  const solidMesh = makeInstances(
+    geometry,
+    solidMaterial,
+    model.spheres.filter((sphere) => !isWireframe(sphere)),
+    palette,
+  );
+  const wireMesh = makeInstances(geometry, wireMaterial, model.spheres.filter(isWireframe), palette);
+  if (solidMesh !== undefined) {
+    root.add(solidMesh);
+  }
+  if (wireMesh !== undefined) {
+    root.add(wireMesh);
+  }
+
+  const slots = new Map<number, { mesh: InstancedMesh; slot: number }>();
+  const bySlot = new Map<string, number[]>();
+  const solidIndices: number[] = [];
+  const wireIndices: number[] = [];
+  model.spheres.forEach((sphere, index) => {
+    const wireframe = isWireframe(sphere);
+    const mesh = wireframe ? wireMesh : solidMesh;
+    const bucket = wireframe ? wireIndices : solidIndices;
+    if (mesh === undefined) {
+      return;
+    }
+    const slot = bucket.length;
+    bucket.push(index);
+    slots.set(index, { mesh, slot });
+  });
+  if (solidMesh !== undefined) {
+    bySlot.set(solidMesh.uuid, solidIndices);
+  }
+  if (wireMesh !== undefined) {
+    bySlot.set(wireMesh.uuid, wireIndices);
+  }
+
+  return { solidMesh, wireMesh, slots, bySlot };
+}
+
+/**
+ * One canvas-texture sprite per sphere, floated above it.
+ *
+ * Sprites rather than `CSS2DRenderer` objects, deliberately: a CSS label
+ * positions with an inline `transform`, which would drag `'unsafe-inline'` back
+ * into the 3D view's `style-src` — the one concession its CSP does *not* make
+ * (src/three/html.ts, decisions/16).
+ *
+ * A label the browser could not rasterise is simply skipped, which is why the
+ * returned handles carry their own sphere `index` rather than being positional.
+ */
+function addLabelLayer(
+  model: Scene3dModel,
+  palette: ThreePalette,
+  root: Group,
+  disposables: Disposables,
+): LabelHandle[] {
+  const labels: LabelHandle[] = [];
+  model.spheres.forEach((sphere, index) => {
+    const baseOpacity = sphere.isGhost ? 0.65 : 0.95;
+    const made = createLabel(labelTextFor(sphere), {
+      color: palette.label,
+      halo: palette.labelHalo,
+      worldHeight: 2.4 + sphere.radius * 0.35,
+      opacity: baseOpacity,
+    });
+    if (made === undefined) {
+      return;
+    }
+    made.sprite.position.set(
+      sphere.position.x,
+      sphere.position.y + labelHeightFor(sphere.radius, index),
+      sphere.position.z,
+    );
+    root.add(made.sprite);
+    disposables.push(made.texture, made.material);
+    labels.push({ material: made.material, index, baseOpacity });
+  });
+  return labels;
+}
+
+/**
+ * Relationship lines, in two `LineSegments` — solid and dashed.
+ *
+ * Two rather than one per relationship kind because dashing is a *material*
+ * property while colour is per vertex: the four kinds collapse to two draw
+ * calls, and which kinds dash is the UML convention (implementation and
+ * dependency).
+ *
+ * Nothing is returned: lines are never re-tinted or emphasised, so once they
+ * are in the scene the facade has no further use for them.
+ */
+function addLinkLayer(
+  model: Scene3dModel,
+  positionOf: ReadonlyMap<string, SceneSphere>,
+  palette: ThreePalette,
+  root: Group,
+  disposables: Disposables,
+): void {
+  const solidLinks = model.links.filter(
+    (link) => link.kind === 'inheritance' || link.kind === 'association',
+  );
+  const dashedLinks = model.links.filter(
+    (link) => link.kind === 'implementation' || link.kind === 'dependency',
+  );
+
+  for (const object of [
+    makeLinkLines(solidLinks, positionOf, palette, false),
+    makeLinkLines(dashedLinks, positionOf, palette, true),
+  ]) {
+    if (object !== undefined) {
+      root.add(object.lines);
+      disposables.push(object.lines.geometry, object.lines.material);
+    }
+  }
+}
+
+/**
+ * Call-flow curves and the beads that run along them.
+ *
+ * A flow whose endpoints are not both in the scene is dropped rather than
+ * drawn to nowhere, which is why `drawnFlows` is returned instead of
+ * `model.flows` being reused: every index downstream — curves, colours, beads,
+ * endpoints — is an index into *that* array.
+ */
+function addFlowLayer(
+  model: Scene3dModel,
+  positionOf: ReadonlyMap<string, SceneSphere>,
+  palette: ThreePalette,
+  root: Group,
+  disposables: Disposables,
+): FlowLayer {
+  const curves: QuadraticBezierCurve3[] = [];
+  const flowColors: Color[] = [];
+  const drawnFlows: SceneFlow[] = [];
+  for (const flow of model.flows) {
+    const from = positionOf.get(flow.from);
+    const to = positionOf.get(flow.to);
+    if (from === undefined || to === undefined) {
+      continue;
+    }
+    const control = curveControlPoint(from.position, to.position);
+    curves.push(
+      new QuadraticBezierCurve3(
+        new Vector3(from.position.x, from.position.y, from.position.z),
+        new Vector3(control.x, control.y, control.z),
+        new Vector3(to.position.x, to.position.y, to.position.z),
+      ),
+    );
+    flowColors.push(new Color(flowColorFor(flow.id)));
+    drawnFlows.push(flow);
+  }
+
+  const flowLines = makeFlowLines(curves, flowColors);
+  if (flowLines !== undefined) {
+    root.add(flowLines.lines);
+    disposables.push(flowLines.lines.geometry, flowLines.lines.material);
+  }
+
+  const beads: Bead[] = [];
+  drawnFlows.forEach((flow, flowIndex) => {
+    const curve = curves[flowIndex];
+    if (curve === undefined) {
+      return;
+    }
+    for (const phase of beadPhases(beadCountFor(flow.weight))) {
+      beads.push({ flowIndex, curve, phase, speed: beadSpeedFor(flow.weight) });
+    }
+  });
+
+  const dotTexture = createDotTexture();
+  if (dotTexture !== undefined) {
+    disposables.push(dotTexture);
+  }
+  const beadObject = makeBeads(beads, flowColors, palette, dotTexture);
+  if (beadObject !== undefined) {
+    root.add(beadObject.points);
+    disposables.push(beadObject.points.geometry, beadObject.points.material);
+  }
+
+  const flowEndpoints = drawnFlows.map((flow) => ({
+    from: model.spheres.findIndex((sphere) => sphere.id === flow.from),
+    to: model.spheres.findIndex((sphere) => sphere.id === flow.to),
+  }));
+
+  return { drawnFlows, flowLines, beads, beadObject, flowEndpoints };
+}
+
+// ---------------------------------------------------------------------------
 // Pieces
 // ---------------------------------------------------------------------------
 
@@ -378,8 +513,21 @@ function makeInstances(
   return mesh;
 }
 
+/**
+ * One `LineSegments` for a whole set of relationship lines — solid or dashed.
+ *
+ * Takes {@link SceneLink} rather than a structural `{ from, to, kind: string }`
+ * echo of it. Widening `kind` to `string` was what forced the
+ * `as keyof typeof palette.link` cast on the colour lookup below, and that cast
+ * was load-bearing in the wrong direction: `palette.link` is already
+ * `Record<RelationshipKind, number>` (./palette.ts), so with the real type the
+ * lookup is exhaustive and total, and a relationship kind added to the IR
+ * becomes a compile error here instead of a silent fall through to
+ * `association`. The `?? palette.link.association` stays as the run-time
+ * belt-and-braces for a message that slipped past the bridge guard.
+ */
 function makeLinkLines(
-  links: readonly { from: string; to: string; kind: string }[],
+  links: readonly SceneLink[],
   positionOf: ReadonlyMap<string, SceneSphere>,
   palette: ThreePalette,
   dashed: boolean,
@@ -401,7 +549,7 @@ function makeLinkLines(
       to.position.y,
       to.position.z,
     );
-    color.set(palette.link[link.kind as keyof typeof palette.link] ?? palette.link.association);
+    color.set(palette.link[link.kind] ?? palette.link.association);
     colors.push(color.r, color.g, color.b, color.r, color.g, color.b);
   }
   if (positions.length === 0) {

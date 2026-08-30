@@ -20,7 +20,13 @@
 
 import { getContext, setContext } from 'svelte';
 
-import type { SourceLocation } from '../../../src/ir';
+import type {
+  EntityKind,
+  MemberKind,
+  ParticipantKind,
+  SourceLocation,
+  Visibility,
+} from '../../../src/ir';
 
 export interface CanvasActions {
   /** "Go to Source" — for an entity header, a member row, or a ghost stub. */
@@ -55,18 +61,37 @@ export function getCanvasActions(): CanvasActions {
 // Kept here rather than inside the components so it is one importable table
 // with one place to change, and so the headless check can assert against the
 // same constants the DOM is built from.
+//
+// Every table is keyed by its IR union rather than by `string`. That is not
+// decoration: `Record<string, string>` made a lookup for a kind nobody had
+// written return `undefined` silently — which is why every call site carries a
+// `?? ''` — and it let the tables fall behind the IR without a compile error.
+// `Record<Visibility, string>` is exhaustive by construction, so adding a
+// member to the IR union breaks this file until someone decides what it looks
+// like.
 // ---------------------------------------------------------------------------
 
-/** UML visibility glyphs. `unknown` renders nothing — never guess `public`. */
-export const VISIBILITY_GLYPHS: Record<string, string> = {
+/**
+ * UML visibility glyphs. `unknown` renders nothing — never guess `public`.
+ *
+ * TODO: clean-code (card 31, DRY 0.55) — this table and the PlantUML emitter's
+ * `VISIBILITY_SYMBOL` (src/render/plantuml/emit.ts:308) are the same UML
+ * vocabulary maintained twice, and they had already silently diverged: this one
+ * used U+2212 MINUS SIGN for `private` where the emitter uses ASCII `-`, so the
+ * canvas and the `.puml` disagreed about the same member. Aligned here to the
+ * emitter's ASCII set. The real fix is one table in `src/ir/` that both import;
+ * `src/render/**` is another agent's area this sprint, so the hoist is handed
+ * over rather than done half-way.
+ */
+export const VISIBILITY_GLYPHS: Record<Visibility, string> = {
   public: '+',
-  private: '−',
+  private: '-',
   protected: '#',
   package: '~',
   unknown: '',
 };
 
-export const VISIBILITY_TITLES: Record<string, string> = {
+export const VISIBILITY_TITLES: Record<Visibility, string> = {
   public: 'public',
   private: 'private',
   protected: 'protected',
@@ -75,7 +100,7 @@ export const VISIBILITY_TITLES: Record<string, string> = {
 };
 
 /** One glyph per member kind, in place of an icon font we would have to ship. */
-export const MEMBER_GLYPHS: Record<string, string> = {
+export const MEMBER_GLYPHS: Record<MemberKind, string> = {
   field: '•',
   property: '◆',
   method: 'ƒ',
@@ -87,7 +112,7 @@ export const MEMBER_GLYPHS: Record<string, string> = {
  * The UML stereotype drawn above the name. `class` gets none — an unadorned box
  * *is* a class — which is the convention PlantUML and every UML tool follows.
  */
-export const KIND_STEREOTYPES: Record<string, string> = {
+export const KIND_STEREOTYPES: Record<EntityKind, string> = {
   class: '',
   interface: '«interface»',
   enum: '«enumeration»',
@@ -105,7 +130,7 @@ export const KIND_STEREOTYPES: Record<string, string> = {
  * `module` lifeline is a free function's file, an `external` one is outside the
  * workspace.
  */
-export const PARTICIPANT_STEREOTYPES: Record<string, string> = {
+export const PARTICIPANT_STEREOTYPES: Record<ParticipantKind, string> = {
   entity: '',
   module: '«module»',
   external: '«external»',

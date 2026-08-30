@@ -51,7 +51,7 @@
 
 import * as vscode from 'vscode';
 
-import type { CanvasExportFormat, CanvasThemeKind } from '../canvasBridge';
+import type { CanvasExportFormat } from '../canvasBridge';
 import {
   callGraphMessage,
   isCanvasOutbound,
@@ -59,8 +59,13 @@ import {
   requestExportMessage,
   themeMessage,
 } from '../canvasBridge';
-import type { CallGraph, SourceLocation, UmlModel } from '../ir';
-import { createPendingRequests } from '../webviewRpc';
+import type { CallGraph, UmlModel } from '../ir';
+import {
+  activeWebviewThemeKind,
+  createNonce,
+  createPendingRequests,
+  revealLocation,
+} from '../webviewRpc';
 import { renderCanvasHtml } from './html';
 import type { CanvasPanel, CanvasPanelHandlers, CanvasSubscription } from './types';
 
@@ -238,7 +243,7 @@ class CanvasWebviewPanel implements CanvasPanel, vscode.Disposable {
     if (panel === undefined || !panel.visible) {
       return;
     }
-    void panel.webview.postMessage(themeMessage(themeKindOf(vscode.window.activeColorTheme.kind)));
+    void panel.webview.postMessage(themeMessage(activeWebviewThemeKind()));
   }
 
   private createPanel(title: string): vscode.WebviewPanel {
@@ -343,53 +348,8 @@ class CanvasWebviewPanel implements CanvasPanel, vscode.Disposable {
   }
 }
 
-/**
- * Open the document behind a canvas node and put the cursor on it.
- *
- * `preserveFocus: false` — the user asked to go to the source, so focus follows
- * them there. `ViewColumn.One` keeps the editor where editors live rather than
- * replacing the canvas that was clicked.
- */
-async function revealLocation(location: SourceLocation): Promise<void> {
-  let uri: vscode.Uri;
-  try {
-    uri = vscode.Uri.parse(location.uri, true);
-  } catch {
-    return;
-  }
-
-  const { start, end } = location.range;
-  const range = new vscode.Range(start.line, start.character, end.line, end.character);
-
-  try {
-    const document = await vscode.workspace.openTextDocument(uri);
-    await vscode.window.showTextDocument(document, {
-      viewColumn: vscode.ViewColumn.One,
-      preserveFocus: false,
-      selection: range,
-    });
-  } catch {
-    // A stale model can point at a file that has since moved or been deleted.
-    // A notification per miss would be noise; the canvas simply does nothing.
-    void vscode.window.setStatusBarMessage('LSP UML: could not open that location', 3_000);
-  }
-}
-
-/** `vscode.ColorThemeKind` → the protocol's theme vocabulary. */
-function themeKindOf(kind: vscode.ColorThemeKind): CanvasThemeKind {
-  switch (kind) {
-    case vscode.ColorThemeKind.Light:
-      return 'light';
-    case vscode.ColorThemeKind.HighContrast:
-      return 'high-contrast';
-    case vscode.ColorThemeKind.HighContrastLight:
-      return 'high-contrast-light';
-    default:
-      return 'dark';
-  }
-}
-
-/** A fresh nonce per HTML write — reusing one would defeat the point. */
-function createNonce(): string {
-  return globalThis.crypto.randomUUID().replace(/-/g, '');
-}
+// `revealLocation`, the theme-kind mapping and `createNonce` used to be three
+// private functions at the bottom of this file and three identical ones at the
+// bottom of src/three/threePanel.ts. They live in src/webviewRpc/panelHelpers.ts
+// now — they are the plumbing of "run a webview in VS Code", not anything about
+// a canvas.

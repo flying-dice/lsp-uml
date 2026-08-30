@@ -6,16 +6,43 @@
  * layer ever sees a `vscode` symbol type or a rejected `executeCommand`
  * promise.
  *
- * The composition root (`src/extension.ts`) should import the `SymbolSource`
- * *type* and construct `VscodeSymbolSource`; everything else should depend on
- * the port alone.
- *
  * Phase 1 of decisions/07-phased-harvest-strategy.md is implemented
  * (boards/project-backlog/01, 04): structure plus inheritance/implementation
  * edges. Phases 2 (call-hierarchy dependencies) and 3 (typed associations)
  * land later and fold in through `mergeModels`.
+ *
+ * ## What this barrel is for
+ *
+ * **The two adapter classes, and nothing else.** Card 31 found it re-exporting
+ * some thirty internal mapping symbols — `mapDocument`, `toMemberKind`,
+ * `firstCallSite`, `CallGraphBuilder` — none of which any production module
+ * imported. A public surface that wide is a standing invitation for a renderer
+ * or a use case to reach into the mapping layer, which CLAUDE.md boundary 1
+ * forbids; a barrel is the one place where that reach is a one-line change and
+ * nobody notices.
+ *
+ * The internals are still exported from *their own modules*, so tests import
+ * them directly (`from '../../harvest/mapSymbols'`). That is deliberate: a deep
+ * import is visible in review and says "this is a unit test of an internal",
+ * whereas the same symbol arriving through the package barrel says "this is
+ * public API".
+ *
+ * The **ports** are not re-exported here either — they live in `src/ir/ports.ts`
+ * now, because a port belongs to the side that needs it. `./ports` remains as a
+ * deprecated bridge for importers that have not moved yet.
  */
 
+export type { VscodeSymbolSourceOptions } from './vscodeSymbolSource';
+export { VscodeSymbolSource } from './vscodeSymbolSource';
+
+export type { VscodeCallGraphSourceOptions } from './vscodeCallGraphSource';
+export { VscodeCallGraphSource } from './vscodeCallGraphSource';
+
+/**
+ * Re-exported only because `src/app/**` and the integration suites still import
+ * their port types from here. `src/ir` is the home; this line goes when they
+ * move (see `./ports`).
+ */
 export type {
   CallGraphOptions,
   CallGraphOutcome,
@@ -26,60 +53,3 @@ export type {
   ResolvedCallable,
   SymbolSource,
 } from './ports';
-
-export type { VscodeSymbolSourceOptions } from './vscodeSymbolSource';
-export { VscodeSymbolSource } from './vscodeSymbolSource';
-
-export type { VscodeCallGraphSourceOptions } from './vscodeCallGraphSource';
-export { VscodeCallGraphSource } from './vscodeCallGraphSource';
-
-// Pure mapping surface — exported for tests and for any future non-VS Code
-// symbol source that wants to reuse the LSP-shape → IR translation.
-export type { MappedDocument, PlainDocumentSymbol, PlainLocation } from './mapSymbols';
-export {
-  STRUCTURE_ONLY,
-  SymbolKindCode,
-  hierarchyKindFor,
-  isEntitySymbol,
-  mapDocument,
-  mapDocumentModel,
-  mapDocumentSymbols,
-  relationshipsFromImplementations,
-  resolveDeclarationAt,
-  resolveEntityAt,
-  toEntityKind,
-  toMemberKind,
-  withCompletenessAxis,
-  withMemberDetails,
-} from './mapSymbols';
-
-// Hover → display signature (decisions/15-hover-display-signatures.md). Pure,
-// and display-only by contract: nothing structural may ever read its output.
-export type { HoverSignatureInput, PlainHover } from './hoverSignature';
-export {
-  MAX_SIGNATURE_LENGTH,
-  cleanHoverSignature,
-  firstCodeBlock,
-  hoverMarkdown,
-} from './hoverSignature';
-
-// The sequence-diagram mapping surface (decisions/08). Pure, like mapSymbols.
-export type {
-  DescribedCallable,
-  EnclosingCallable,
-  PlainCallHierarchyItem,
-  PlainOutgoingCall,
-  UnorderedCall,
-} from './mapCalls';
-export {
-  CallGraphBuilder,
-  decideMarker,
-  describeCallable,
-  fileNameOf,
-  findEnclosingCallable,
-  firstCallSite,
-  isCallableKind,
-  isWorkspaceUri,
-  orderCalls,
-  sortByCallSite,
-} from './mapCalls';

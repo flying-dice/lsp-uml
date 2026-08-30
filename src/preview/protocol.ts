@@ -68,9 +68,12 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 /**
- * Host → webview. The inline controller does its own narrow checks (it is a
- * plain script string, not type-checked), so this exists for the host's own
- * call sites and for the tests that pin the shape.
+ * Host → webview. Used by the *webview* — webview/preview/src/routing.ts routes
+ * every inbound message through it — and by the host's own tests.
+ *
+ * It did not use to be: the client was an untyped template-literal string
+ * (src/preview/html.ts) that hand-checked `typeof message.source === 'string'`,
+ * so this guard only ever ran on the host side and the two could drift.
  */
 export function isPreviewInbound(value: unknown): value is PreviewInbound {
   if (!isRecord(value)) {
@@ -129,6 +132,12 @@ export function isPreviewOutbound(value: unknown): value is PreviewOutbound {
 // ---------------------------------------------------------------------------
 // Constructors
 // ---------------------------------------------------------------------------
+//
+// Both directions, so neither side writes a message literal. The webview half
+// used to: every `vscode.postMessage({ type: 'exportResult', … })` in the
+// inline controller was a string typed by hand, in a file TypeScript never
+// read. They now come from here, which is what makes this file the single
+// definition of the bridge rather than the host's half of it.
 
 export function renderMessage(source: string): PreviewInbound {
   return { type: 'render', source };
@@ -140,4 +149,28 @@ export function requestExportMessage(
   scale: number,
 ): PreviewInbound {
   return { type: 'requestExport', requestId, format, scale };
+}
+
+export function readyMessage(): PreviewOutbound {
+  return { type: 'ready' };
+}
+
+export function copySourceMessage(): PreviewOutbound {
+  return { type: 'copySource' };
+}
+
+export function renderFailedMessage(message: string): PreviewOutbound {
+  return { type: 'renderFailed', message };
+}
+
+export function exportResultMessage(
+  requestId: string,
+  format: PreviewExportFormat,
+  data: string,
+): PreviewOutbound {
+  return { type: 'exportResult', requestId, format, data };
+}
+
+export function exportFailedMessage(requestId: string, message: string): PreviewOutbound {
+  return { type: 'exportFailed', requestId, message };
 }

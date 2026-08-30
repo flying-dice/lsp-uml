@@ -150,7 +150,10 @@ export const VisibilityGlyphs: Story = {
       memberRow(node, name).querySelector('.uml-visibility')?.textContent?.trim();
 
     await expect(glyphOf('publicMethod')).toBe('+');
-    await expect(glyphOf('privateField')).toBe('−');
+    // ASCII hyphen, not U+2212: the same glyph the PlantUML emitter writes
+    // (src/render/plantuml/emit.ts:308). The two tables had diverged — see the
+    // TODO on VISIBILITY_GLYPHS in ../actions.ts.
+    await expect(glyphOf('privateField')).toBe('-');
     await expect(glyphOf('protectedProperty')).toBe('#');
     await expect(glyphOf('packageMethod')).toBe('~');
     // The whole point: no glyph is invented for a server that reported none.

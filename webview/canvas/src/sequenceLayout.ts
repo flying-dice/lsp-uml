@@ -41,15 +41,24 @@
 import type {
   Call,
   CallGraph,
-  CallMarker,
   CallNode,
   CallNodeId,
   CallParticipant,
   ParticipantId,
-  ParticipantKind,
-  SourceLocation,
 } from '../../../src/ir';
 import { participantsInFirstUseOrder } from '../../../src/ir';
+
+import { messageId, sourceAnchorId, targetAnchorId } from './sequenceIds';
+import type {
+  MessageDirection,
+  SequenceActivation,
+  SequenceAnchor,
+  SequenceLifeline,
+  SequenceMessage,
+  SequenceSummary,
+} from './sequenceModel';
+import type { SequenceFlowEdge, SequenceFlowNode } from './sequenceProjection';
+import { toFlowEdges, toFlowNodes } from './sequenceProjection';
 
 // ---------------------------------------------------------------------------
 // Geometry constants
@@ -86,159 +95,6 @@ const CHAR_WIDTH = 6.4;
 const HEADER_CHROME = 30;
 /** Arrowhead plus breathing room either side of a message label. */
 const LABEL_CHROME = 40;
-
-// ---------------------------------------------------------------------------
-// Shapes
-// ---------------------------------------------------------------------------
-
-export interface XY {
-  readonly x: number;
-  readonly y: number;
-}
-
-/** One handle a lifeline must render so a message can start or end on its stem. */
-export interface SequenceAnchor {
-  /** Handle id, referenced by an edge's `sourceHandle`/`targetHandle`. */
-  readonly id: string;
-  /** Offset from the top of the lifeline node. */
-  readonly y: number;
-}
-
-/** One `activate`/`deactivate` span, drawn as a bar on the stem. */
-export interface SequenceActivation {
-  readonly id: string;
-  readonly nodeId: CallNodeId;
-  /** Row indices the span covers, inclusive. */
-  readonly startRow: number;
-  readonly endRow: number;
-  /** How many activations of *this lifeline* are already open beneath it. */
-  readonly nest: number;
-  readonly top: number;
-  readonly height: number;
-  /** Pixels right of the stem centre — `nest` steps of {@link ACTIVATION_NEST_OFFSET}. */
-  readonly offset: number;
-}
-
-export interface SequenceLifeline {
-  readonly id: ParticipantId;
-  readonly name: string;
-  readonly kind: ParticipantKind;
-  readonly isExternal: boolean;
-  /** The `UmlEntity` this lifeline is, when the harvest resolved one. */
-  readonly entityId?: string;
-  /** Where the container is declared; absent for externals. */
-  readonly location?: SourceLocation;
-  /** True for the lifeline the diagram's root callable lives on. */
-  readonly isRoot: boolean;
-  /** Position in reading order, 0-based. */
-  readonly column: number;
-  readonly x: number;
-  readonly width: number;
-  /** The stem, in the same coordinate space as `x`. */
-  readonly centerX: number;
-  /** The whole diagram's height — a lifeline node spans it. */
-  readonly height: number;
-  readonly headerHeight: number;
-  readonly anchors: readonly SequenceAnchor[];
-  readonly activations: readonly SequenceActivation[];
-  /** Callables seen on this lifeline, in first-use order — the header tooltip. */
-  readonly callables: readonly string[];
-}
-
-export type MessageDirection = 'right' | 'left' | 'self';
-
-export interface SequenceMessage {
-  /** Stable across a merge: caller, callee and the row they were ordered into. */
-  readonly id: string;
-  /** 0-based row. */
-  readonly row: number;
-  /** 1-based autonumber, as PlantUML's `autonumber` would print it. */
-  readonly number: number;
-  readonly fromNodeId: CallNodeId;
-  readonly toNodeId: CallNodeId;
-  readonly fromLifelineId: ParticipantId;
-  readonly toLifelineId: ParticipantId;
-  /** `charge` — the callee's own name, never qualified. */
-  readonly label: string;
-  /** `PaymentGateway.charge` — for tooltips and accessible names. */
-  readonly qualifiedLabel: string;
-  readonly direction: MessageDirection;
-  readonly depth: number;
-  readonly marker?: CallMarker;
-  /** Where the call is written in the caller's body, when the server said. */
-  readonly callSite?: SourceLocation;
-  /** Where the callee is declared, when it is in the workspace. */
-  readonly targetLocation?: SourceLocation;
-  /** True when the callee lies outside the workspace. */
-  readonly toExternal: boolean;
-  readonly y: number;
-  /** For a self-message, where the loop comes back; equal to `y` otherwise. */
-  readonly returnY: number;
-}
-
-export interface SequenceSummary {
-  readonly participants: number;
-  readonly messages: number;
-  readonly externalParticipants: number;
-  readonly truncatedCalls: number;
-  readonly recursiveCalls: number;
-  readonly maxDepth: number;
-  /** `meta.notes` verbatim — the harvest's own account of what it could not see. */
-  readonly notes: readonly string[];
-}
-
-// --- svelte-flow projections -----------------------------------------------
-
-export interface LifelineNodeData extends Record<string, unknown> {
-  readonly lifelineId: ParticipantId;
-  readonly name: string;
-  readonly kind: ParticipantKind;
-  readonly isExternal: boolean;
-  readonly isRoot: boolean;
-  readonly location?: SourceLocation;
-  readonly callables: readonly string[];
-  readonly anchors: readonly SequenceAnchor[];
-  readonly activations: readonly SequenceActivation[];
-  readonly width: number;
-  readonly height: number;
-  readonly headerHeight: number;
-}
-
-export interface MessageEdgeData extends Record<string, unknown> {
-  readonly number: number;
-  readonly label: string;
-  readonly qualifiedLabel: string;
-  readonly direction: MessageDirection;
-  readonly marker?: CallMarker;
-  readonly callSite?: SourceLocation;
-  readonly targetLocation?: SourceLocation;
-  readonly toNodeId: CallNodeId;
-  readonly toExternal: boolean;
-  readonly depth: number;
-  readonly maxDepth: number;
-}
-
-export interface SequenceFlowNode {
-  readonly id: string;
-  readonly type: 'lifeline';
-  readonly position: XY;
-  readonly width: number;
-  readonly height: number;
-  /** A sequence diagram whose lifelines can be dragged out of order is a lie. */
-  readonly draggable: false;
-  readonly selectable: false;
-  readonly data: LifelineNodeData;
-}
-
-export interface SequenceFlowEdge {
-  readonly id: string;
-  readonly source: string;
-  readonly target: string;
-  readonly sourceHandle: string;
-  readonly targetHandle: string;
-  readonly type: 'message';
-  readonly data: MessageEdgeData;
-}
 
 export interface SequenceLayout {
   readonly rootNodeId: CallNodeId;
@@ -595,52 +451,13 @@ export function buildSequenceLayout(graph: CallGraph): SequenceLayout {
   }));
 
   // --- svelte-flow projections --------------------------------------------
+  //
+  // Mechanical field-copying, and it lives in ./sequenceProjection.ts for that
+  // reason: it is an adapter to a third-party component's data shape, not part
+  // of the layout, and only it changes when svelte-flow does.
 
-  const nodes: SequenceFlowNode[] = lifelines.map((lifeline) => ({
-    id: lifeline.id,
-    type: 'lifeline' as const,
-    position: { x: lifeline.x, y: 0 },
-    width: lifeline.width,
-    height: lifeline.height,
-    draggable: false as const,
-    selectable: false as const,
-    data: {
-      lifelineId: lifeline.id,
-      name: lifeline.name,
-      kind: lifeline.kind,
-      isExternal: lifeline.isExternal,
-      isRoot: lifeline.isRoot,
-      ...(lifeline.location === undefined ? {} : { location: lifeline.location }),
-      callables: lifeline.callables,
-      anchors: lifeline.anchors,
-      activations: lifeline.activations,
-      width: lifeline.width,
-      height: lifeline.height,
-      headerHeight: lifeline.headerHeight,
-    },
-  }));
-
-  const edges: SequenceFlowEdge[] = messages.map((message) => ({
-    id: message.id,
-    source: message.fromLifelineId,
-    target: message.toLifelineId,
-    sourceHandle: sourceAnchorId(message.row),
-    targetHandle: targetAnchorId(message.row),
-    type: 'message' as const,
-    data: {
-      number: message.number,
-      label: message.label,
-      qualifiedLabel: message.qualifiedLabel,
-      direction: message.direction,
-      ...(message.marker === undefined ? {} : { marker: message.marker }),
-      ...(message.callSite === undefined ? {} : { callSite: message.callSite }),
-      ...(message.targetLocation === undefined ? {} : { targetLocation: message.targetLocation }),
-      toNodeId: message.toNodeId,
-      toExternal: message.toExternal,
-      depth: message.depth,
-      maxDepth: graph.meta.maxDepth,
-    },
-  }));
+  const nodes = toFlowNodes(lifelines);
+  const edges = toFlowEdges(messages, graph.meta.maxDepth);
 
   return {
     rootNodeId: graph.root,
@@ -673,25 +490,6 @@ export function buildSequenceLayout(graph: CallGraph): SequenceLayout {
 // Identity and labels
 // ---------------------------------------------------------------------------
 
-/**
- * A message's element id.
- *
- * The row is part of it on purpose: `from|to` is *not* unique — the same pair
- * called twice is two messages, which is the invariant decision 08 exists to
- * protect — and svelte-flow keys its edge array by id.
- */
-export function messageId(call: Pick<Call, 'from' | 'to'>, row: number): string {
-  return `m${row}|${call.from}|${call.to}`;
-}
-
-export function sourceAnchorId(row: number): string {
-  return `s-${row}`;
-}
-
-export function targetAnchorId(row: number): string {
-  return `t-${row}`;
-}
-
 function labelOf(nodesById: ReadonlyMap<CallNodeId, CallNode>, id: CallNodeId): string {
   return nodesById.get(id)?.symbolName ?? id;
 }
@@ -707,29 +505,35 @@ function qualifiedLabelOf(
   return participant === undefined ? node.symbolName : `${participant.name}.${node.symbolName}`;
 }
 
-/**
- * The caveat sentences the sequence view's top bar carries.
- *
- * Deliberately the same idiom as the class view's (`TopBar.svelte`): the count
- * on a badge, the first sentence in the strip, all of them in the tooltip. The
- * vocabulary differs because the diagram does — "types partially harvested"
- * means nothing about a call walk.
- */
-export function sequenceCaveats(summary: SequenceSummary): readonly string[] {
-  return [
-    summary.truncatedCalls > 0
-      ? `${summary.truncatedCalls} call${summary.truncatedCalls === 1 ? ' was' : 's were'} not followed — the depth limit of ${summary.maxDepth} stopped the walk. Click ＋ on a message to expand it.`
-      : undefined,
-    summary.recursiveCalls > 0
-      ? `${summary.recursiveCalls} recursive call${summary.recursiveCalls === 1 ? ' is' : 's are'} drawn once and not expanded.`
-      : undefined,
-    summary.externalParticipants > 0
-      ? `${summary.externalParticipants} participant${summary.externalParticipants === 1 ? ' is' : 's are'} outside the workspace and drawn as «external».`
-      : undefined,
-    // Always true of a static walk, and the spec asks for it in so many words
-    // (features/generate-sequence-diagram.feature) — the same standing caveat
-    // the PlantUML emitter prints as a `note across`.
-    'Message order follows the order calls appear in the source; conditional or repeated execution is not shown.',
-    ...summary.notes,
-  ].filter((note): note is string => note !== undefined);
-}
+// ---------------------------------------------------------------------------
+// The barrel
+//
+// This file was 735 lines doing four jobs: the geometry, the layout algorithm,
+// a svelte-flow projection, and the top bar's caveat sentences. Only the first
+// two are left; the rest are their own modules (./sequenceModel.ts,
+// ./sequenceProjection.ts, ./sequenceIds.ts, ./sequenceCaveats.ts) and are
+// re-exported here, so every existing `import { … } from './sequenceLayout'`
+// — the components, the stories, the tests — still resolves unchanged.
+// ---------------------------------------------------------------------------
+
+export type {
+  MessageDirection,
+  SequenceActivation,
+  SequenceAnchor,
+  SequenceLifeline,
+  SequenceMessage,
+  SequenceSummary,
+  XY,
+} from './sequenceModel';
+
+export type {
+  LifelineNodeData,
+  MessageEdgeData,
+  SequenceFlowEdge,
+  SequenceFlowNode,
+} from './sequenceProjection';
+export { toFlowEdges, toFlowNodes } from './sequenceProjection';
+
+export { messageId, sourceAnchorId, targetAnchorId } from './sequenceIds';
+
+export { sequenceCaveats } from './sequenceCaveats';

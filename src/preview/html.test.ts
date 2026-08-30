@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
-import { escapeHtml, renderPreviewHtml } from './html';
+import { BOOT_ELEMENT_ID as CLIENT_BOOT_ELEMENT_ID } from '../../webview/preview/src/boot';
+import { BOOT_ELEMENT_ID, escapeHtml, renderPreviewHtml } from './html';
 import {
   isPreviewInbound,
   isPreviewOutbound,
@@ -14,6 +15,7 @@ const PARAMS: PreviewHtmlParams = {
   cspSource: 'vscode-resource://abc',
   plantumlUri: 'https://file+.vscode-resource/out/media/plantuml/plantuml.js',
   vizUri: 'https://file+.vscode-resource/out/media/plantuml/viz-global.js',
+  previewUri: 'https://file+.vscode-resource/out/media/preview/preview.js',
   source: '@startuml\nclass "Book" as Book\n@enduml\n',
   title: 'UML — library.ts',
 };
@@ -57,25 +59,50 @@ describe('renderPreviewHtml — content security policy', () => {
 });
 
 describe('renderPreviewHtml — assets and source', () => {
-  it('loads viz-global as a classic script before the engine module', () => {
+  it('loads viz-global as a classic script before the client module', () => {
     const document = html();
     const viz = document.indexOf(PARAMS.vizUri);
-    const engine = document.indexOf(PARAMS.plantumlUri);
+    const client = document.indexOf(PARAMS.previewUri);
     expect(viz).toBeGreaterThan(-1);
-    expect(engine).toBeGreaterThan(-1);
-    // Viz.js must define window.Viz before the engine module runs.
-    expect(viz).toBeLessThan(engine);
+    expect(client).toBeGreaterThan(-1);
+    // Viz.js must define window.Viz before the client imports the engine.
+    expect(viz).toBeLessThan(client);
     expect(document).toContain(`<script nonce="NONCE123" src="${PARAMS.vizUri}"></script>`);
   });
 
-  it('embeds the source twice: as JSON for the engine and escaped for the pane', () => {
+  it('points one nonce-bearing module script at the built client bundle', () => {
+    // The client is a real bundle (webview/preview/, out/media/preview/preview.js),
+    // not an inline string: that is what lets it import ./protocol.ts.
+    expect(html()).toContain(
+      `<script type="module" nonce="NONCE123" src="${PARAMS.previewUri}"></script>`,
+    );
+    expect(html()).not.toContain('acquireVsCodeApi()');
+  });
+
+  it('embeds the source twice: as JSON for the client and escaped for the pane', () => {
     const document = html();
     expect(document).toContain(
-      '<script type="application/json" id="uml-source" nonce="NONCE123">{"source":"@startuml\\nclass \\"Book\\" as Book\\n@enduml\\n"}</script>',
+      `<script type="application/json" id="${BOOT_ELEMENT_ID}" nonce="NONCE123">` +
+        '{"source":"@startuml\\nclass \\"Book\\" as Book\\n@enduml\\n",' +
+        `"plantumlUri":"${PARAMS.plantumlUri}"}</script>`,
     );
     expect(document).toContain(
       '<pre class="source" id="source" hidden>@startuml\nclass &quot;Book&quot; as Book\n@enduml\n</pre>',
     );
+  });
+
+  it('agrees with the client on where the boot payload lives', () => {
+    // The two ends of a handshake nothing else checks: the host writes the
+    // element, webview/preview/src/main.ts reads it by the same id.
+    expect(BOOT_ELEMENT_ID).toBe(CLIENT_BOOT_ELEMENT_ID);
+  });
+
+  it('carries the engine URI in the boot payload rather than in a script body', () => {
+    // It used to be interpolated as `const PLANTUML_URI = …` into the inline
+    // controller. There is no script body to interpolate into any more.
+    const document = html();
+    expect(document).toContain(`"plantumlUri":"${PARAMS.plantumlUri}"`);
+    expect(document).not.toContain('const PLANTUML_URI');
   });
 
   it('cannot be closed early by a source containing </script>', () => {
@@ -99,9 +126,6 @@ describe('renderPreviewHtml — theming and controls', () => {
     const document = html();
     expect(document).toContain('background: var(--vscode-editor-background)');
     expect(document).toContain('color: var(--vscode-editor-foreground)');
-    // The diagram itself follows the theme: PlantUML renders its own dark palette.
-    expect(document).toContain("cls.contains('vscode-dark')");
-    expect(document).toContain('{ dark: isDark() }');
   });
 
   it('ships the zoom, source-toggle and copy controls the card asks for', () => {
@@ -109,21 +133,18 @@ describe('renderPreviewHtml — theming and controls', () => {
     for (const id of ['zoom-in', 'zoom-out', 'zoom-reset', 'toggle-source', 'copy-source']) {
       expect(document).toContain(`id="${id}"`);
     }
-    expect(document).toContain("diagram.style.transform = 'scale(' + zoom + ')'");
-    expect(document).toContain("vscode.postMessage({ type: 'copySource' })");
+    // The elements the client looks up by id (webview/preview/src/main.ts).
+    for (const id of ['diagram', 'source', 'status', 'zoom-label']) {
+      expect(document).toContain(`id="${id}"`);
+    }
   });
 
-  it('persists only cheap view state, per the no-retainContextWhenHidden policy', () => {
+  it('shows the source text and the loading notice before any script runs', () => {
+    // A hidden preview is torn down and re-evaluates this HTML on reveal, so
+    // the document has to stand on its own with no host round trip.
     const document = html();
-    expect(document).toContain('vscode.setState({ zoom: zoom, showSource: showSource })');
-    expect(document).toContain('vscode.getState()');
-  });
-
-  it('falls back to the source pane when the engine fails to load', () => {
-    const document = html();
-    expect(document).toContain('The PlantUML engine could not be loaded: ');
-    expect(document).toContain('PlantUML could not render this diagram: ');
-    expect(document).toContain("vscode.postMessage({ type: 'renderFailed', message: message })");
+    expect(document).toContain('Loading the PlantUML engine&hellip;');
+    expect(document).toContain('class "Book" as Book'.replace(/"/g, '&quot;'));
   });
 });
 
@@ -185,31 +206,5 @@ describe('the preview export protocol', () => {
       isPreviewOutbound({ type: 'exportResult', requestId: 'r', format: 'pdf', data: '<svg/>' }),
     ).toBe(false);
     expect(isPreviewOutbound({ type: 'exportFailed', requestId: 'r' })).toBe(false);
-  });
-
-  it('serialises the rendered SVG and answers exactly one message per request', () => {
-    const document = html();
-    // The page must hand back the *engine's own* SVG element, not a re-render:
-    // that is what makes "the export reflects exactly what is rendered" true.
-    expect(document).toContain("diagram.querySelector('svg')");
-    expect(document).toContain('new XMLSerializer().serializeToString(clone)');
-    expect(document).toContain("vscode.postMessage({ type: 'exportResult'");
-    expect(document).toContain("type: 'exportFailed'");
-  });
-
-  it('rasterises PNG through a data: URI so the canvas stays untainted', () => {
-    const document = html();
-    expect(document).toContain("'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(text)");
-    expect(document).toContain("canvas.toDataURL('image/png')");
-    // img-src in the CSP is what makes that data: URI loadable at all.
-    expect(document).toContain('img-src vscode-resource://abc data:');
-  });
-
-  it('queues an export that arrives before the engine has rendered anything', () => {
-    // Otherwise "Export" pressed a second after the panel opened would fail on
-    // a diagram that is about to appear. The host's timeout is the real bound.
-    const document = html();
-    expect(document).toContain('queuedExports.push(');
-    expect(document).toContain('flushExports()');
   });
 });

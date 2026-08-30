@@ -298,6 +298,58 @@ function describeModel(language: MatrixLanguage, model: UmlModel): void {
   }
 }
 
+/**
+ * `LSP_UML_MATRIX_DUMP=1` — print one file's raw symbol tree and the
+ * implementation provider's answer for each of its top-level symbols.
+ *
+ * Asserts nothing; it exists because the alternative to measuring a server is
+ * guessing at it. Card 22's whole fix turned on two facts no doc records — that
+ * rust-analyzer reports an `impl` block as a top-level `SymbolKind.Object`, and
+ * that its `selectionRange` is the *target type's* name token in the header
+ * line — and both fell straight out of this dump. Keep it for the next server
+ * whose shapes surprise us (`LSP_UML_MATRIX_ONLY=rust LSP_UML_MATRIX_DUMP=1
+ * npm run test:matrix`).
+ */
+async function dumpRawSymbols(language: MatrixLanguage, uri: vscode.Uri): Promise<void> {
+  const symbols = await executeProviderList<vscode.DocumentSymbol>(
+    PROVIDER_COMMANDS.documentSymbols,
+    [uri],
+    { attempts: 2, initialDelayMs: 500, timeoutMs: 30_000 },
+  );
+  const dump = (list: readonly vscode.DocumentSymbol[], depth: number): unknown[] =>
+    list.map((s) => ({
+      d: depth,
+      name: s.name,
+      kind: s.kind,
+      detail: s.detail,
+      range: `${s.range.start.line}:${s.range.start.character}-${s.range.end.line}:${s.range.end.character}`,
+      sel: `${s.selectionRange.start.line}:${s.selectionRange.start.character}-${s.selectionRange.end.line}:${s.selectionRange.end.character}`,
+      children: dump(s.children, depth + 1),
+    }));
+  console.log(
+    `[dump] ${language.label} raw symbols ${uri.path.split('/').pop()}:`,
+    JSON.stringify(dump(symbols.value, 0), undefined, 1),
+  );
+
+  for (const top of symbols.value) {
+    const hits = await executeProviderList<vscode.Location | vscode.LocationLink>(
+      PROVIDER_COMMANDS.implementation,
+      [uri, top.selectionRange.start],
+      { attempts: 1, timeoutMs: 20_000 },
+    );
+    console.log(
+      `[dump] ${language.label} implementations(${top.name}):`,
+      JSON.stringify(
+        hits.value.map((hit) =>
+          'targetUri' in hit
+            ? `${hit.targetUri.path.split('/').pop()}@${(hit.targetSelectionRange ?? hit.targetRange).start.line}:${(hit.targetSelectionRange ?? hit.targetRange).start.character}`
+            : `${hit.uri.path.split('/').pop()}@${hit.range.start.line}:${hit.range.start.character}`,
+        ),
+      ),
+    );
+  }
+}
+
 async function prepare(language: MatrixLanguage): Promise<PreparedLanguage> {
   if (language.extensionId !== undefined) {
     const extension = vscode.extensions.getExtension(language.extensionId);
@@ -334,6 +386,12 @@ async function prepare(language: MatrixLanguage): Promise<PreparedLanguage> {
     { include: language.include },
   );
   describeModel(language, model);
+
+  if (process.env.LSP_UML_MATRIX_DUMP === '1') {
+    for (const target of new Set(model.entities.map((entity) => entity.location.uri))) {
+      await dumpRawSymbols(language, vscode.Uri.parse(target));
+    }
+  }
 
   const capabilities = await probeHierarchy(language, model);
   return { model, capabilities };
@@ -504,6 +562,20 @@ for (const language of SELECTED) {
         }
       });
 
+    }
+
+    if (language.implBlockProbe !== undefined) {
+      const probe = language.implBlockProbe;
+      it(`folds every member of ${probe.entity} onto it, wherever the server put them`, () => {
+        const model = prepared.model;
+        assert.ok(model);
+        const entity = model.entities.find((candidate) => candidate.name === probe.entity);
+        assert.ok(entity, `${probe.entity} was not harvested`);
+        assert.deepEqual(
+          entity.members.map((member) => `${member.kind} ${member.name}`),
+          [...probe.members],
+        );
+      });
     }
 
     if (language.memberGap !== undefined) {

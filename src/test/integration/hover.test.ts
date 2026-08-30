@@ -33,8 +33,10 @@ import * as assert from 'node:assert/strict';
 
 import * as vscode from 'vscode';
 
-import { cleanHoverSignature, hoverMarkdown } from '../../harvest';
-import type { PlainHover } from '../../harvest';
+// Deep imports on purpose (card 31): `src/harvest/index.ts` is the adapter
+// barrel, and the hover cleaner is an internal this suite is a unit test of.
+import { cleanHoverSignature, hoverMarkdown } from '../../harvest/hoverSignature';
+import type { PlainHover } from '../../harvest/hoverSignature';
 import type { MemberKind } from '../../ir';
 import { PROVIDER_COMMANDS, executeProvider, executeProviderList } from '../../harvest/providerCommands';
 

@@ -21,6 +21,7 @@
  */
 
 import type { EntityKind, RelationshipKind } from '../../../src/ir';
+import type { ThreeThemeKind } from '../../../src/threeBridge/protocol';
 
 export type ThemeGround = 'dark' | 'light';
 
@@ -117,7 +118,10 @@ const LIGHT: ThreePalette = {
  * `dark` while painting a near-white editor would otherwise get invisible
  * particles.
  */
-export function paletteFor(kind: string | undefined, background: Rgb | undefined): ThreePalette {
+export function paletteFor(
+  kind: ThreeThemeKind | undefined,
+  background: Rgb | undefined,
+): ThreePalette {
   if (background !== undefined) {
     return luminance(background) > 0.5 ? LIGHT : DARK;
   }

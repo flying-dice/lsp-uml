@@ -56,6 +56,54 @@ const noProviderCommands = [
   },
 ];
 
+/*
+ * Rule 3b: the *gateway* to provider commands is harvest's alone too.
+ *
+ * Rule 3 above is syntactic — it flags a `vscode.execute…` string literal at an
+ * `executeCommand` call. `src/harvest/providerCommands.ts` wraps exactly that
+ * call, so importing it is a way to issue provider commands with the tripwire
+ * never firing. Three integration suites do precisely that, and card 31 found it
+ * as an *undocumented* dodge; the honest fix is not to stop them but to make the
+ * exception explicit and enforced, which is what this rule plus the allow-list
+ * below does.
+ *
+ * Why they are allowed: they are reality checks on the language server, not
+ * tests of our code, so they must reach a live provider — and they reach it
+ * through the sanctioned single choke point rather than around it, which is
+ * exactly the behaviour the boundary wants. Moving them into `src/harvest/`
+ * instead was considered and rejected: `runTests.ts` loads the integration suite
+ * from `src/test/integration/`, and the extension host, not vitest, is what runs
+ * them.
+ *
+ * Other deep imports into `src/harvest/**` stay legal on purpose — the harvest
+ * barrel is deliberately narrow (see src/harvest/index.ts), so a unit test of an
+ * internal is *supposed* to import that internal by name.
+ */
+const noProviderGateway = {
+  patterns: [
+    {
+      group: ['**/harvest/providerCommands'],
+      message:
+        'Boundary: src/harvest/providerCommands.ts is the single provider-command call site and may ' +
+        'only be imported from src/harvest/**. The integration probes are the documented exception ' +
+        '— see eslint.config.mjs.',
+    },
+  ],
+};
+
+/**
+ * The documented exception to {@link noProviderGateway}: suites whose whole job
+ * is to ask a live language server what it actually answers.
+ */
+const PROVIDER_PROBE_SUITES = [
+  // Card 01's spike, kept as a permanent reality check on tsserver.
+  'src/test/integration/lspProbe.test.ts',
+  // Card 29: measures the hover shapes the signature pass depends on.
+  'src/test/integration/hover.test.ts',
+  // Card 12: readiness probes and the per-language capability table.
+  'src/test/integration/matrix.test.ts',
+];
+
 export default tseslint.config(
   {
     // `**/*.svelte` is ignored deliberately: linting Svelte components needs
@@ -96,6 +144,8 @@ export default tseslint.config(
       'src/render/**/*.ts',
       'src/canvasBridge/**/*.ts',
       'src/threeBridge/**/*.ts',
+      // The preview webview bundle imports this file directly, so it must stay vscode-free.
+      'src/preview/protocol.ts',
       'webview/**/*.ts',
     ],
     rules: {
@@ -119,6 +169,23 @@ export default tseslint.config(
     ignores: ['src/harvest/**/*.ts'],
     rules: {
       'no-restricted-syntax': ['error', ...noProviderCommands],
+    },
+  },
+  {
+    // Rule 3b: so is the gateway that issues them. Scoped away from the layers
+    // above, which set `no-restricted-imports` themselves and would otherwise
+    // have it overwritten by this block.
+    files: ['src/**/*.ts'],
+    ignores: [
+      'src/harvest/**/*.ts',
+      'src/ir/**/*.ts',
+      'src/render/**/*.ts',
+      'src/canvasBridge/**/*.ts',
+      'src/threeBridge/**/*.ts',
+      ...PROVIDER_PROBE_SUITES,
+    ],
+    rules: {
+      'no-restricted-imports': ['error', noProviderGateway],
     },
   },
   {

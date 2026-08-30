@@ -2,7 +2,7 @@
  * Query helpers shared by the play functions.
  *
  * The canvas has no accessible names worth querying by for most of what matters
- * — a member row is a `<button>` whose text is "− isbn : string" — so the DOM
+ * — a member row is a `<button>` whose text is "- isbn : string" — so the DOM
  * hooks the components already carry (`.uml-member[data-member]`,
  * `[data-entity-id]`, `data-collapsed`) are what the tests address. Those hooks
  * are load-bearing for the headless render check too

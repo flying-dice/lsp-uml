@@ -1,0 +1,40 @@
+{
+  // The preview client's own tsconfig — a browser ES-module target, like
+  // webview/three's, and for the same reason: the extension host is
+  // CommonJS-on-Node and one config cannot honestly be both.
+  //
+  // It reaches up into ../../src for exactly one thing: the preview message
+  // protocol (`src/preview/protocol.ts`). That file is `vscode`-free by
+  // construction — it is pure types plus guards and constructors, which is what
+  // makes it importable from here at all (CLAUDE.md boundary 3). Its siblings
+  // in `src/preview/` are not: `plantumlPreview.ts` is the host panel. So the
+  // `include` names the one file rather than the directory, and a stray import
+  // of a `vscode`-touching sibling fails this typecheck rather than the build.
+  //
+  // Read by plain `tsc --noEmit` (`npm run typecheck:preview`) — there are no
+  // components here, only TypeScript.
+  "compilerOptions": {
+    "target": "ES2022",
+    "lib": ["ES2022", "DOM", "DOM.Iterable"],
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
+    // Nothing ambient: this code runs in a webview. `vitest` is imported
+    // explicitly by the test files rather than declared globally.
+    "types": [],
+    "noEmit": true,
+    "sourceMap": true,
+    "strict": true,
+    "noImplicitOverride": true,
+    "noUncheckedIndexedAccess": true,
+    "noFallthroughCasesInSwitch": true,
+    "noUnusedLocals": true,
+    "noUnusedParameters": true,
+    "forceConsistentCasingInFileNames": true,
+    "skipLibCheck": true,
+    "isolatedModules": true,
+    "esModuleInterop": true,
+    "resolveJsonModule": true,
+    "verbatimModuleSyntax": true
+  },
+  "include": ["src/**/*.ts", "../../src/preview/protocol.ts"]
+}

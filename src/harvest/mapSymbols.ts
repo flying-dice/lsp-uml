@@ -114,10 +114,57 @@ const CONTAINER_KINDS: ReadonlySet<number> = new Set([
   SymbolKindCode.File,
 ]);
 
-const CALLABLE_KINDS: ReadonlySet<number> = new Set([
+/**
+ * Kinds a server uses for a block that carries a **type's members without being
+ * a type itself** — today that means a Rust `impl` block.
+ *
+ * Measured, not assumed (card 22, `LSP_UML_MATRIX_DUMP=1` against
+ * rust-analyzer 2026-08): `impl MediaItem for Book` arrives as a *top-level*
+ * `SymbolKind.Object` whose children are the methods and whose
+ * `selectionRange` is the target type's name token in the header line. The old
+ * mapper walked through it and dropped every child, which is why a Rust struct
+ * showed fields and no methods (docs/10 §Rust).
+ *
+ * Deliberately narrow. `Object` is also what the JSON language server hangs on
+ * every `{}`, so admitting the kind is only half the gate: a block is folded
+ * into a type only when {@link resolveAssociatedTarget} matches its name
+ * against a type **harvested from the same document**. A config file has no such
+ * type, so nothing happens there.
+ */
+const ASSOCIATED_BLOCK_KINDS: ReadonlySet<number> = new Set([SymbolKindCode.Object]);
+
+/**
+ * Kinds that become a UML `method` **member** of a type.
+ *
+ * `Constructor` is deliberately absent and its absence is load-bearing:
+ * {@link toMemberKind} tests for it earlier and maps it to `'constructor'`,
+ * which renderers draw differently. Adding it here would quietly demote every
+ * constructor to an ordinary method.
+ *
+ * Contrast {@link CALLABLE_SUBJECT_KINDS}, which is the same question asked of a
+ * *sequence* diagram and gets a different answer.
+ */
+const METHOD_KINDS: ReadonlySet<number> = new Set([
   SymbolKindCode.Method,
   SymbolKindCode.Function,
   SymbolKindCode.Operator,
+]);
+
+/**
+ * Kinds that can be the **subject** of a call graph — "generate a sequence
+ * diagram for the thing under my cursor" (`mapCalls.ts`).
+ *
+ * `Constructor` *is* here, and that is equally deliberate: a constructor makes
+ * calls and clicking inside one must produce a diagram, even though as a member
+ * it is not a method. The two sets differ by exactly that one kind, they differ
+ * because the questions differ, and they live side by side so that the next
+ * person to add a kind has to decide which question they are answering. Before
+ * card 31 they were two `CALLABLE_KINDS` constants in two files that had drifted
+ * apart with nothing to say why.
+ */
+export const CALLABLE_SUBJECT_KINDS: ReadonlySet<number> = new Set([
+  ...METHOD_KINDS,
+  SymbolKindCode.Constructor,
 ]);
 
 /**
@@ -164,7 +211,7 @@ export function toMemberKind(childKind: number, parentKind: EntityKind): MemberK
   if (childKind === SymbolKindCode.Property) {
     return 'property';
   }
-  if (CALLABLE_KINDS.has(childKind)) {
+  if (METHOD_KINDS.has(childKind)) {
     return 'method';
   }
   if (VALUE_KINDS.has(childKind)) {
@@ -230,6 +277,19 @@ export interface MappedDocument {
    */
   readonly anchors: ReadonlyMap<string, Range>;
   /**
+   * Entity id → **every** range in this document that *names* the entity, in
+   * source order: its own `selectionRange` first, then the target-type token of
+   * each associated block folded into it (a Rust `impl` header).
+   *
+   * {@link anchors} answers "where do I aim a provider command"; this answers
+   * "does this provider hit name a type I harvested". They were the same map
+   * until card 22: rust-analyzer's implementation provider answers with the
+   * position of the `Book` token inside `impl MediaItem for Book`, which is
+   * nowhere near `Book`'s own declaration, so a one-range-per-entity filter
+   * rejected all three of the Rust corpus's real trait impls.
+   */
+  readonly declarationRanges: ReadonlyMap<string, readonly Range[]>;
+  /**
    * Entity id → one identifier range per member, **index-aligned with
    * `entity.members` after the sort**.
    *
@@ -257,9 +317,15 @@ export function mapDocument(
   uri: string,
   symbols: readonly PlainDocumentSymbol[],
 ): MappedDocument {
-  const entities: UmlEntity[] = [];
-  const anchors = new Map<string, Range>();
-  const memberAnchors = new Map<string, readonly Range[]>();
+  const drafts: EntityDraft[] = [];
+  const byName = new Map<string, EntityDraft>();
+  /*
+   * Associated blocks are *deferred*, not folded in place: a Rust `impl` block
+   * may be written above the type it belongs to, and even when it is not, the
+   * target is only knowable once the whole document has been walked. Two passes
+   * cost one array; guessing costs a dropped method.
+   */
+  const deferred: { symbol: PlainDocumentSymbol; prefix: readonly string[] }[] = [];
 
   const visit = (symbol: PlainDocumentSymbol, prefix: readonly string[]): void => {
     const path = [...prefix, symbol.name];
@@ -272,6 +338,10 @@ export function mapDocument(
     }
 
     if (!isEntitySymbol(symbol.kind)) {
+      if (ASSOCIATED_BLOCK_KINDS.has(symbol.kind)) {
+        deferred.push({ symbol, prefix });
+        return;
+      }
       // A top-level function or constant: real code, but not a UML box, and
       // not a member of anything. Descend anyway — some servers nest types
       // inside functions.
@@ -283,9 +353,25 @@ export function mapDocument(
 
     const kind = toEntityKind(symbol.kind);
     const qualifiedName = path.join('.');
-    // The member and its identifier range travel together through the sort, so
-    // `memberAnchors` stays index-aligned with the emitted `members`.
-    const paired: { member: UmlMember; identifier: Range }[] = [];
+    const draft: EntityDraft = {
+      id: makeEntityId(uri, qualifiedName),
+      name: symbol.name,
+      qualifiedName,
+      kind,
+      range: symbol.range,
+      anchor: symbol.selectionRange,
+      declarations: [symbol.selectionRange],
+      // The member and its identifier range travel together through the sort,
+      // so `memberAnchors` stays index-aligned with the emitted `members`.
+      paired: [],
+    };
+    // First declaration of a name wins, and the *outermost* one is seen first:
+    // two same-named types in one document are already distinct entities by
+    // qualified name, and an associated block that could belong to either is not
+    // evidence we can act on.
+    if (!byName.has(symbol.name)) {
+      byName.set(symbol.name, draft);
+    }
 
     for (const child of symbol.children ?? []) {
       const memberKind = toMemberKind(child.kind, kind);
@@ -294,31 +380,153 @@ export function mapDocument(
         visit(child, path);
         continue;
       }
-      paired.push({ member: toMember(child, uri, memberKind), identifier: child.selectionRange });
+      draft.paired.push({
+        member: toMember(child, uri, memberKind),
+        identifier: child.selectionRange,
+      });
     }
 
-    paired.sort((a, b) => positionBefore(a.member.location.range, b.member.location.range));
-    const members = paired.map((entry) => entry.member);
-
-    const id = makeEntityId(uri, qualifiedName);
-    anchors.set(id, symbol.selectionRange);
-    memberAnchors.set(id, paired.map((entry) => entry.identifier));
-    entities.push({
-      id,
-      name: symbol.name,
-      qualifiedName,
-      kind,
-      members,
-      location: { uri, range: symbol.range },
-      completeness: STRUCTURE_ONLY,
-    });
+    // Emitted *after* its children, so a nested type still precedes the type
+    // that declares it — the order renderer golden files were written against.
+    drafts.push(draft);
   };
 
   for (const symbol of symbols) {
     visit(symbol, []);
   }
 
-  return { entities, anchors, memberAnchors };
+  // Pass 2: fold each associated block into the type it names.
+  for (const block of deferred) {
+    const targetName = resolveAssociatedTarget(block.symbol.name, [...byName.keys()]);
+    const target = targetName === undefined ? undefined : byName.get(targetName);
+    if (target === undefined) {
+      // Not an `impl` after all — some anonymous object the server called
+      // `Object`. Descend as the pre-card-22 mapper did, in case a real type is
+      // nested inside it.
+      for (const child of block.symbol.children ?? []) {
+        visit(child, [...block.prefix, block.symbol.name]);
+      }
+      continue;
+    }
+
+    target.declarations.push(block.symbol.selectionRange);
+    for (const child of block.symbol.children ?? []) {
+      const memberKind = toMemberKind(child.kind, target.kind);
+      if (memberKind === undefined) {
+        // A type declared inside the block keeps the *target's* namespace, not
+        // the block's: `impl MediaItem for Book.Inner` names nothing.
+        visit(child, block.prefix);
+        continue;
+      }
+      target.paired.push({
+        member: toMember(child, uri, memberKind),
+        identifier: child.selectionRange,
+      });
+    }
+  }
+
+  const entities: UmlEntity[] = [];
+  const anchors = new Map<string, Range>();
+  const declarationRanges = new Map<string, readonly Range[]>();
+  const memberAnchors = new Map<string, readonly Range[]>();
+
+  for (const draft of drafts) {
+    // Members are sorted by source position *after* the fold, so a struct's
+    // fields and its `impl` block's methods interleave the way the file reads.
+    draft.paired.sort((a, b) => positionBefore(a.member.location.range, b.member.location.range));
+    anchors.set(draft.id, draft.anchor);
+    declarationRanges.set(draft.id, draft.declarations);
+    memberAnchors.set(draft.id, draft.paired.map((entry) => entry.identifier));
+    entities.push({
+      id: draft.id,
+      name: draft.name,
+      qualifiedName: draft.qualifiedName,
+      kind: draft.kind,
+      members: draft.paired.map((entry) => entry.member),
+      location: { uri, range: draft.range },
+      completeness: STRUCTURE_ONLY,
+    });
+  }
+
+  return { entities, anchors, declarationRanges, memberAnchors };
+}
+
+/** One entity under construction, before its members are sorted and frozen. */
+interface EntityDraft {
+  readonly id: string;
+  readonly name: string;
+  readonly qualifiedName: string;
+  readonly kind: EntityKind;
+  readonly range: Range;
+  readonly anchor: Range;
+  readonly declarations: Range[];
+  readonly paired: { member: UmlMember; identifier: Range }[];
+}
+
+const WORD_CHARACTER = /[A-Za-z0-9_]/;
+
+/** Index of the last whole-word occurrence of `needle`, or -1. */
+function lastWholeWordIndex(haystack: string, needle: string): number {
+  if (needle.length === 0) {
+    return -1;
+  }
+  let found = -1;
+  for (let from = 0; from <= haystack.length - needle.length; ) {
+    const at = haystack.indexOf(needle, from);
+    if (at < 0) {
+      break;
+    }
+    const before = at === 0 ? '' : haystack.charAt(at - 1);
+    const after = haystack.charAt(at + needle.length);
+    if (!WORD_CHARACTER.test(before) && !WORD_CHARACTER.test(after)) {
+      found = at;
+    }
+    from = at + 1;
+  }
+  return found;
+}
+
+/**
+ * Which harvested type an associated block's members belong to.
+ *
+ * Card 22's zero-parser constraint: the file's text is never read. The only
+ * inputs are the **server's own** symbol name (`impl MediaItem for Book`,
+ * `impl<T> Repository<T>`, `impl Default for Catalog`) and the names of types
+ * this document already yielded. Whichever candidate occurs **last** as a whole
+ * word wins, which is Rust's `impl Trait for Type` shape without knowing any
+ * Rust: the target is always the rightmost named type.
+ *
+ * Rejected alternatives, both measured against rust-analyzer:
+ *
+ *  - *Slice the name by `selectionRange`'s columns.* Exact for
+ *    `impl MediaItem for Book`, wrong for `impl<T> Repository<T>`, whose name
+ *    drops the `<T>` after `impl` while the columns do not.
+ *  - *Resolve by location containment.* The `Book` token inside the `impl`
+ *    header lies outside `Book`'s own declaration range, so nothing contains it.
+ *
+ * Returns `undefined` when the block names no harvested type — an anonymous
+ * object, or an `impl` for a type that lives in another file. Both are "leave it
+ * alone", never "invent a box".
+ */
+export function resolveAssociatedTarget(
+  blockName: string,
+  candidateNames: readonly string[],
+): string | undefined {
+  let best: string | undefined;
+  let bestIndex = -1;
+  for (const candidate of candidateNames) {
+    const at = lastWholeWordIndex(blockName, candidate);
+    if (at < 0) {
+      continue;
+    }
+    // Later wins; on a tie the longer name wins, so `Repository` beats a
+    // hypothetical `Repo` starting at the same column.
+    if (at > bestIndex || (at === bestIndex && candidate.length > (best?.length ?? 0))) {
+      best = candidate;
+      bestIndex = at;
+    }
+  }
+  return best;
 }
 
 /**
@@ -437,10 +645,17 @@ function samePosition(a: Position, b: Position): boolean {
  * contain (card-04 finding; the probe is in
  * `src/test/integration/lspProbe.test.ts`).
  *
- * A hit counts only when it lands on the identifier of a harvested type, or
- * exactly on the first character of its declaration — which is what a genuine
- * subtype hit looks like from every provider we have seen. Anything else,
- * including a hit deep inside a type's body, resolves to `undefined`.
+ * A hit counts only when it lands on one of the ranges that **name** a
+ * harvested type, or exactly on the first character of its declaration — which
+ * is what a genuine subtype hit looks like from every provider we have seen.
+ * Anything else, including a hit deep inside a type's body, resolves to
+ * `undefined`.
+ *
+ * `declarationRanges` is `MappedDocument.declarationRanges`, not `anchors`:
+ * card 22 found rust-analyzer answering with the target-type token inside an
+ * `impl` header, which names `Book` without being `Book`'s own identifier. That
+ * range is one of `Book`'s declaration ranges, so it resolves; a hit in the
+ * middle of a method body still does not.
  *
  * Use {@link resolveEntityAt} instead when the question really is "which type
  * is this position inside", e.g. mapping a call-hierarchy callee to its owner
@@ -448,15 +663,15 @@ function samePosition(a: Position, b: Position): boolean {
  */
 export function resolveDeclarationAt(
   entities: readonly UmlEntity[],
-  identifiers: ReadonlyMap<string, Range>,
+  declarationRanges: ReadonlyMap<string, readonly Range[]>,
   location: PlainLocation,
 ): UmlEntity | undefined {
   for (const entity of entities) {
     if (entity.location.uri !== location.uri) {
       continue;
     }
-    const identifier = identifiers.get(entity.id);
-    if (identifier !== undefined && contains(identifier, location.position)) {
+    const identifiers = declarationRanges.get(entity.id) ?? [];
+    if (identifiers.some((identifier) => contains(identifier, location.position))) {
       return entity;
     }
     if (samePosition(entity.location.range.start, location.position)) {
@@ -501,14 +716,14 @@ export function relationshipsFromImplementations(
   supertype: UmlEntity,
   hits: readonly PlainLocation[],
   entities: readonly UmlEntity[],
-  identifiers: ReadonlyMap<string, Range>,
+  declarationRanges: ReadonlyMap<string, readonly Range[]>,
 ): readonly UmlRelationship[] {
   const kind = hierarchyKindFor(supertype.kind);
   const seen = new Set<string>();
   const relationships: UmlRelationship[] = [];
 
   for (const hit of hits) {
-    const subtype = resolveDeclarationAt(entities, identifiers, hit);
+    const subtype = resolveDeclarationAt(entities, declarationRanges, hit);
     if (subtype === undefined || subtype.id === supertype.id || seen.has(subtype.id)) {
       continue;
     }
@@ -517,6 +732,63 @@ export function relationshipsFromImplementations(
   }
 
   return relationships;
+}
+
+/** Hierarchy edges are the only ones a reversed duplicate can be built from. */
+const HIERARCHY_RELATIONSHIP_KINDS: ReadonlySet<UmlRelationship['kind']> = new Set([
+  'inheritance',
+  'implementation',
+]);
+
+/** Types that are *realised* rather than extended — a supertype, never a subtype. */
+const SUPERTYPE_KINDS: ReadonlySet<EntityKind> = new Set(['interface', 'trait']);
+
+/**
+ * Drop the reversed twin of a hierarchy edge when the server answered the
+ * implementation question **both ways** (card 24).
+ *
+ * `relationshipsFromImplementations` encodes a tsserver-era assumption: asked
+ * about a type, the implementation provider names its *subtypes*. gopls does
+ * not agree — asked about `MediaItem` it names `Book`, and asked about `Book` it
+ * names `MediaItem`. Both answers are true and each is mapped in good faith, so
+ * a Go harvest produced the three real `Book ──▷ MediaItem` implementation edges
+ * plus three phantom `MediaItem ──▷ Book` inheritance edges pointing at a struct
+ * (docs/10 "First containerized measurement of Go").
+ *
+ * The tie-break is a *kind* question, not a direction question, because kinds
+ * are the one thing both answers agree on: an `interface` (or Rust `trait`) can
+ * only ever be the supertype. So for a pair harvested in both directions, keep
+ * the edge whose **target** is the interface/trait and drop its twin.
+ *
+ * When neither end is an interface — two classes claiming to extend each other —
+ * nothing here can honestly pick a winner, so **both survive**. That is a real
+ * finding about the server, and inventing a rule to hide it would be exactly the
+ * kind of guess this codebase does not make.
+ */
+export function dedupeReversedHierarchy(
+  relationships: readonly UmlRelationship[],
+  entities: readonly UmlEntity[],
+): readonly UmlRelationship[] {
+  const kindById = new Map(entities.map((entity) => [entity.id, entity.kind]));
+  const present = new Set(
+    relationships
+      .filter((relationship) => HIERARCHY_RELATIONSHIP_KINDS.has(relationship.kind))
+      .map((relationship) => `${relationship.from} ${relationship.to}`),
+  );
+
+  return relationships.filter((relationship) => {
+    if (!HIERARCHY_RELATIONSHIP_KINDS.has(relationship.kind)) {
+      return true;
+    }
+    if (!present.has(`${relationship.to} ${relationship.from}`)) {
+      return true;
+    }
+    const targetIsSupertype = SUPERTYPE_KINDS.has(kindById.get(relationship.to) ?? 'unknown');
+    const sourceIsSupertype = SUPERTYPE_KINDS.has(kindById.get(relationship.from) ?? 'unknown');
+    // Only one end may claim supertype-hood for this to be decidable; if both
+    // (or neither) are interfaces the pair is kept whole and stays visible.
+    return targetIsSupertype || !sourceIsSupertype;
+  });
 }
 
 /**

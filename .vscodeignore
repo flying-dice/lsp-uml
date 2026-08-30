@@ -2,7 +2,9 @@
 .vscode-test/**
 .github/**
 src/**
-# The canvas webview's *source*. Its build output (out/media/canvas/) ships.
+# The webview apps' *source*. Their build output ships: out/media/canvas/,
+# out/media/three/ and out/media/preview/ all live under out/, which this file
+# does not exclude.
 webview/**
 out/test/**
 out/**/*.map

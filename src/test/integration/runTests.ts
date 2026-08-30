@@ -254,6 +254,7 @@ async function main(): Promise<void> {
     extensionTestsEnv: {
       LSP_UML_MATRIX: MATRIX ? '1' : undefined,
       LSP_UML_MATRIX_ONLY: process.env.LSP_UML_MATRIX_ONLY,
+      LSP_UML_MATRIX_DUMP: process.env.LSP_UML_MATRIX_DUMP,
       // The host process gets its own environment, so a claim made to
       // `npm run test:matrix` has to be handed across explicitly — otherwise
       // this runner would install golang.go while the suite inside the host

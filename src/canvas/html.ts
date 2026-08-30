@@ -37,17 +37,13 @@
  * (src/canvas/canvasPanel.ts:147).
  */
 
+import { escapeHtml } from '../webviewRpc/htmlShell';
 import type { CanvasHtmlParams } from './types';
 
-/** Escape text destined for element content or a double-quoted attribute. */
-export function escapeHtml(value: string): string {
-  return value
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-    .replace(/'/g, '&#39;');
-}
+// One escaper, shared with src/preview/html.ts and src/three/html.ts, which had
+// character-for-character copies of it. Re-exported under this module's name so
+// existing importers (./index.ts, ./html.test.ts) did not have to move.
+export { escapeHtml };
 
 /** The full canvas document. Deterministic for a given set of params. */
 export function renderCanvasHtml(params: CanvasHtmlParams): string {

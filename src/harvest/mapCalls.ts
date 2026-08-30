@@ -46,7 +46,7 @@ import {
   orderCallsFrom,
 } from '../ir';
 
-import { SymbolKindCode, resolveEntityAt } from './mapSymbols';
+import { CALLABLE_SUBJECT_KINDS, resolveEntityAt } from './mapSymbols';
 import type { PlainDocumentSymbol } from './mapSymbols';
 
 // ---------------------------------------------------------------------------
@@ -81,16 +81,17 @@ export interface PlainOutgoingCall {
 // Callable lookup (the command's "what is under the cursor?")
 // ---------------------------------------------------------------------------
 
-/** Symbol kinds that can be the subject of a sequence diagram. */
-const CALLABLE_KINDS: ReadonlySet<number> = new Set([
-  SymbolKindCode.Method,
-  SymbolKindCode.Function,
-  SymbolKindCode.Constructor,
-  SymbolKindCode.Operator,
-]);
-
+/**
+ * Symbol kinds that can be the subject of a sequence diagram.
+ *
+ * The set itself lives in `mapSymbols.ts` beside `METHOD_KINDS`, the *member*
+ * question's answer, because the two differ by exactly one kind — `Constructor`
+ * — and that difference only makes sense read side by side. Card 31 found them
+ * as two same-named constants in two files, drifted apart, with nothing
+ * recording that the drift was intentional.
+ */
 export function isCallableKind(kind: number): boolean {
-  return CALLABLE_KINDS.has(kind);
+  return CALLABLE_SUBJECT_KINDS.has(kind);
 }
 
 interface PlainPosition {

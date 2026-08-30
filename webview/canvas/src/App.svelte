@@ -48,9 +48,8 @@
   import UmlEdge from './components/UmlEdge.svelte';
   import UmlMarkers from './components/UmlMarkers.svelte';
   import { createLayoutEngine } from './elkClient';
-  import { rasterizeSvg } from './exportRaster';
-  import { renderGraphSvg, resolvePalette } from './exportSvg';
-  import { gridLayout, planLayout, positionGraph } from './graph';
+  import { createExportController, exportSubject } from './exportController';
+  import { gridLayout, planLayout } from './graph';
   import type { XY } from './graph';
   import {
     initialState,
@@ -167,42 +166,21 @@
   /**
    * Export (boards/project-backlog/11, features/export.feature).
    *
-   * The picture is rebuilt from the graph and the live positions rather than
-   * captured from the DOM — see the header of `exportSvg.ts` for why a
-   * `foreignObject` capture of svelte-flow's HTML nodes is not a portable SVG.
-   * PNG rasterises that same SVG, so the two formats can never disagree.
+   * The deciding — is there a diagram, is it one this exporter can serialise,
+   * and what exactly the refusal says — lives in `./exportController.ts`, where
+   * it has tests. This is only the wiring that gives it the document.
    */
-  async function handleExport(requestId: string, format: 'svg' | 'png', scale: number): Promise<void> {
-    if (isSequence(view)) {
-      // `exportSvg.ts` serialises a `CanvasGraph`, and a sequence layout is not
-      // one (decisions/14, "Consequences"). Saying so beats writing a blank
-      // file; the PlantUML path still exports sequence diagrams.
-      bridge.exportFailed(
-        requestId,
-        'exporting a sequence diagram from the canvas is not supported yet — use the PlantUML renderer for that',
-      );
-      return;
-    }
-    if (view.model === undefined) {
-      bridge.exportFailed(requestId, 'there is no diagram on the canvas yet');
-      return;
-    }
-    try {
-      const style = getComputedStyle(document.documentElement);
-      const palette = resolvePalette(view.theme, (token) => style.getPropertyValue(token));
-      const svg = renderGraphSvg(positionGraph(view.graph, livePositions()), {
-        title: document.title,
-        palette,
-      });
-      if (format === 'svg') {
-        bridge.exportResult(requestId, 'svg', svg);
-        return;
-      }
-      bridge.exportResult(requestId, 'png', await rasterizeSvg(svg, scale, palette.background));
-    } catch (error) {
-      bridge.exportFailed(requestId, error instanceof Error ? error.message : String(error));
-    }
-  }
+  const exporter = createExportController({
+    // Through closures, like `setCanvasActions` above: capturing `bridge`
+    // itself would pin the prop's initial value.
+    sink: {
+      exportResult: (requestId, format, data) => bridge.exportResult(requestId, format, data),
+      exportFailed: (requestId, message) => bridge.exportFailed(requestId, message),
+    },
+    subject: () => exportSubject(view, livePositions()),
+    title: () => document.title,
+    readThemeToken: (token) => getComputedStyle(document.documentElement).getPropertyValue(token),
+  });
 
   function onMessage(event: MessageEvent<unknown>): void {
     const message = bridge.accept(event.data);
@@ -210,7 +188,7 @@
       return;
     }
     if (message.type === 'requestExport') {
-      void handleExport(message.requestId, message.format, message.scale);
+      void exporter.handle(message.requestId, message.format, message.scale);
       return;
     }
     // svelte-flow owns node positions once the user has dragged one, and never

@@ -34,6 +34,14 @@
  */
 
 import type { Scene3dModel, SourceLocation } from '../ir';
+import {
+  isFiniteNumber,
+  isRecord,
+  isSourceLocationLike,
+  isVersioned as isVersionedAs,
+  isWebviewThemeKind,
+} from '../webviewRpc/bridgeGuards';
+import type { WebviewThemeKind } from '../webviewRpc/bridgeGuards';
 
 /** Bumped when a message shape below changes incompatibly. */
 export const THREE_PROTOCOL_VERSION = 1;
@@ -42,8 +50,14 @@ export const THREE_PROTOCOL_VERSION = 1;
  * The active VS Code colour theme. The webview also reads `--vscode-*` custom
  * properties for its DOM chrome, but a WebGL scene paints from JavaScript
  * values, not CSS, so it needs the kind as data.
+ *
+ * An **alias** of the shared vocabulary (src/webviewRpc/themeKind.ts), not a
+ * restatement of it — this and `CanvasThemeKind` were the same four members
+ * written twice. The name stays so nothing on either side of this bridge had to
+ * change; the protocols themselves remain separate (see "Why this is not in
+ * src/canvasBridge" above).
  */
-export type ThreeThemeKind = 'light' | 'dark' | 'high-contrast' | 'high-contrast-light';
+export type ThreeThemeKind = WebviewThemeKind;
 
 /** Where the camera is, as a spherical offset from the orbit target. */
 export interface ThreeCameraState {
@@ -116,17 +130,15 @@ export type ThreeOutbound =
 // Guards
 // ---------------------------------------------------------------------------
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null;
-}
-
-/** Rejects `NaN`/`Infinity`, which survive a JSON round trip as `null`. */
-function isFiniteNumber(value: unknown): value is number {
-  return typeof value === 'number' && Number.isFinite(value);
-}
+// The shape-agnostic primitives — `isRecord`, `isFiniteNumber`,
+// `isPositionLike`/`isRangeLike`/`isSourceLocationLike`, the version check and
+// the theme vocabulary — come from src/webviewRpc/bridgeGuards.ts, shared with
+// the canvas bridge. Everything below is *this* protocol's own message shapes,
+// which stay here: sharing six primitives is not the same as merging two
+// protocols, and the version constants are still independent.
 
 function isVersioned(value: unknown): value is Record<string, unknown> {
-  return isRecord(value) && value.protocolVersion === THREE_PROTOCOL_VERSION;
+  return isVersionedAs(value, THREE_PROTOCOL_VERSION);
 }
 
 /**
@@ -148,18 +160,6 @@ function isScene3dModelLike(value: unknown): value is Scene3dModel {
   );
 }
 
-function isPositionLike(value: unknown): boolean {
-  return isRecord(value) && isFiniteNumber(value.line) && isFiniteNumber(value.character);
-}
-
-function isRangeLike(value: unknown): boolean {
-  return isRecord(value) && isPositionLike(value.start) && isPositionLike(value.end);
-}
-
-function isSourceLocationLike(value: unknown): value is SourceLocation {
-  return isRecord(value) && typeof value.uri === 'string' && isRangeLike(value.range);
-}
-
 function isCameraLike(value: unknown): boolean {
   return isRecord(value) && isFiniteNumber(value.x) && isFiniteNumber(value.y) && isFiniteNumber(value.z);
 }
@@ -174,8 +174,6 @@ function isPersistedStateLike(value: unknown): value is ThreePersistedState {
   return value.animating === undefined || typeof value.animating === 'boolean';
 }
 
-const THEME_KINDS: readonly string[] = ['light', 'dark', 'high-contrast', 'high-contrast-light'];
-
 /** Host → webview. Anything that fails this is dropped by the view. */
 export function isThreeInbound(value: unknown): value is ThreeInbound {
   if (!isVersioned(value)) {
@@ -185,7 +183,7 @@ export function isThreeInbound(value: unknown): value is ThreeInbound {
     case 'scene':
       return isScene3dModelLike(value.scene) && isFiniteNumber(value.revision);
     case 'theme':
-      return typeof value.kind === 'string' && THEME_KINDS.includes(value.kind);
+      return isWebviewThemeKind(value.kind);
     default:
       return false;
   }

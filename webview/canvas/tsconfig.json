@@ -36,6 +36,7 @@
   },
   "include": [
     "src/**/*.ts",
+    "../shared/**/*.ts",
     "src/**/*.svelte",
     "../../src/canvasBridge/**/*.ts",
     "../../src/ir/**/*.ts"

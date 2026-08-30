@@ -22,8 +22,8 @@ Every row is the same eleven-type lending domain, implemented six times (docs/06
 | **TypeScript** | tsserver (built in) | **VERIFIED** | 11 / 11, kinds exact | **3 / 3** | complete, kinds exact | **yes, from `hover`** — `detail` is always `""`, so signatures are read from the hover provider (`checkout` → `(member: Member, itemId: string, today: Date): Loan \| undefined`) |
 | **Java** | jdtls (`redhat.java` 1.55.0) | **VERIFIED** | 11 / 11, kinds exact | **3 / 3** | complete; fields, methods, constructors and enum constants all distinguished | **yes, from `documentSymbol`** — `detail` carries the return type (`: Optional<Loan>`), fields read `String title` |
 | **Python** | Pylance (`ms-python.python` 2026.4.0 + Pylance 2026.3.1) | **VERIFIED** | 11 / 11 — but no `interface` and no `enum` exist | **3 / 3** (all read as inheritance) | complete | **yes, from `documentSymbol`** — Pylance's own syntax, `(self: Self@MediaItem, id: str) -> None` |
-| **Rust** | rust-analyzer (`rust-lang.rust-analyzer` 0.3.3025) | **VERIFIED, degraded** | 11 / 11, kinds exact | **0 / 3** | struct **fields only — every method is missing** | **yes, from `documentSymbol`** — Rust syntax, `fn(&self) -> String`; enum variants carry nothing and the hover pass declines to invent any |
-| **Go** | gopls (`golang.go`) | **UNVERIFIED** | — | — | — | — |
+| **Rust** | rust-analyzer (`rust-lang.rust-analyzer` 0.3.3025) | **VERIFIED** | 11 / 11, kinds exact | **3 / 3** (all read as implementation) | complete since card 22 — `impl`-block methods are folded onto the type they implement | **yes, from `documentSymbol`** — Rust syntax, `fn(&self) -> String`; enum variants carry nothing and the hover pass declines to invent any |
+| **Go** | gopls (`golang.go` 0.56.1 + gopls 0.17.1) | **VERIFIED, in a container** | 12 / 12, kinds exact | **3 / 3** (all read as implementation) | complete | **yes, from `documentSymbol`** — Go syntax, `func(recipient *Member, message string)`, `[]Loan` |
 | **C#** | Roslyn LSP (`ms-dotnettools.csharp`) | **UNVERIFIED** | — | — | — | — |
 
 Nothing on any row has associations: phase 3 of the harvest (docs/04 §3) is unbuilt, so every entity honestly reports `associations: 'none'`, and inheritance is `'partial'` everywhere because the fallback can only see an edge whose supertype is in scope.
@@ -37,12 +37,13 @@ Measured per run, at a type's own identifier, and printed as `[matrix] <lang>: p
 | tsserver | yes | **no** (`[]`) | — | yes — subtypes of the queried type |
 | jdtls | yes | **no** (`[]`) | — | yes |
 | Pylance | yes | **yes** | **yes — `Book` → `MediaItem`** | yes |
-| rust-analyzer | yes | **no** (`[]`) | — | yes, but pointing at `impl` blocks (see below) |
+| rust-analyzer | yes | **no** (`[]`) | — | yes, pointing at `impl` blocks (see below) |
+| gopls | yes | **no** (`[]`) | — | yes — and in **both** directions (see below) |
 
 Two of these contradict the desk research in docs/04 §4, and the measurement wins:
 
 - **jdtls does not answer `vscode.prepareTypeHierarchy`.** docs/04 §4 has it as "Yes — standard LSP 3.17 since vscode-java#2376". Asked at `Book`'s identifier, with the server in Standard mode and the project imported, it returns an empty array. vscode-java has a *Type Hierarchy view*, but not through this command in this release.
-- **Pylance is the one server in this matrix that does.** `prepareTypeHierarchy` returns an item and `provideSupertypes` answers `MediaItem` for `Book`. It is therefore the first fixture that could exercise a supertypes-first harvest path — the branch decision 07 phase 1 describes and `src/harvest/vscodeSymbolSource.ts:11-20` deliberately does not implement.
+- **Pylance is the one server in this matrix that does.** `prepareTypeHierarchy` returns an item and `provideSupertypes` answers `MediaItem` for `Book`. It is therefore the first fixture that could exercise a supertypes-first harvest path — the branch decision 07 phase 1 describes and `src/harvest/vscodeSymbolSource.ts` deliberately does not implement.
 
 Call hierarchy was probed at a *type* name rather than a method name, so its column is not reported here: a `0` for rust-analyzer means "no call-hierarchy item for a struct", not "no call hierarchy". docs/04 spike correction 4 covers the method-level case for tsserver.
 
@@ -77,33 +78,62 @@ The first matrix run recorded *"Java: 11 entities, 0 relationships"* and would h
 - `src/test/integration/runTests.ts` writes `java.server.launchMode: "Standard"` into the matrix profile, so the server answers nothing until it can answer everything;
 - `src/test/integration/matrix.test.ts` waits for the *implementation provider*, not just for symbols, before harvesting.
 
-**This affects users, not only tests.** The harvest layer's cold-start ladder (`src/harvest/vscodeSymbolSource.ts:58-69`) treats "document symbols arrived" as "server is ready". On a default (Hybrid) Java setup that is satisfied by the syntax server, so a class diagram generated in the first minute of a Java session will show every type and no inheritance — with the note "no inheritance or implementation edges were found", which reads like a statement about the *code*. Journalled on card 12 as harvest follow-up; not fixed there, because card 12 does not own `src/harvest/`.
+**This affected users, not only tests, and card 21 fixed it in the product.** The harvest layer's cold-start ladder treated "document symbols arrived" as "server is ready", which on a default (Hybrid) Java setup is satisfied by the syntax server — so a class diagram generated in the first minute of a Java session showed every type, no inheritance, and a note reading like a statement about the *code*.
+
+The rule now (`src/harvest/readiness.ts`) is that **an empty answer proves nothing but a non-empty answer proves a lot**: readiness for the hierarchy pass is "some hierarchy query, anywhere in this harvest, came back non-empty". When nothing answers, `src/harvest/passes/hierarchy.ts` waits and re-probes a handful of types on a bounded ladder (~3.2 s), and only re-sweeps the scope if one of them starts talking. If the budget runs out the diagram is published exactly as before — a harvest that waits for a server is a harvest that never returns — but the note changes to say the server *may still be indexing* and that refreshing may improve the answer, instead of asserting anything about the code. A cold jdtls takes minutes, so in that case it is the note, not the patience, that does the work.
 
 ### Python — everything works, nothing is what it says
 
 Pylance answers all eleven types, all three edges and every member. What it cannot do is preserve the *shapes*, because Python has no interface and no enum declaration:
 
-- `Notifier` is a `typing.Protocol`, which is a class. It comes back as `SymbolKind.Class`, so the IR calls it a `class` and the realization edge `EmailNotifier ..|> Notifier` is drawn as **inheritance**, not implementation. `hierarchyKindFor` (`src/harvest/mapSymbols.ts:433-435`) keys off the supertype's kind, and the supertype genuinely is a class here.
+- `Notifier` is a `typing.Protocol`, which is a class. It comes back as `SymbolKind.Class`, so the IR calls it a `class` and the realization edge `EmailNotifier ..|> Notifier` is drawn as **inheritance**, not implementation. `hierarchyKindFor` (`src/harvest/mapSymbols.ts`) keys off the supertype's kind, and the supertype genuinely is a class here.
 - `LoanStatus(Enum)` is likewise a class, so its three values are `field`s, not `enumMember`s — the one place where the context-sensitive enum-member rule from card 01 has nothing to key off.
 
 Neither is a defect to fix by guessing (a class named like an enum is still a class); both are why the Python row of `matrixLanguages.ts` carries its own expected kinds.
 
 Python is also the row that proved the workspace layout matters. With `corpus/` opened as a single root, Pylance started, indexed the files, logged `Unable to find workspace for given file`, and answered **no document symbols at all for 160 seconds** — indistinguishable from an absent server. Opening one root per fixture (`corpus/python/`, where `pyproject.toml` lives) made it answer in 109 ms. The matrix host therefore opens a generated multi-root workspace, one folder per language.
 
-### Rust — the two gaps, and both are ours
+### Rust — two gaps, both ours, both now closed
 
-rust-analyzer names and classifies everything correctly: traits arrive as `Interface` (so the IR calls them `interface`; `EntityKind` has a `trait` member that nothing currently produces), structs as `Struct`, `LoanStatus` as `Enum`. Then two things are missing, and the server is not at fault for either:
+rust-analyzer names and classifies everything correctly: traits arrive as `Interface` (so the IR calls them `interface`; `EntityKind` has a `trait` member that nothing currently produces), structs as `Struct`, `LoanStatus` as `Enum`. Until card 22 two things were missing, and the server was not at fault for either:
 
-1. **No methods on any struct.** Rust puts inherent and trait methods in `impl` blocks, which rust-analyzer reports as separate top-level symbols named `impl MediaItem for Book`. `mapDocument` (`src/harvest/mapSymbols.ts:251-298`) walks *through* a symbol that is neither an entity nor a container and drops its children, so the methods inside an `impl` end up belonging to nothing. `Book` has five fields and zero methods; the trait `MediaItem`, whose methods are declared in the trait body, shows all five of its. A Rust class diagram is currently a field list.
-2. **No edges, although the provider answers.** Asked about the trait `MediaItem`, rust-analyzer returns **2 hits** — the two `impl` blocks. `resolveDeclarationAt` (`src/harvest/mapSymbols.ts:404-422`) accepts a hit only when it lands on a harvested type's *identifier*; that rule is what stops tsserver's fictional `Member ──▷ Loan` edge (docs/04 addendum 9), and it rejects Rust's real edges for exactly the same reason.
+1. **No methods on any struct.** Rust puts inherent and trait methods in `impl` blocks, which rust-analyzer reports as separate top-level symbols named `impl MediaItem for Book`. `mapDocument` walked *through* a symbol that was neither an entity nor a container and dropped its children, so a Rust class diagram was a field list.
+2. **No edges, although the provider answers.** Asked about the trait `MediaItem`, rust-analyzer returns **2 hits** — the two `impl` blocks. `resolveDeclarationAt` accepted a hit only when it landed on a harvested type's *identifier*; that rule is what stops tsserver's fictional `Member ──▷ Loan` edge (docs/04 addendum 9), and it rejected Rust's real edges for exactly the same reason.
 
-Both are pinned by tests rather than described: `matrixLanguages.ts` declares Rust's expected edges as `[]` and declares `Book.describe`/`Book.loan_period_days` as a `memberGap`, so **closing either gap fails `test:matrix`** and forces this page to be updated with the improvement.
+Both fell to one measurement. `LSP_UML_MATRIX_DUMP=1 LSP_UML_MATRIX_ONLY=rust npm run test:matrix` prints a server's raw symbol tree, and it showed that an `impl` block is a top-level **`SymbolKind.Object` (18)** whose `selectionRange` is **the target type's name token in the header line** — `impl MediaItem for Book` selects columns 19-23, i.e. `Book`. The implementation provider's hits land on exactly that range.
 
-### Go and C# — why they are UNVERIFIED
+So the harvest now does two things (`src/harvest/mapSymbols.ts`):
 
-Neither toolchain is on the test machine, and card 12 does not install toolchains: `golang.go` builds gopls on first activation, and `ms-dotnettools.csharp` downloads a .NET runtime. Installing the *extension* without the toolchain would be worse than leaving it out — the extension activates, the server never starts, and the matrix would report "no symbols" as though the server were at fault.
+- `mapDocument` defers every `Object` symbol to a second pass and folds its member children onto the type it names, so `Book` shows its fields *and* its methods in source order. The target is chosen by `resolveAssociatedTarget`, which matches the *server's own symbol name* against the types this document yielded and takes the **last whole-word match** — Rust's `impl Trait for Type` shape without knowing any Rust, and without reading a byte of the file. Two alternatives were tried and rejected: slicing the name by the `selectionRange` columns (exact for `impl MediaItem for Book`, wrong for `impl<T> Repository<T>`, whose name drops the `<T>` the line has), and location containment (the `Book` token in the header lies outside `Book`'s declaration).
+- `MappedDocument.declarationRanges` carries **every** range that names an entity — its own identifier plus each folded `impl` header — and `resolveDeclarationAt` resolves against all of them. A hit inside an `impl` *body* is still rejected, so the `Member ──▷ Loan` guard is untouched.
 
-So both rows carry a machine-level reason instead of a result. Their expectations are already written down in `src/test/integration/matrixLanguages.ts`, taken from the corpus contract:
+The honest oddity this produces: `Book` has a *field* `id` and a *method* `id()`, because the corpus genuinely has both. The matrix pins Rust's complete member list for `Book` (`implBlockProbe`) rather than a name → kind map, so neither can hide the other.
+
+Rust is now a fully green row: 11 entities, 3 implementation edges, complete members. All three edges read as `implementation` rather than `inheritance` because `MediaItem` and `Notifier` are traits and `hierarchyKindFor` keys off the supertype's kind.
+
+### Go — verified in a container, after one real finding
+
+Go has no toolchain on a bare developer machine, so its row is measured inside `ci/docker/go/` (`npm run conformance go`, decisions/11). The first such run found something no desk research predicted, and card 24 fixed it — see "Bidirectional implementation answers" below. The row is green as of 2026-08-30: twelve entities (`ItemDetails` is the embedded state holder with no counterpart in the other fixtures), `LoanStatus` as `class` because a named `int` is not an enum to gopls, and three `implementation` edges. gopls fills `DocumentSymbol.detail` itself (`Notify: func(recipient *Member, message string)`, `loans: []Loan`), which puts it alongside jdtls rather than tsserver.
+
+#### Bidirectional implementation answers — the card-24 finding
+
+`relationshipsFromImplementations` was written against tsserver, which answers one way: ask a type for its implementations and you get its *subtypes*. **gopls answers both ways.** Ask `MediaItem` and it names `Book`; ask `Book` and it names `MediaItem`. Both replies are true, both were mapped in good faith, and the result was six edges where the corpus has three:
+
+```
+Book  --implementation--> MediaItem      MediaItem --inheritance--> Book
+Dvd   --implementation--> MediaItem      MediaItem --inheritance--> Dvd
+EmailNotifier --implementation--> Notifier   Notifier --inheritance--> EmailNotifier
+```
+
+The three phantoms are worse than noise: they point *at a struct* and are drawn as inheritance, so a Go diagram claimed that an interface extends its own implementors.
+
+The tie-break is a **kind** question, not a direction question, because kinds are the one thing both answers agree on: an `interface` (or Rust `trait`) can only ever be the supertype. `dedupeReversedHierarchy` (`src/harvest/mapSymbols.ts`) therefore keeps, of a pair harvested in both directions, the edge whose *target* is the interface, and drops its mirror. When neither end is an interface — two classes each claiming to extend the other — **both survive**, because nothing here can honestly pick a winner and hiding the pair would hide a real finding about the server.
+
+### C# — why it is still UNVERIFIED
+
+No .NET SDK on the test machine, and card 12 does not install toolchains: `ms-dotnettools.csharp` downloads a .NET runtime on activation. Installing the *extension* without the toolchain would be worse than leaving it out — the extension activates, the server never starts, and the matrix would report "no symbols" as though the server were at fault.
+
+So the row carries a machine-level reason instead of a result. Both rows' expectations are written down in `src/test/integration/matrixLanguages.ts`, taken from the corpus contract:
 
 - **Go** — twelve entities, not eleven: `ItemDetails` is the embedded struct standing in for the base class. Inheritance is interface satisfaction plus embedding, so `Book ──▷ MediaItem` should surface as *realization*, and `LoanStatus` (a named `int`) is expected as `class`, not `enum`.
 - **C#** — the interface is `INotifier`; otherwise identical to the Java row.
@@ -119,8 +149,8 @@ Each listed language id promotes that row's `toolchainExtensionId` to a real `ex
 ## What would move a row up
 
 - **A supertypes-first hierarchy path.** Today there is one route to an edge — ask a supertype for its implementors — and it structurally cannot see an edge whose supertype is out of scope, which is why every entity is stamped `inheritance: 'partial'`. Pylance answers `provideSupertypes` today; gopls and Roslyn advertise it. A `prepareTypeHierarchy` + `provideSupertypes` branch would upgrade the Python row to `full` and is worth a decision record. The matrix records what each server answers on every run, so the evidence keeps itself current.
-- **Rust `impl` blocks.** Attaching an `impl` symbol's children to the type it names, and resolving a hierarchy hit that lands on an `impl` to that type, would give Rust both its methods and its trait edges — the largest single win available in this table.
-- **Readiness that means what it says.** See the jdtls trap: "symbols arrived" is not "the server is ready" on a server that has two of them.
+- ~~**Rust `impl` blocks.**~~ Done — card 22. Rust went from 0/3 edges and no methods to a fully green row.
+- ~~**Readiness that means what it says.**~~ Done — card 21. "Symbols arrived" is no longer taken as "the server is ready" on a server that has two of them; see the jdtls trap above.
 - **Associations.** Phase 3 (semantic tokens + definitions, docs/04 §3) is unbuilt; no row has them.
 
 ## Running it yourself
@@ -147,36 +177,26 @@ The runner installs the language extensions into `.vscode-test/matrix-extensions
 
 All rows also need a display for the Electron host (`xvfb-run` on Linux) and network access on the first run, for the marketplace downloads. First runs are slow — jdtls imports the Maven project and rust-analyzer runs `cargo metadata` — so cache `.vscode-test/` between builds; a warm run of the whole matrix is about five seconds. `test:matrix` is deliberately not part of `test:integration`.
 
-### First containerized measurement of Go — pending reconciliation
+### Containerized measurement of Go — reconciled
 
 On 2026-08-30 the Go row ran for real for the first time, inside
 `ci/docker/go/` (Go 1.23.4 + gopls 0.17.1 + golang.go 0.56.1, linux/arm64) via
-`npm run conformance go`. **Six of the row's seven assertions passed**: all
-twelve entities including `ItemDetails`, every kind exactly as this page
-predicted (`LoanStatus` as `class`, `MediaItem`/`Notifier` as `interface`), the
-locations, and the honest-completeness check. gopls also carries member types in
-`detail` (`Notify: func(recipient *Member, message string)`, `loans: []Loan`),
-which puts it alongside jdtls rather than tsserver.
+`npm run conformance go`. Six of the row's seven assertions passed on that first
+run; the edge assertion did not, and the reason was a finding rather than a
+mistake in the image — gopls answers `executeImplementationProvider` in **both**
+directions, so the harvest recorded each relationship twice, once reversed.
 
-The edge assertion failed, and the reason is a finding rather than a mistake in
-the image. The harvest produced **six** edges where the row expects three:
+Card 24 fixed that in the harvest (see "Bidirectional implementation answers"
+above) rather than by relaxing the row, and a re-run of the same command on the
+same image now passes all seven assertions with exactly the three expected
+edges. The `matrix:go` job is green.
 
-```
-Book  --implementation--> MediaItem      Dvd --implementation--> MediaItem
-EmailNotifier --implementation--> Notifier
-MediaItem --inheritance--> Book          MediaItem --inheritance--> Dvd
-Notifier  --inheritance--> EmailNotifier
-```
-
-The three expected edges are all there; the extra three are the same
-relationships *reversed*. gopls answers `executeImplementationProvider` in both
-directions for Go's structural interfaces — ask the struct and it names the
-interface, ask the interface and it names the structs — and the harvest records
-both hits without noticing they are one relationship seen twice.
-
-That is card 12's row to reconcile (and possibly harvest's to de-duplicate), not
-CI's to relax, so the `matrix:go` job is honestly red until it is. Nothing above
-this section has been changed on the strength of one run.
+One trap worth recording for the next person to run this locally: the
+`lsp-uml-conformance-modules` volume is populated once and then reused whenever
+`node_modules/.package-lock.json` exists (`scripts/conformance.mjs`), so a
+volume created before a dependency was added fails the *build* inside the
+container with `Could not resolve "three"` and reports as a language failure.
+`docker volume rm lsp-uml-conformance-modules` and re-run.
 
 **This is now wired up, and the toolchains live in images rather than on a runner** (`decisions/11-containerized-conformance.md`). `ci/docker/<lang>/` builds one image per language — one toolchain, one pre-installed extension, a baked VS Code — and `.gitlab-ci.yml` runs six parallel `matrix:<lang>` jobs on them in **strict** mode, where a server that never answers fails instead of pending. The same images run locally through `npm run conformance [lang…]`, so nobody needs a JDK, Go or .NET installed. Card `boards/project-backlog/13-ci-pipeline.md`; details in `docs/12-ci.md`.
 

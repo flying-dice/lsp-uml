@@ -24,7 +24,9 @@ import {
   mapDocument,
   mapDocumentModel,
   mapDocumentSymbols,
+  dedupeReversedHierarchy,
   relationshipsFromImplementations,
+  resolveAssociatedTarget,
   resolveDeclarationAt,
   resolveEntityAt,
   toEntityKind,
@@ -343,14 +345,14 @@ describe('resolveEntityAt', () => {
 describe('resolveDeclarationAt', () => {
   // `symbol()` puts each identifier at characters 6..6+name.length of the
   // declaration's first line, matching how tsserver reports selectionRange.
-  const { entities, anchors } = mapDocument(URI, [
+  const { entities, declarationRanges } = mapDocument(URI, [
     symbol('Member', SymbolKindCode.Class, [2, 18], {
       children: [symbol('loans', SymbolKindCode.Field, [3, 3])],
     }),
   ]);
 
   it('resolves a hit that lands on the identifier', () => {
-    const hit = resolveDeclarationAt(entities, anchors, {
+    const hit = resolveDeclarationAt(entities, declarationRanges, {
       uri: URI,
       position: { line: 2, character: 6 },
     });
@@ -358,7 +360,7 @@ describe('resolveDeclarationAt', () => {
   });
 
   it('resolves a hit on the first character of the declaration', () => {
-    const hit = resolveDeclarationAt(entities, anchors, {
+    const hit = resolveDeclarationAt(entities, declarationRanges, {
       uri: URI,
       position: { line: 2, character: 0 },
     });
@@ -369,7 +371,7 @@ describe('resolveDeclarationAt', () => {
     // The bug this rule exists to fix: tsserver returns the `[]` in
     // `private readonly loans: Loan[] = []` as an "implementation" of Loan.
     // Body containment would have called that an inheritance edge.
-    const hit = resolveDeclarationAt(entities, anchors, {
+    const hit = resolveDeclarationAt(entities, declarationRanges, {
       uri: URI,
       position: { line: 3, character: 35 },
     });
@@ -383,7 +385,7 @@ describe('resolveDeclarationAt', () => {
 
   it('rejects a hit in another file', () => {
     expect(
-      resolveDeclarationAt(entities, anchors, {
+      resolveDeclarationAt(entities, declarationRanges, {
         uri: 'file:///work/src/other.ts',
         position: { line: 2, character: 6 },
       }),
@@ -395,7 +397,7 @@ describe('relationshipsFromImplementations', () => {
   // Mirrors corpus/typescript/src/domain/media.ts and the observed provider
   // answer: asking MediaItem for implementations returns MediaItem, Book, Dvd,
   // each located at its own identifier.
-  const { entities, anchors } = mapDocument(URI, [
+  const { entities, declarationRanges } = mapDocument(URI, [
     symbol('MediaItem', SymbolKindCode.Class, [2, 15]),
     symbol('Book', SymbolKindCode.Class, [17, 35]),
     symbol('Dvd', SymbolKindCode.Class, [37, 52]),
@@ -410,7 +412,7 @@ describe('relationshipsFromImplementations', () => {
       mediaItem,
       [at(2), at(17), at(37)],
       entities,
-      anchors,
+      declarationRanges,
     );
     expect(edges).toEqual([
       { from: makeEntityId(URI, 'Book'), to: makeEntityId(URI, 'MediaItem'), kind: 'inheritance' },
@@ -419,13 +421,13 @@ describe('relationshipsFromImplementations', () => {
   });
 
   it('drops the self-hit the provider includes', () => {
-    expect(relationshipsFromImplementations(mediaItem, [at(2)], entities, anchors)).toEqual([]);
+    expect(relationshipsFromImplementations(mediaItem, [at(2)], entities, declarationRanges)).toEqual([]);
   });
 
   it('drops a value hit inside another type’s body', () => {
     // The observed `Member ──▷ Loan` false positive, in miniature.
     const valueHit = { uri: URI, position: { line: 20, character: 35 } };
-    expect(relationshipsFromImplementations(mediaItem, [valueHit], entities, anchors)).toEqual([]);
+    expect(relationshipsFromImplementations(mediaItem, [valueHit], entities, declarationRanges)).toEqual([]);
   });
 
   it('drops hits that land outside the harvested scope', () => {
@@ -433,7 +435,7 @@ describe('relationshipsFromImplementations', () => {
       mediaItem,
       [{ uri: 'file:///work/src/elsewhere.ts', position: { line: 4, character: 2 } }],
       entities,
-      anchors,
+      declarationRanges,
     );
     expect(edges).toEqual([]);
   });
@@ -443,7 +445,7 @@ describe('relationshipsFromImplementations', () => {
       mediaItem,
       [at(17), { uri: URI, position: { line: 17, character: 8 } }],
       entities,
-      anchors,
+      declarationRanges,
     );
     expect(edges).toHaveLength(1);
   });
@@ -458,7 +460,7 @@ describe('relationshipsFromImplementations', () => {
       notifier,
       [at(10)],
       withInterface.entities,
-      withInterface.anchors,
+      withInterface.declarationRanges,
     );
     expect(edges).toEqual([
       {
@@ -555,5 +557,256 @@ describe('withMemberDetails', () => {
   it('does not mutate the entity it was given', () => {
     withMemberDetails(book, () => ': string');
     expect(book.members[0]!.detail).toBeUndefined();
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Card 22 — Rust `impl` blocks
+// ---------------------------------------------------------------------------
+
+/**
+ * Fixtures transcribed from a live rust-analyzer, not invented: the shapes below
+ * are what `LSP_UML_MATRIX_DUMP=1 LSP_UML_MATRIX_ONLY=rust npm run test:matrix`
+ * printed for `corpus/rust/src/domain/media.rs` and `services/repository.rs`
+ * (card 22 journal). The two load-bearing details are that an `impl` block is a
+ * **top-level** `SymbolKind.Object` and that its `selectionRange` is the target
+ * type's name token in the header line — nowhere near that type's declaration.
+ */
+const RUST_URI = 'file:///work/corpus/rust/src/domain/media.rs';
+
+function rustRange(startLine: number, startChar: number, endLine: number, endChar: number): Range {
+  return { start: { line: startLine, character: startChar }, end: { line: endLine, character: endChar } };
+}
+
+function rustMethod(name: string, line: number, char: number): PlainDocumentSymbol {
+  return {
+    name,
+    kind: SymbolKindCode.Method,
+    detail: `fn(&self) -> ${name}`,
+    range: rustRange(line, 4, line + 2, 5),
+    selectionRange: rustRange(line, char, line, char + name.length),
+  };
+}
+
+/** `pub trait MediaItem` / `pub struct Book` / `impl MediaItem for Book`. */
+const RUST_MEDIA: readonly PlainDocumentSymbol[] = [
+  {
+    name: 'MediaItem',
+    kind: SymbolKindCode.Interface,
+    range: rustRange(3, 0, 15, 1),
+    selectionRange: rustRange(4, 10, 4, 19),
+    children: [rustMethod('describe', 12, 7)],
+  },
+  {
+    name: 'Book',
+    kind: SymbolKindCode.Struct,
+    range: rustRange(17, 0, 23, 1),
+    selectionRange: rustRange(17, 11, 17, 15),
+    children: [
+      {
+        name: 'title',
+        kind: SymbolKindCode.Field,
+        detail: 'String',
+        range: rustRange(19, 4, 19, 21),
+        selectionRange: rustRange(19, 8, 19, 13),
+      },
+    ],
+  },
+  {
+    name: 'impl MediaItem for Book',
+    kind: SymbolKindCode.Object,
+    range: rustRange(25, 0, 46, 1),
+    // The `Book` token inside `impl MediaItem for Book` — column 19.
+    selectionRange: rustRange(25, 19, 25, 23),
+    children: [rustMethod('loan_period_days', 39, 7), rustMethod('describe', 43, 7)],
+  },
+];
+
+describe('associated (impl) blocks', () => {
+  const mapped = mapDocument(RUST_URI, RUST_MEDIA);
+  const book = mapped.entities.find((entity) => entity.name === 'Book')!;
+
+  it('folds an impl block’s methods onto the type it names', () => {
+    expect(book.members.map((member) => `${member.kind} ${member.name}`)).toEqual([
+      'field title',
+      'method loan_period_days',
+      'method describe',
+    ]);
+  });
+
+  it('emits no box for the impl block itself', () => {
+    expect(mapped.entities.map((entity) => entity.name)).toEqual(['MediaItem', 'Book']);
+  });
+
+  it('keeps member anchors index-aligned across the fold', () => {
+    const anchors = mapped.memberAnchors.get(book.id)!;
+    expect(anchors.map((anchor) => anchor.start.line)).toEqual([19, 39, 43]);
+  });
+
+  it('records the impl header as a second range that names the type', () => {
+    expect(mapped.declarationRanges.get(book.id)).toEqual([
+      rustRange(17, 11, 17, 15),
+      rustRange(25, 19, 25, 23),
+    ]);
+    // …while `anchors` still points at the declaration, because that is where a
+    // provider command has to be aimed.
+    expect(mapped.anchors.get(book.id)).toEqual(rustRange(17, 11, 17, 15));
+  });
+
+  it('resolves an implementation hit that landed on the impl header', () => {
+    // The exact failure card 22 records: rust-analyzer answers
+    // implementations(MediaItem) with media.rs@25:19.
+    const hit = resolveDeclarationAt(mapped.entities, mapped.declarationRanges, {
+      uri: RUST_URI,
+      position: { line: 25, character: 19 },
+    });
+    expect(hit?.name).toBe('Book');
+  });
+
+  it('turns that hit into the trait implementation edge it always was', () => {
+    const mediaItem = mapped.entities.find((entity) => entity.name === 'MediaItem')!;
+    expect(
+      relationshipsFromImplementations(
+        mediaItem,
+        [{ uri: RUST_URI, position: { line: 25, character: 19 } }],
+        mapped.entities,
+        mapped.declarationRanges,
+      ),
+    ).toEqual([
+      {
+        from: makeEntityId(RUST_URI, 'Book'),
+        to: makeEntityId(RUST_URI, 'MediaItem'),
+        kind: 'implementation',
+      },
+    ]);
+  });
+
+  it('still rejects a hit that is merely inside the impl body', () => {
+    expect(
+      resolveDeclarationAt(mapped.entities, mapped.declarationRanges, {
+        uri: RUST_URI,
+        position: { line: 40, character: 8 },
+      }),
+    ).toBeUndefined();
+  });
+
+  it('leaves an Object symbol that names no harvested type alone', () => {
+    // package.json through the JSON language server: every `{}` is an Object.
+    const json = mapDocument('file:///work/package.json', [
+      {
+        name: 'dependencies',
+        kind: SymbolKindCode.Object,
+        range: range(0, 9),
+        selectionRange: range(0, 0, 2, 14),
+        children: [symbol('vitest', SymbolKindCode.String, [1, 1])],
+      },
+    ]);
+    expect(json.entities).toEqual([]);
+  });
+
+  it('still descends into a type nested in an unmatched Object symbol', () => {
+    const nested = mapDocument(URI, [
+      {
+        name: 'wrapper',
+        kind: SymbolKindCode.Object,
+        range: range(0, 9),
+        selectionRange: range(0, 0, 0, 7),
+        children: [symbol('Hidden', SymbolKindCode.Class, [1, 8])],
+      },
+    ]);
+    expect(nested.entities.map((entity) => entity.qualifiedName)).toEqual(['wrapper.Hidden']);
+  });
+});
+
+describe('resolveAssociatedTarget', () => {
+  it('picks the type after `for` in `impl Trait for Type`', () => {
+    expect(resolveAssociatedTarget('impl MediaItem for Book', ['MediaItem', 'Book'])).toBe('Book');
+  });
+
+  it('picks the only type in an inherent `impl Type`', () => {
+    expect(resolveAssociatedTarget('impl Loan', ['Loan', 'LoanStatus'])).toBe('Loan');
+  });
+
+  it('survives generics, whose name and columns disagree', () => {
+    // `impl<T> Repository<T>` — rust-analyzer drops the `<T>` after `impl` from
+    // the name but not from the line, which is why slicing by selectionRange
+    // columns was rejected.
+    expect(resolveAssociatedTarget('impl Repository<T>', ['Repository'])).toBe('Repository');
+    expect(resolveAssociatedTarget('impl Default for Repository<T>', ['Repository'])).toBe(
+      'Repository',
+    );
+  });
+
+  it('matches whole words only, so LoanStatus is not a Loan', () => {
+    expect(resolveAssociatedTarget('impl LoanStatus', ['Loan'])).toBeUndefined();
+  });
+
+  it('answers undefined when the block names nothing harvested here', () => {
+    // `impl Notifier for EmailNotifier` in a file that declares only the struct.
+    expect(resolveAssociatedTarget('impl Notifier for EmailNotifier', ['EmailNotifier'])).toBe(
+      'EmailNotifier',
+    );
+    expect(resolveAssociatedTarget('impl Serialize for Elsewhere', ['Book'])).toBeUndefined();
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Card 24 — gopls answers the implementation question in both directions
+// ---------------------------------------------------------------------------
+
+describe('dedupeReversedHierarchy', () => {
+  const GO_URI = 'file:///work/corpus/go/domain/media.go';
+  const { entities } = mapDocument(GO_URI, [
+    symbol('MediaItem', SymbolKindCode.Interface, [2, 8]),
+    symbol('Book', SymbolKindCode.Struct, [10, 20]),
+    symbol('Dvd', SymbolKindCode.Struct, [22, 32]),
+  ]);
+  const id = (name: string) => makeEntityId(GO_URI, name);
+
+  /** What a gopls harvest produced before card 24: three real edges, three mirrors. */
+  const bothDirections = [
+    { from: id('Book'), to: id('MediaItem'), kind: 'implementation' as const },
+    { from: id('MediaItem'), to: id('Book'), kind: 'inheritance' as const },
+    { from: id('Dvd'), to: id('MediaItem'), kind: 'implementation' as const },
+    { from: id('MediaItem'), to: id('Dvd'), kind: 'inheritance' as const },
+  ];
+
+  it('keeps the edge whose target is the interface and drops its mirror', () => {
+    expect(dedupeReversedHierarchy(bothDirections, entities)).toEqual([
+      { from: id('Book'), to: id('MediaItem'), kind: 'implementation' },
+      { from: id('Dvd'), to: id('MediaItem'), kind: 'implementation' },
+    ]);
+  });
+
+  it('leaves a one-directional answer completely alone', () => {
+    const oneWay = [{ from: id('Book'), to: id('MediaItem'), kind: 'implementation' as const }];
+    expect(dedupeReversedHierarchy(oneWay, entities)).toEqual(oneWay);
+  });
+
+  it('keeps both when neither end is an interface, rather than guessing', () => {
+    const classes = [
+      { from: id('Book'), to: id('Dvd'), kind: 'inheritance' as const },
+      { from: id('Dvd'), to: id('Book'), kind: 'inheritance' as const },
+    ];
+    expect(dedupeReversedHierarchy(classes, entities)).toEqual(classes);
+  });
+
+  it('treats a Rust trait as a supertype too', () => {
+    const traitEntities: readonly UmlEntity[] = entities.map((entity) =>
+      entity.name === 'MediaItem' ? { ...entity, kind: 'trait' as const } : entity,
+    );
+    expect(dedupeReversedHierarchy(bothDirections, traitEntities).map((edge) => edge.to)).toEqual([
+      id('MediaItem'),
+      id('MediaItem'),
+    ]);
+  });
+
+  it('never touches an association or dependency edge', () => {
+    const mixed = [
+      ...bothDirections,
+      { from: id('Book'), to: id('Dvd'), kind: 'association' as const },
+      { from: id('Dvd'), to: id('Book'), kind: 'association' as const },
+    ];
+    expect(dedupeReversedHierarchy(mixed, entities).filter((edge) => edge.kind === 'association')).toHaveLength(2);
   });
 });

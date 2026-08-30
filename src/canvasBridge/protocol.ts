@@ -65,6 +65,14 @@
  */
 
 import type { CallGraph, SourceLocation, UmlModel } from '../ir';
+import {
+  isFiniteNumber,
+  isRecord,
+  isSourceLocationLike,
+  isVersioned as isVersionedAs,
+  isWebviewThemeKind,
+} from '../webviewRpc/bridgeGuards';
+import type { WebviewThemeKind } from '../webviewRpc/bridgeGuards';
 
 /** Bumped when a message shape below changes incompatibly. */
 export const CANVAS_PROTOCOL_VERSION = 4;
@@ -83,8 +91,13 @@ export type CanvasExportFormat = 'svg' | 'png';
  * The active VS Code colour theme, mapped from `vscode.ColorThemeKind`. The
  * webview also gets `body.vscode-*` classes for free, but an explicit message
  * means the canvas can react in one place instead of observing the DOM.
+ *
+ * An **alias** of the shared vocabulary (src/webviewRpc/themeKind.ts), not a
+ * restatement of it: this and `ThreeThemeKind` were the same four members
+ * written twice. The name stays so nothing on either side of this bridge had to
+ * change — the protocols themselves remain separate (decisions/16).
  */
-export type CanvasThemeKind = 'light' | 'dark' | 'high-contrast' | 'high-contrast-light';
+export type CanvasThemeKind = WebviewThemeKind;
 
 /** Viewport as svelte-flow reports it; persisted so a reopened tab looks the same. */
 export interface CanvasViewport {
@@ -269,17 +282,14 @@ export type CanvasOutbound =
 // Guards
 // ---------------------------------------------------------------------------
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null;
-}
-
-/** A finite number — rejects `NaN` and `Infinity`, which survive JSON round-trips as `null`. */
-function isFiniteNumber(value: unknown): value is number {
-  return typeof value === 'number' && Number.isFinite(value);
-}
+// The shape-agnostic primitives — `isRecord`, `isFiniteNumber`,
+// `isPositionLike`/`isRangeLike`/`isSourceLocationLike`, the version check and
+// the theme vocabulary — come from src/webviewRpc/bridgeGuards.ts, which the 3D
+// bridge shares. Everything below is *this* protocol's own message shapes,
+// which stay here (decisions/16).
 
 function isVersioned(value: unknown): value is Record<string, unknown> {
-  return isRecord(value) && value.protocolVersion === CANVAS_PROTOCOL_VERSION;
+  return isVersionedAs(value, CANVAS_PROTOCOL_VERSION);
 }
 
 /**
@@ -311,18 +321,6 @@ function isCallGraphLike(value: unknown): value is CallGraph {
   );
 }
 
-function isPositionLike(value: unknown): boolean {
-  return isRecord(value) && isFiniteNumber(value.line) && isFiniteNumber(value.character);
-}
-
-function isRangeLike(value: unknown): boolean {
-  return isRecord(value) && isPositionLike(value.start) && isPositionLike(value.end);
-}
-
-function isSourceLocationLike(value: unknown): value is SourceLocation {
-  return isRecord(value) && typeof value.uri === 'string' && isRangeLike(value.range);
-}
-
 function isViewportLike(value: unknown): boolean {
   return (
     isRecord(value) && isFiniteNumber(value.x) && isFiniteNumber(value.y) && isFiniteNumber(value.zoom)
@@ -346,8 +344,6 @@ function isPersistedStateLike(value: unknown): value is CanvasPersistedState {
   return value.selectedEntityId === undefined || typeof value.selectedEntityId === 'string';
 }
 
-const THEME_KINDS: readonly string[] = ['light', 'dark', 'high-contrast', 'high-contrast-light'];
-
 const EXPORT_FORMATS: readonly string[] = ['svg', 'png'];
 
 function isRequestId(value: unknown): value is string {
@@ -369,7 +365,7 @@ export function isCanvasInbound(value: unknown): value is CanvasInbound {
     case 'callGraph':
       return isCallGraphLike(value.graph) && isFiniteNumber(value.revision);
     case 'theme':
-      return typeof value.kind === 'string' && THEME_KINDS.includes(value.kind);
+      return isWebviewThemeKind(value.kind);
     case 'requestExport':
       return (
         isRequestId(value.requestId) &&

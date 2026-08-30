@@ -30,6 +30,7 @@ import {
   stateChangedMessage,
 } from '../../../src/canvasBridge/protocol';
 import type { SourceLocation } from '../../../src/ir';
+import { mergePersistedPatch } from '../../shared/persistedState';
 
 /** The slice of `acquireVsCodeApi()` the canvas uses. */
 export interface VsCodeApi {
@@ -118,16 +119,9 @@ export function createBridge(api: VsCodeApi): CanvasBridge {
     },
 
     persist(patch: Partial<CanvasPersistedState>): CanvasPersistedState {
-      const next: CanvasPersistedState = { ...state };
-      const merged: Record<string, unknown> = { ...next };
-      for (const [key, value] of Object.entries(patch)) {
-        if (value === undefined) {
-          delete merged[key];
-        } else {
-          merged[key] = value;
-        }
-      }
-      state = merged as CanvasPersistedState;
+      // `undefined` in the patch removes the key rather than setting it — see
+      // ../../shared/persistedState.ts for why that matters through JSON.
+      state = mergePersistedPatch(state, patch);
       api.setState(state);
       api.postMessage(stateChangedMessage(state));
       return state;

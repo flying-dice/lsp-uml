@@ -138,6 +138,33 @@ interface OutgoingPair {
   readonly raw: vscode.CallHierarchyItem;
 }
 
+/**
+ * Everything one level of the walk needs that is not the level itself.
+ *
+ * Bundled rather than passed as eight parameters because the frontier step is
+ * where all the walk's *policy* lives — depth, cycles, caps, workspace
+ * membership — and the loop that drives it should read as "expand this level,
+ * take the next one" with no policy visible at all.
+ */
+interface WalkContext {
+  readonly builder: CallGraphBuilder;
+  readonly describe: (item: PlainCallHierarchyItem, external: boolean) => Promise<CallNode>;
+  /** Node id → the node that first reached it. The root maps to itself. */
+  readonly parents: Map<string, string>;
+  readonly expanded: Set<string>;
+  readonly roots: readonly string[];
+  readonly maxDepth: number;
+  readonly maxCalls: number;
+  readonly cancellation: CancellationLike | undefined;
+}
+
+/** What one level produced: the next frontier, and whether the cap was hit. */
+interface LevelResult {
+  readonly next: Frontier[];
+  readonly calls: number;
+  readonly capped: boolean;
+}
+
 export class VscodeCallGraphSource implements CallGraphSource {
   constructor(private readonly options: VscodeCallGraphSourceOptions = {}) {}
 
@@ -212,92 +239,33 @@ export class VscodeCallGraphSource implements CallGraphSource {
     const rootPlain = toPlainItem(rootItem);
     const rootNode = await describe(rootPlain, false);
 
-    /** Node id → the node that first reached it. The root maps to itself. */
-    const parents = new Map<string, string>([[rootNode.id, rootNode.id]]);
-    const expanded = new Set<string>();
-    let calls = 0;
-    let capped = false;
+    const context: WalkContext = {
+      builder,
+      describe,
+      parents: new Map<string, string>([[rootNode.id, rootNode.id]]),
+      expanded: new Set<string>(),
+      roots,
+      maxDepth,
+      maxCalls,
+      cancellation: options.cancellation,
+    };
 
+    let calls = 0;
     let frontier: Frontier[] = [{ node: rootNode, item: rootPlain, raw: rootItem, depth: 0 }];
 
-    while (frontier.length > 0 && !capped) {
+    while (frontier.length > 0) {
       if (isCancelled(options.cancellation)) {
         builder.note('The call walk was cancelled; this diagram is incomplete.');
         break;
       }
 
-      // Fetch concurrently, apply sequentially: mapWithConcurrency preserves
-      // input order, so the graph does not depend on which request won a race.
-      const fetched = await mapWithConcurrency(frontier, concurrency, async (entry) => {
-        if (isCancelled(options.cancellation)) {
-          return [];
-        }
-        expanded.add(entry.node.id);
-        const outgoing = await this.readOutgoingCalls(entry.raw);
-        progress.step(entry.item.name);
-        // `sortByCallSite` reorders without cloning, so identity — and with it
-        // the pairing back to each callee's provider object — survives.
-        const rawByPlain = new Map(outgoing.map((pair) => [pair.plain, pair.raw]));
-        return sortByCallSite(outgoing.map((pair) => pair.plain)).map((plain) => ({
-          plain,
-          raw: rawByPlain.get(plain) as vscode.CallHierarchyItem,
-        }));
-      });
-
-      const next: Frontier[] = [];
-
-      for (const [index, outgoing] of fetched.entries()) {
-        const entry = frontier[index];
-        if (entry === undefined) {
-          continue;
-        }
-
-        for (const { plain: outgoingCall, raw } of outgoing) {
-          if (calls >= maxCalls) {
-            capped = true;
-            builder.note(
-              `Stopped after ${maxCalls} messages; reduce lsp-uml.sequence.maxDepth for a readable diagram.`,
-            );
-            break;
-          }
-
-          const external = !isWorkspaceUri(outgoingCall.to.uri, roots);
-          const calleeNode = await describe(outgoingCall.to, external);
-          const depth = entry.depth + 1;
-
-          const marker = decideMarker({
-            callerId: entry.node.id,
-            calleeId: calleeNode.id,
-            depth,
-            maxDepth,
-            parents,
-          });
-
-          const callSite = firstCallSite(outgoingCall, entry.item.uri);
-          const call: UnorderedCall = {
-            from: entry.node.id,
-            to: calleeNode.id,
-            depth,
-            ...(marker === undefined ? {} : { marker }),
-            ...(callSite === undefined ? {} : { callSite }),
-          };
-          builder.addCall(call);
-          calls += 1;
-
-          const walkable =
-            marker === undefined && !external && !expanded.has(calleeNode.id) && depth < maxDepth;
-          if (walkable && !parents.has(calleeNode.id)) {
-            parents.set(calleeNode.id, entry.node.id);
-            next.push({ node: calleeNode, item: outgoingCall.to, raw, depth });
-          }
-        }
-
-        if (capped) {
-          break;
-        }
+      const fetched = await this.fetchLevel(frontier, concurrency, context, progress);
+      const level = await expandLevel(frontier, fetched, calls, context);
+      calls = level.calls;
+      if (level.capped) {
+        break;
       }
-
-      frontier = next;
+      frontier = level.next;
     }
 
     const graph = builder.build(rootNode.id, {
@@ -307,6 +275,36 @@ export class VscodeCallGraphSource implements CallGraphSource {
     });
 
     return includeExternal ? graph : withoutExternals(graph);
+  }
+
+  /**
+   * Ask every node on this level for its outgoing calls.
+   *
+   * Fetch concurrently, apply sequentially: `mapWithConcurrency` preserves input
+   * order, so the graph does not depend on which request won a race. Sorting
+   * happens here, at the fetch, because `sortByCallSite` reorders without
+   * cloning — identity survives, and with it the pairing back to each callee's
+   * provider object, which `provideOutgoingCalls` will not accept a copy of.
+   */
+  private async fetchLevel(
+    frontier: readonly Frontier[],
+    concurrency: number,
+    context: WalkContext,
+    progress: ProgressReporter,
+  ): Promise<OutgoingPair[][]> {
+    return mapWithConcurrency(frontier, concurrency, async (entry) => {
+      if (isCancelled(context.cancellation)) {
+        return [];
+      }
+      context.expanded.add(entry.node.id);
+      const outgoing = await this.readOutgoingCalls(entry.raw);
+      progress.step(entry.item.name);
+      const rawByPlain = new Map(outgoing.map((pair) => [pair.plain, pair.raw]));
+      return sortByCallSite(outgoing.map((pair) => pair.plain)).map((plain) => ({
+        plain,
+        raw: rawByPlain.get(plain) as vscode.CallHierarchyItem,
+      }));
+    });
   }
 
   // -------------------------------------------------------------------------
@@ -364,6 +362,81 @@ export class VscodeCallGraphSource implements CallGraphSource {
 // ---------------------------------------------------------------------------
 // Walk policy
 // ---------------------------------------------------------------------------
+
+/**
+ * Turn one level's fetched callees into edges, and decide which of them the
+ * *next* level walks.
+ *
+ * This is the whole of the walk's policy, and it is a single pass with four
+ * decisions per callee: is it outside the workspace, does it need a marker
+ * (recursion / truncation), have we run out of message budget, and is it worth
+ * expanding. Nothing is ever dropped for being repetitive — an edge is always
+ * recorded, and only the *expansion* is suppressed, because a sequence diagram
+ * whose messages silently disappear is worse than a busy one.
+ *
+ * Provider-free on purpose (it only calls `context.describe`, which the caller
+ * supplies), so the shape of a walk can be reasoned about without a server.
+ */
+async function expandLevel(
+  frontier: readonly Frontier[],
+  fetched: readonly (readonly OutgoingPair[])[],
+  callsSoFar: number,
+  context: WalkContext,
+): Promise<LevelResult> {
+  const next: Frontier[] = [];
+  let calls = callsSoFar;
+
+  for (const [index, outgoing] of fetched.entries()) {
+    const entry = frontier[index];
+    if (entry === undefined) {
+      continue;
+    }
+
+    for (const { plain: outgoingCall, raw } of outgoing) {
+      if (calls >= context.maxCalls) {
+        context.builder.note(
+          `Stopped after ${context.maxCalls} messages; reduce lsp-uml.sequence.maxDepth for a readable diagram.`,
+        );
+        return { next, calls, capped: true };
+      }
+
+      const external = !isWorkspaceUri(outgoingCall.to.uri, context.roots);
+      const calleeNode = await context.describe(outgoingCall.to, external);
+      const depth = entry.depth + 1;
+
+      const marker = decideMarker({
+        callerId: entry.node.id,
+        calleeId: calleeNode.id,
+        depth,
+        maxDepth: context.maxDepth,
+        parents: context.parents,
+      });
+
+      const callSite = firstCallSite(outgoingCall, entry.item.uri);
+      const call: UnorderedCall = {
+        from: entry.node.id,
+        to: calleeNode.id,
+        depth,
+        ...(marker === undefined ? {} : { marker }),
+        ...(callSite === undefined ? {} : { callSite }),
+      };
+      context.builder.addCall(call);
+      calls += 1;
+
+      const walkable =
+        marker === undefined &&
+        !external &&
+        !context.expanded.has(calleeNode.id) &&
+        depth < context.maxDepth;
+      if (walkable && !context.parents.has(calleeNode.id)) {
+        context.parents.set(calleeNode.id, entry.node.id);
+        next.push({ node: calleeNode, item: outgoingCall.to, raw, depth });
+      }
+    }
+  }
+
+  return { next, calls, capped: false };
+}
 
 function clampDepth(requested: number | undefined): number {
   const value = requested ?? DEFAULT_MAX_DEPTH;

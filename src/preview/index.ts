@@ -11,10 +11,15 @@
 export type { PlantumlPreview, PreviewHtmlParams, PreviewSubscription } from './types';
 export type { PreviewExportFormat, PreviewInbound, PreviewOutbound } from './protocol';
 export {
+  copySourceMessage,
+  exportFailedMessage,
+  exportResultMessage,
   isPreviewInbound,
   isPreviewOutbound,
+  readyMessage,
+  renderFailedMessage,
   renderMessage,
   requestExportMessage,
 } from './protocol';
-export { escapeHtml, renderPreviewHtml } from './html';
+export { BOOT_ELEMENT_ID, escapeHtml, renderPreviewHtml } from './html';
 export { createPlantumlPreview } from './plantumlPreview';
