@@ -88,7 +88,24 @@ describe('capture: harvesting lsp-uml with lsp-uml', function () {
       this.skip();
     }
     const source = new VscodeSymbolSource();
-    for (const folder of ['src', 'src/harvest', 'src/ir', 'src/app', 'src/render']) {
+    // Whole-tree first, then progressively narrower scopes. The narrow ones are
+    // here because a picture has to be *readable*: `src` is 184 types and a
+    // listing page renders it as grey confetti, so the gallery needs real
+    // harvests at the size a person actually works at (boards/project-backlog/32).
+    for (const folder of [
+      'src',
+      'src/harvest',
+      'src/harvest/passes',
+      'src/ir',
+      'src/app',
+      'src/render',
+      'src/render/plantuml',
+      'src/canvas',
+      'src/canvasBridge',
+      'src/preview',
+      'src/three',
+      'src/webviewRpc',
+    ]) {
       const model = await source.harvestScope({
         kind: 'folder',
         uri: workspaceUri(...folder.split('/')).toString(),
@@ -135,16 +152,37 @@ describe('capture: harvesting lsp-uml with lsp-uml', function () {
 
   it('dumps a call graph walked with the shipped defaults', async () => {
     const calls = new VscodeCallGraphSource();
-    const targets = CORPUS
+    interface CaptureTarget {
+      readonly name: string;
+      readonly file: readonly string[];
+      /** Text to put the cursor after, when the bare name first appears in prose. */
+      readonly needle?: string;
+    }
+    const targets: readonly CaptureTarget[] = CORPUS
       ? [{ name: 'checkout', file: ['src', 'services', 'lendingService.ts'] }]
       : [
           { name: 'emitClassDiagram', file: ['src', 'render', 'plantuml', 'emit.ts'] },
           { name: 'harvestScope', file: ['src', 'harvest', 'vscodeSymbolSource.ts'] },
+          { name: 'emitSequenceDiagram', file: ['src', 'render', 'plantuml', 'emitSequence.ts'] },
+          {
+            name: 'buildScene3dModel',
+            file: ['src', 'ir', 'scene3d.ts'],
+            // The name's first appearance in the file is inside a doc comment,
+            // where there is no enclosing callable to resolve.
+            needle: 'export function buildScene3dModel',
+          },
+          { name: 'sampleCallFlows', file: ['src', 'app', 'callFlowPass.ts'] },
+          { name: 'applySignatures', file: ['src', 'harvest', 'signaturePlan.ts'] },
+          {
+            name: 'harvestCallGraph',
+            file: ['src', 'harvest', 'vscodeCallGraphSource.ts'],
+            needle: 'async harvestCallGraph',
+          },
         ];
 
     for (const target of targets) {
       const uri = workspaceUri(...target.file);
-      const position = await cursorAt(uri, target.name);
+      const position = await cursorAt(uri, target.needle ?? target.name);
       // No options: exactly the defaults the settings table documents —
       // maxDepth 3, includeExternal false.
       const outcome = await calls.harvestCallGraph(uri.toString(), {

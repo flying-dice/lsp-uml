@@ -20,15 +20,13 @@ edges: resolving `catalog : Catalog` from a label into an arrow between two
 boxes is a later phase and it isn't built. So a diagram tells you what exists
 and what extends what, and it says on its own face that the rest is missing.
 
-![The interactive canvas showing lsp-uml harvesting its own src folder: 184 types, 6 relationships, and a header counting the caveats](images/self-harvest.png)
+![The interactive canvas showing eleven harvested types with full member signatures, two inheritance arrows and one implementation arrow, and a header reading eleven of eleven types are partially harvested](images/canvas.png)
 
-That's lsp-uml pointed at its own `src/` tree: 184 types out of a real,
-service-shaped codebase, harvested in one gesture through the TypeScript server
-you already have. The header bar counts what is on screen and badges what the
-harvest could not see. Six relationships across 184 types is not a bug in the
-picture, it is this codebase: it is built from interfaces and functions rather
-than deep class hierarchies, and the diagram declines to invent an edge to make
-itself look busier.
+That is one harvest of a small TypeScript project, a lending-library domain this
+repository keeps as its test corpus, drawn on the interactive canvas. Every box
+and every row in it came back from tsserver, through the same provider commands
+the outline view uses. The header bar counts what is on screen and badges what
+the harvest could not see.
 
 ## Quick start
 
@@ -48,27 +46,36 @@ usually the server had not finished indexing.
 
 ## The canvas, and the button that earns its keep
 
-![The canvas showing eleven harvested types with full member signatures, inheritance and implementation arrows, and a header reading eleven of eleven types are partially harvested](images/canvas.png)
-
 The canvas is a Svelte and svelte-flow webview, laid out by elkjs in a worker and
 themed from your VS Code colours. Click a type's header to jump to its
 declaration, click a member row to jump to that member. Nodes you drag stay where
 you put them, including across a refresh. `▸`/`▾` folds a type's member
 compartment away.
 
-The button that earns its keep is `＋`. It harvests the file that type lives in
-and merges the result into what is already on screen. That is the loop this
-extension is built around: start from the one class you actually care about, hit
-`＋` on whatever it touches, and grow the diagram outward until the shape of the
-thing shows up. Harvesting a whole tree in one go is possible, and the picture
-above shows what 184 types looks like, but a diagram you grew is a diagram you
-can read.
+The button that earns its keep is `＋`, in the corner of every node. It harvests
+the file that type lives in and merges the result into what is already on screen.
+That is the loop this extension is built around: start from the one class you
+actually care about, hit `＋` on whatever it touches, and grow the diagram
+outward until the shape of the thing shows up.
 
 The header bar keeps a running count of types and relationships and badges every
-caveat. On the shot above it reads *eleven of eleven types are partially
+caveat. On the picture at the top it reads *eleven of eleven types are partially
 harvested*, and it will read *all of them* on your code too, until association
 edges exist. That is the honest reading of the completeness data, not a warning
 about your project.
+
+![The canvas showing lsp-uml harvesting one folder of its own source: 41 types with readable member rows, no relationships, and a header reading 41 of 41 types are partially harvested](images/self-harvest.png)
+
+That one is lsp-uml pointed at a folder of its own source, `src/harvest`, which
+is the part that does the harvesting. Forty-one types and not one edge between
+them, because that folder is built out of interfaces and free functions rather
+than a class hierarchy, and the diagram would rather say nothing than invent an
+arrow to look busier.
+
+You can point it at a whole tree instead. This repository's `src/` answers with
+185 types in one gesture, and it works, and the result is 185 boxes squeezed to
+fit one screen at a zoom where no member row is readable. That is the argument
+for the `＋` button in one picture: a diagram you grew is a diagram you can read.
 
 Sequence diagrams work on the canvas too, and there they are clickable: a message
 takes you to the call site, and `＋` on a call the walk stopped at harvests
@@ -94,20 +101,35 @@ Message order is source order. There are no conditionals and no loops in there,
 because static call data doesn't have any, and every sequence diagram carries a
 note saying so. It's a map of what can call what, not a trace.
 
+![The canvas sequence view of buildScene3dModel: three lifelines, twelve numbered messages, activation bars, and a dashed twelfth message carrying a plus expand button](images/sequence-canvas.png)
+
+Set `lsp-uml.defaultRenderer` to `canvas` and the walk lands there instead, as a
+live diagram rather than a picture. That one is a different callable: this
+extension's own `buildScene3dModel`, at the shipped defaults. Three lifelines,
+twelve messages in source order, activation bars showing who holds the floor, and
+one message drawn
+dashed because depth 3 is where the walk stopped. The `＋ expand` beside that one
+picks the walk back up from that call and redraws in place, so the rest of the
+diagram and your scroll position both stay put. The header says the same thing in
+words: *1 call was not followed*.
+
 ## Rendering to PlantUML
 
-![A PlantUML class diagram of a domain folder, seven types with full signatures, two inheritance arrows, and a partial-data note](images/class-diagram.png)
+![A PlantUML class diagram of lsp-uml's own src/preview folder: four types with full signatures, one realization arrow, and a partial-data note](images/class-diagram.png)
 
 **LSP UML: Class Diagram** renders the same harvest as PlantUML instead, which is
-what you want when the diagram is going into a document or a review. Diagrams
-render offline: `@plantuml/core` is bundled into the extension and runs inside the
-webview under a strict CSP, so there is no jar to install, no server to point at,
-and nothing leaves your machine at any point.
+what you want when the diagram is going into a document or a review. That one is
+`src/preview`, the four types behind the panel in the next picture, with the
+realization arrow the harvest actually found and the note it always carries about
+what it could not see. Diagrams render offline: `@plantuml/core` is bundled into
+the extension and runs inside the webview under a strict CSP, so there is no jar
+to install, no server to point at, and nothing leaves your machine at any point.
 
-![The PlantUML preview panel with the source pane open beside the rendered diagram](images/preview-panel.png)
+![The PlantUML preview panel with the source pane open beside the rendered diagram, the toolbar reading 64 percent with buttons to hide the source and copy the PlantUML](images/preview-panel.png)
 
-The panel has zoom controls, a source pane and a copy button. One panel gets
-reused, so re-running a command redraws in place rather than burying you in tabs.
+The panel has zoom controls, a source pane and a copy button, and the shot above
+has the source open beside the render at 64% so both fit. One panel gets reused,
+so re-running a command redraws in place rather than burying you in tabs.
 `lsp-uml.defaultRenderer` decides which of the two targets **Class Diagram** and
 **Sequence Diagram** open, and it ships as `plantuml`. Set it to `canvas` if you
 would rather they landed there; **Open in Canvas** ignores it either way.
@@ -292,6 +314,13 @@ page could be checked rather than trusted, and writing it found a bug: on a real
 harvest the canvas was throwing, because the model was carrying the language
 server's own range objects and they do not survive the trip into a webview. Fixed
 in 0.3.1.
+
+What is chosen rather than captured is the *scope*. Every figure is one folder
+harvested whole, or one call walk from one cursor position, and the scope was
+picked so that the picture is readable at the width this page is read at. Nothing
+is cropped, retouched or rearranged, and no diagram was made tidier by leaving
+something out of it: what the server answered for that scope is what is on
+screen, arrows and gaps and caveat badges included.
 
 ## Development
 

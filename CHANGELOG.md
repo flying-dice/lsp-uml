@@ -4,6 +4,46 @@ All notable changes to this extension are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project
 adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.3.2] - 2026-08-30
+
+A readability pass over the storefront gallery, and one figure the gallery was
+missing. 0.3.1 made every screenshot true; the product owner read the result and
+pointed out that true is not the same as legible. The hero was lsp-uml harvesting
+its own 185-type `src/` tree, which is a real thing the extension does and, fitted
+to one screen, is 185 boxes at a zoom where no member row can be read.
+
+### Changed
+
+- **Every figure is now scoped so that its text is readable at the width the
+  listing page is read at.** The rule is the same one the extension argues for in
+  its own copy: harvest a folder, not a tree. The self-harvest figure is
+  `src/harvest`, 41 real types with legible member rows, in place of the whole
+  `src/` tree. The PlantUML class figure is `src/preview`, four types and a real
+  realization edge, in place of the seven-type corpus domain folder, which
+  PlantUML lays out 2425px wide and no page can show at full size. The canvas
+  figure of the eleven-type corpus harvest is now the page's opening image,
+  because it is the one that shows the whole loop at full size: member
+  signatures, both edge kinds, and the `＋` button the extension is built around.
+
+- The scopes are the only thing chosen. Nothing is cropped or retouched, and the
+  README now says so, and says which scope each figure is.
+
+### Added
+
+- **`images/sequence-canvas.png`: the sequence view on the interactive canvas.**
+  The gallery had a PlantUML sequence diagram and nothing showing the canvas one,
+  which is the version that is clickable. A real walk of this extension's own
+  `buildScene3dModel` at the shipped defaults (depth 3, externals off): three
+  lifelines, twelve messages, nested activation bars, and one message drawn
+  dashed with the `＋ expand` affordance beside it because the depth limit
+  genuinely stopped the walk there.
+
+- `scripts/shoot.mjs` grew the canvas sequence shot, an `LSP_UML_SHOTS` filter so
+  one figure can be recomposed without paying to boot the PlantUML engine, and
+  per-figure scope and viewport overrides. `src/test/integration/capture.ts` now
+  dumps narrower folder scopes and more call-graph roots, so a figure can be
+  chosen from real harvests rather than sized by cropping one.
+
 ## [0.3.1] - 2026-08-30
 
 The storefront release, and a bug it found. A first-time evaluator read the

@@ -45,6 +45,17 @@ const MEDIA = path.join(ROOT, 'out', 'media');
 /** Viewport width every shot is composed for; matches the gallery's 1400px. */
 const WIDTH = 1400;
 
+/**
+ * `LSP_UML_SHOTS=self-harvest,sequence-canvas` renders only those files. The
+ * PlantUML engine takes the best part of a minute to boot, so re-shooting one
+ * canvas picture while composing it should not pay for the whole gallery.
+ */
+const ONLY = (process.env.LSP_UML_SHOTS ?? '')
+  .split(',')
+  .map((name) => name.trim())
+  .filter((name) => name !== '');
+const wanted = (file) => ONLY.length === 0 || ONLY.includes(file.replace(/\.png$/u, ''));
+
 // ---------------------------------------------------------------------------
 // The production modules, bundled for Node
 // ---------------------------------------------------------------------------
@@ -67,7 +78,7 @@ async function loadProduction() {
         export { renderPreviewHtml } from './src/preview/html';
         export { renderCanvasHtml } from './src/canvas/html';
         export { renderThreeHtml } from './src/three/html';
-        export { modelMessage, themeMessage } from './src/canvasBridge/protocol';
+        export { callGraphMessage, modelMessage, themeMessage } from './src/canvasBridge/protocol';
         export { sceneMessage, threeThemeMessage } from './src/threeBridge/protocol';
       `,
       resolveDir: ROOT,
@@ -259,16 +270,40 @@ async function main() {
   const variables = await darkThemeVariables();
 
   const corpusModel = await dump('corpus-src.json');
-  // The PlantUML figures use the domain folder: eleven types render 3000px wide,
-  // which downscales into a listing page as unreadable grey.
-  const domainModel = await dump('corpus-src-domain.json');
-  const selfModel = await dump(process.env.LSP_UML_SELF_DUMP ?? 'model-src.json');
+  /**
+   * The PlantUML class figure is a *smaller* scope than the canvas one, because
+   * PlantUML lays a class diagram out in rows and cannot be told to wrap: the
+   * eleven-type corpus renders 3097px wide and the seven-type domain folder
+   * 2425px, and both downscale into a listing page as grey. Four types with a
+   * real edge between them is the biggest scope that still renders at a width a
+   * README can show at something near 1:1.
+   */
+  const classModel = await dump(process.env.LSP_UML_CLASS_DUMP ?? 'model-src-preview.json');
+  const classTitle = process.env.LSP_UML_CLASS_TITLE ?? 'src/preview';
+  /**
+   * The self-harvest figure is a *folder*, not the whole tree. `model-src.json`
+   * is 185 real types and the canvas fits them into the viewport at zoom 0.2,
+   * where a member row is four pixels tall: true, and unreadable, which is not a
+   * screenshot. `src/harvest` is the same extension, the same server and the
+   * same code path at a size a reader can actually read.
+   */
+  const selfModel = await dump(process.env.LSP_UML_SELF_DUMP ?? 'model-src-harvest.json');
+  const selfHeight = Number(process.env.LSP_UML_SELF_HEIGHT ?? 1400);
   const checkout = await dump('corpus-calls-checkout.json');
+  /** The canvas sequence figure: a real self-harvest walk at the shipped defaults. */
+  const canvasCalls = await dump(process.env.LSP_UML_SEQ_DUMP ?? 'calls-buildScene3dModel.json');
+  /**
+   * Narrower than the gallery's 1400 on purpose. A three-lifeline diagram is
+   * about 340px of drawing, and `fitView` caps at zoom 1.1, so a 1400px frame
+   * would be three quarters empty background. Shrinking the frame instead of
+   * blowing up the diagram keeps the pixels honest: this is the canvas at the
+   * zoom it actually uses.
+   */
+  const seqWidth = Number(process.env.LSP_UML_SEQ_WIDTH ?? 900);
+  const seqHeight = Number(process.env.LSP_UML_SEQ_HEIGHT ?? 800);
   const scene = await dump('corpus-scene.json');
 
-  const classSource = production.emitClassDiagram(domainModel, {
-    title: 'corpus/typescript/src/domain',
-  });
+  const classSource = production.emitClassDiagram(classModel, { title: classTitle });
   const sequenceSource = production.emitSequenceDiagram(checkout.graph, {
     title: checkout.callable.qualifiedName,
   });
@@ -295,7 +330,7 @@ async function main() {
       vizUri: `${origin}/plantuml/viz-global.js`,
       previewUri: `${origin}/preview/preview.js`,
       source: classSource,
-      title: 'corpus/typescript/src/domain',
+      title: classTitle,
     }),
   );
   documents.set(
@@ -314,67 +349,108 @@ async function main() {
 
   try {
     // --- PlantUML: a real corpus harvest, and a real self-harvest ------------
-    const uml = await plantumlPage(context, origin);
-    await drawPlantuml(uml, classSource, 'class-diagram.png');
-    await drawPlantuml(uml, sequenceSource, 'sequence-diagram.png');
-    await uml.close();
+    if (wanted('class-diagram.png') || wanted('sequence-diagram.png')) {
+      const uml = await plantumlPage(context, origin);
+      if (wanted('class-diagram.png')) {
+        await drawPlantuml(uml, classSource, 'class-diagram.png');
+      }
+      if (wanted('sequence-diagram.png')) {
+        await drawPlantuml(uml, sequenceSource, 'sequence-diagram.png');
+      }
+      await uml.close();
+    }
 
     // --- The canvas, on the corpus harvest -----------------------------------
-    const canvas = await context.newPage();
-    await canvas.goto(`${origin}/page/canvas`);
-    await canvas.evaluate(
-      ([model, theme]) => {
-        window.postMessage(theme, '*');
-        window.postMessage(model, '*');
-      },
-      [production.modelMessage(corpusModel, 1), production.themeMessage('dark')],
-    );
-    await canvasSettled(canvas, corpusModel.entities.length);
-    await shot(canvas, 'canvas.png');
-    await canvas.close();
+    if (wanted('canvas.png')) {
+      const canvas = await context.newPage();
+      await canvas.goto(`${origin}/page/canvas`);
+      await canvas.evaluate(
+        ([model, theme]) => {
+          window.postMessage(theme, '*');
+          window.postMessage(model, '*');
+        },
+        [production.modelMessage(corpusModel, 1), production.themeMessage('dark')],
+      );
+      await canvasSettled(canvas, corpusModel.entities.length);
+      await shot(canvas, 'canvas.png');
+      await canvas.close();
+    }
 
-    // --- The canvas, on lsp-uml's own src ------------------------------------
-    const self = await context.newPage();
-    await self.goto(`${origin}/page/canvas`);
-    await self.evaluate(
-      ([model, theme]) => {
-        window.postMessage(theme, '*');
-        window.postMessage(model, '*');
-      },
-      [production.modelMessage(selfModel, 1), production.themeMessage('dark')],
-    );
-    await canvasSettled(self, Math.min(selfModel.entities.length, 100));
-    await shot(self, 'self-harvest.png');
-    await self.close();
+    // --- The canvas, on one folder of lsp-uml's own src -----------------------
+    if (wanted('self-harvest.png')) {
+      const self = await context.newPage();
+      await self.setViewportSize({ width: WIDTH, height: selfHeight });
+      await self.goto(`${origin}/page/canvas`);
+      await self.evaluate(
+        ([model, theme]) => {
+          window.postMessage(theme, '*');
+          window.postMessage(model, '*');
+        },
+        [production.modelMessage(selfModel, 1), production.themeMessage('dark')],
+      );
+      await canvasSettled(self, Math.min(selfModel.entities.length, 100));
+      await shot(self, 'self-harvest.png');
+      await self.close();
+    }
+
+    // --- The canvas, on a real sequence walk ----------------------------------
+    if (wanted('sequence-canvas.png')) {
+      const sequence = await context.newPage();
+      await sequence.setViewportSize({ width: seqWidth, height: seqHeight });
+      await sequence.goto(`${origin}/page/canvas`);
+      await sequence.evaluate(
+        ([graph, theme]) => {
+          window.postMessage(theme, '*');
+          window.postMessage(graph, '*');
+        },
+        [production.callGraphMessage(canvasCalls.graph, 1), production.themeMessage('dark')],
+      );
+      // No elk here: the sequence geometry is a pure function of the graph
+      // (decisions/14), so the lifelines are final as soon as they exist.
+      await sequence.waitForSelector('[data-testid="sequence-view"]', { timeout: 60_000 });
+      await sequence.waitForFunction(
+        (count) => document.querySelectorAll('.svelte-flow__node').length >= count,
+        canvasCalls.graph.participants.length,
+        { timeout: 60_000 },
+      );
+      await wait(1_500);
+      await shot(sequence, 'sequence-canvas.png');
+      await sequence.close();
+    }
 
     // --- The preview panel, source pane open ---------------------------------
-    const preview = await context.newPage();
-    await preview.setViewportSize({ width: WIDTH, height: 640 });
-    await preview.goto(`${origin}/page/preview`);
-    await preview.waitForSelector('#diagram svg', { timeout: 120_000 });
-    await preview.click('#toggle-source');
-    // Two clicks of the zoom-out button: at 100% the domain diagram is wider
-    // than the half-pane the source view leaves it.
-    await preview.click('#zoom-out');
-    await preview.click('#zoom-out');
-    await wait(500);
-    await shot(preview, 'preview-panel.png');
-    await preview.close();
+    if (wanted('preview-panel.png')) {
+      const preview = await context.newPage();
+      await preview.setViewportSize({ width: WIDTH, height: 640 });
+      await preview.goto(`${origin}/page/preview`);
+      await preview.waitForSelector('#diagram svg', { timeout: 120_000 });
+      await preview.click('#toggle-source');
+      // Two clicks of the zoom-out button: at 100% the diagram is wider than the
+      // half-pane the source view leaves it, and a clipped diagram in a figure
+      // about a panel reads as a broken panel.
+      await preview.click('#zoom-out');
+      await preview.click('#zoom-out');
+      await wait(500);
+      await shot(preview, 'preview-panel.png');
+      await preview.close();
+    }
 
     // --- The 3D view ----------------------------------------------------------
-    const three = await context.newPage();
-    await three.setViewportSize({ width: WIDTH, height: 760 });
-    await three.goto(`${origin}/page/three`);
-    await three.evaluate(
-      ([message, theme]) => {
-        window.postMessage(theme, '*');
-        window.postMessage(message, '*');
-      },
-      [production.sceneMessage(scene, 1), production.threeThemeMessage('dark')],
-    );
-    await wait(4_000);
-    await shot(three, '3d-view.png');
-    await three.close();
+    if (wanted('3d-view.png')) {
+      const three = await context.newPage();
+      await three.setViewportSize({ width: WIDTH, height: 760 });
+      await three.goto(`${origin}/page/three`);
+      await three.evaluate(
+        ([message, theme]) => {
+          window.postMessage(theme, '*');
+          window.postMessage(message, '*');
+        },
+        [production.sceneMessage(scene, 1), production.threeThemeMessage('dark')],
+      );
+      await wait(4_000);
+      await shot(three, '3d-view.png');
+      await three.close();
+    }
   } finally {
     await browser.close();
     await close();
