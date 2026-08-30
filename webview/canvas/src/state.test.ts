@@ -1,18 +1,26 @@
 import { describe, expect, it } from 'vitest';
 
 import {
+  callGraphMessage,
   modelMessage,
   requestExportMessage,
   themeMessage,
 } from '../../../src/canvasBridge/protocol';
-import { COMPLETENESS_FULL, createModel, makeEntityId } from '../../../src/ir';
-import type { UmlModel } from '../../../src/ir';
+import {
+  COMPLETENESS_FULL,
+  createCallGraph,
+  createModel,
+  makeEntityId,
+  makeParticipantId,
+} from '../../../src/ir';
+import type { CallGraph, UmlModel } from '../../../src/ir';
 import { gridLayout, planLayout } from './graph';
 import {
   INITIAL_STATE,
   initialState,
   isCollapsed,
   isEmpty,
+  isSequence,
   prunePositions,
   reduce,
   withCollapsedToggled,
@@ -104,10 +112,90 @@ describe('reduce — theme', () => {
 });
 
 describe('isEmpty', () => {
-  it('is true until the first model arrives', () => {
+  it('is true until the first diagram arrives', () => {
     expect(isEmpty(INITIAL_STATE)).toBe(true);
     expect(isEmpty(reduce(INITIAL_STATE, themeMessage('light')))).toBe(true);
     expect(isEmpty(reduce(INITIAL_STATE, modelMessage(modelWith([]), 1)))).toBe(false);
+    expect(isEmpty(reduce(INITIAL_STATE, callGraphMessage(callGraph(), 1)))).toBe(false);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Card 28: the second kind of picture
+// ---------------------------------------------------------------------------
+
+const SERVICE = makeParticipantId(URI, 'LendingService');
+const CATALOG = makeParticipantId(URI, 'Catalog');
+const CHECKOUT = `${SERVICE}.checkout@3:2`;
+const FIND = `${CATALOG}.find@9:2`;
+
+function callGraph(): CallGraph {
+  return createCallGraph({
+    root: CHECKOUT,
+    participants: [
+      { id: SERVICE, name: 'LendingService', kind: 'entity', isExternal: false },
+      { id: CATALOG, name: 'Catalog', kind: 'entity', isExternal: false },
+    ],
+    nodes: [
+      { id: CHECKOUT, participantId: SERVICE, symbolName: 'checkout', isExternal: false },
+      { id: FIND, participantId: CATALOG, symbolName: 'find', isExternal: false },
+    ],
+    calls: [{ from: CHECKOUT, to: FIND, depth: 1, order: 0 }],
+    meta: { generatedAt: '2026-08-30T00:00:00.000Z', maxDepth: 3 },
+  });
+}
+
+describe('reduce — callGraph', () => {
+  it('stores the graph and its finished layout', () => {
+    const next = reduce(INITIAL_STATE, callGraphMessage(callGraph(), 1));
+    expect(next.revision).toBe(1);
+    expect(next.kind).toBe('callgraph');
+    expect(isSequence(next)).toBe(true);
+    expect(next.sequence.lifelines).toHaveLength(2);
+    expect(next.sequence.messages).toHaveLength(1);
+  });
+
+  it('never enters a layout phase — the geometry is already final', () => {
+    // No elk on this path (decisions/14), so there is no window in which the
+    // picture on screen is provisional and nothing to say "laying out…" about.
+    expect(reduce(INITIAL_STATE, callGraphMessage(callGraph(), 1)).layout).toBe('idle');
+  });
+
+  it('ignores a graph that is not newer than the diagram on screen', () => {
+    const shown = reduce(INITIAL_STATE, callGraphMessage(callGraph(), 5));
+    expect(reduce(shown, callGraphMessage(callGraph(), 5))).toBe(shown);
+    expect(reduce(shown, callGraphMessage(callGraph(), 4))).toBe(shown);
+  });
+
+  it('replaces a class diagram rather than sitting alongside it — one panel, one diagram', () => {
+    const classDiagram = reduce(INITIAL_STATE, modelMessage(modelWith(['Book']), 1));
+    const sequence = reduce(classDiagram, callGraphMessage(callGraph(), 2));
+    expect(sequence.model).toBeUndefined();
+    expect(sequence.graph.nodes).toEqual([]);
+    expect(sequence.callGraph).toBeDefined();
+
+    const backToClass = reduce(sequence, modelMessage(modelWith(['Book']), 3));
+    expect(backToClass.callGraph).toBeUndefined();
+    expect(backToClass.sequence.lifelines).toEqual([]);
+    expect(isSequence(backToClass)).toBe(false);
+  });
+
+  it('shares the revision counter with models, so neither can overwrite the other late', () => {
+    const sequence = reduce(INITIAL_STATE, callGraphMessage(callGraph(), 7));
+    // A `model` message that lost the race must not win it now.
+    expect(reduce(sequence, modelMessage(modelWith(['Book']), 6))).toBe(sequence);
+  });
+
+  it('keeps no node positions — there is no user-owned layout to keep', () => {
+    const dragged = withPositions(reduce(INITIAL_STATE, modelMessage(modelWith(['Book']), 1)), {
+      [makeEntityId(URI, 'Book')]: { x: 40, y: 80 },
+    });
+    expect(reduce(dragged, callGraphMessage(callGraph(), 2)).positions).toEqual({});
+  });
+
+  it('leaves the theme alone', () => {
+    const light = reduce(INITIAL_STATE, themeMessage('light'));
+    expect(reduce(light, callGraphMessage(callGraph(), 1)).theme).toBe('light');
   });
 });
 

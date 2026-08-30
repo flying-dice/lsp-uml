@@ -109,6 +109,56 @@ export function memberRows(node: HTMLElement): readonly HTMLElement[] {
   return [...node.querySelectorAll<HTMLElement>('button.uml-member')];
 }
 
+// ---------------------------------------------------------------------------
+// The sequence view (card 28)
+// ---------------------------------------------------------------------------
+
+/**
+ * One lifeline column, once svelte-flow has drawn it.
+ *
+ * Addressed through `data-lifeline-id`, the same kind of hook the class view's
+ * `data-entity-id` is, so the sequence stories and the headless render check
+ * assert through one contract rather than two.
+ */
+export function findLifeline(root: HTMLElement, lifelineId: string): Promise<HTMLElement> {
+  return waitFor(() =>
+    must(
+      root.querySelector<HTMLElement>(`[data-lifeline-id="${cssEscape(lifelineId)}"]`),
+      `the lifeline for ${lifelineId}`,
+    ),
+  );
+}
+
+export function lifelines(root: HTMLElement): readonly HTMLElement[] {
+  return [...root.querySelectorAll<HTMLElement>('[data-lifeline-id]')];
+}
+
+/** The clickable body of one message, by its autonumber. */
+export function messageByNumber(root: HTMLElement, number: number): Promise<HTMLElement> {
+  return waitFor(() =>
+    must(
+      root.querySelector<HTMLElement>(`button.seq-message[data-message-number="${number}"]`),
+      `message ${number}`,
+    ),
+  );
+}
+
+/** Every message label on screen, in DOM order. */
+export function messageLabels(root: HTMLElement): readonly string[] {
+  return [...root.querySelectorAll<HTMLElement>('button.seq-message')].map((each) =>
+    (each.textContent ?? '').replace(/\s+/g, ' ').trim(),
+  );
+}
+
+/** The `＋ expand` affordance on a truncated message. */
+export function expandAffordances(root: HTMLElement): readonly HTMLButtonElement[] {
+  return [...root.querySelectorAll<HTMLButtonElement>('button.seq-expand')];
+}
+
+export function activationBars(root: HTMLElement): readonly HTMLElement[] {
+  return [...root.querySelectorAll<HTMLElement>('.seq-activation')];
+}
+
 /**
  * `CSS.escape` is available in every browser Storybook runs in, but not in the
  * jsdom-less type surface svelte-check reads, and entity ids contain `/`, `:`

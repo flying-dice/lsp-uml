@@ -40,8 +40,9 @@ describe('createBridge — outbound', () => {
     bridge.revealLocation(LOCATION);
     bridge.persist({ viewport: { x: 1, y: 2, zoom: 0.5 } });
     bridge.expandEntity('file:///work/src/library.ts#Book');
+    bridge.expandCall('file:///work/src/library.ts#Library.checkout@3:2', LOCATION);
 
-    expect(api.sent).toHaveLength(4);
+    expect(api.sent).toHaveLength(5);
     for (const message of api.sent) {
       // The host's own guard is the acceptance criterion, and it must survive
       // the structured clone postMessage performs.
@@ -52,6 +53,13 @@ describe('createBridge — outbound', () => {
     expect(api.sent[3]).toMatchObject({
       type: 'expandEntity',
       entityId: 'file:///work/src/library.ts#Book',
+    });
+    // Card 28: the identity the host merges on, plus the location it walks
+    // from — see the note on `CanvasExpandCallMessage`.
+    expect(api.sent[4]).toMatchObject({
+      type: 'expandCall',
+      callNodeId: 'file:///work/src/library.ts#Library.checkout@3:2',
+      location: LOCATION,
     });
   });
 });

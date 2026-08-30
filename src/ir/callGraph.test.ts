@@ -11,6 +11,8 @@ import {
   makeCallNodeId,
   makeExternalParticipantId,
   makeParticipantId,
+  mergeCallGraphs,
+  orderCallsFrom,
   participantOf,
   participantsInFirstUseOrder,
   qualifiedCallName,
@@ -155,6 +157,202 @@ describe('participantsInFirstUseOrder', () => {
     });
 
     expect(participantsInFirstUseOrder(graph).map((p) => p.name)).toEqual(['A', 'Orphan']);
+  });
+});
+
+describe('orderCallsFrom', () => {
+  it('renumbers a breadth-first walk into the order a sequence diagram is read in', () => {
+    // Collected: root→A, root→B, A→A1, B→B1. Read: root→A, A→A1, root→B, B→B1.
+    const ordered = orderCallsFrom('root', [
+      { from: 'root', to: 'A' },
+      { from: 'root', to: 'B' },
+      { from: 'A', to: 'A1' },
+      { from: 'B', to: 'B1' },
+    ]);
+    expect(ordered.map((c) => `${c.from}->${c.to}`)).toEqual([
+      'root->A',
+      'A->A1',
+      'root->B',
+      'B->B1',
+    ]);
+  });
+
+  it('does not descend through a marked call — the walk never went there', () => {
+    const ordered = orderCallsFrom('root', [
+      { from: 'root', to: 'A', marker: 'truncated' as const },
+      { from: 'A', to: 'A1' },
+    ]);
+    // `A→A1` is unreachable through a truncated edge, so it is appended rather
+    // than nested — and never silently dropped.
+    expect(ordered.map((c) => c.to)).toEqual(['A', 'A1']);
+  });
+
+  it('expands a callee reached twice only under its first message', () => {
+    const ordered = orderCallsFrom('root', [
+      { from: 'root', to: 'A' },
+      { from: 'A', to: 'H' },
+      { from: 'root', to: 'A' },
+      { from: 'H', to: 'deep' },
+    ]);
+    expect(ordered.map((c) => `${c.from}->${c.to}`)).toEqual([
+      'root->A',
+      'A->H',
+      'H->deep',
+      'root->A',
+    ]);
+  });
+
+  it('appends anything the root cannot reach instead of losing it', () => {
+    const ordered = orderCallsFrom('root', [{ from: 'orphan', to: 'x' }]);
+    expect(ordered).toHaveLength(1);
+  });
+});
+
+/**
+ * The expand-in-place merge (features/generate-sequence-diagram.feature,
+ * "Expanding depth from within the diagram"; decisions/14).
+ */
+describe('mergeCallGraphs', () => {
+  const service = makeParticipantId(URI, 'LendingService');
+  const catalog = makeParticipantId(CATALOG_URI, 'Catalog');
+  const store = makeParticipantId(CATALOG_URI, 'Store');
+
+  const checkout = `${service}.checkout`;
+  const find = `${catalog}.find`;
+  const save = `${service}.save`;
+  const get = `${store}.get`;
+
+  const site = (line: number): SourceLocation => at(line, 4);
+
+  /** `checkout → find (truncated)`, `checkout → save`. */
+  function base(): CallGraph {
+    return createCallGraph({
+      root: checkout,
+      participants: [participant(service, 'LendingService'), participant(catalog, 'Catalog')],
+      nodes: [
+        node(checkout, service, 'checkout'),
+        node(find, catalog, 'find'),
+        node(save, service, 'save'),
+      ],
+      calls: [
+        { ...call(checkout, find, 1, 0, 'truncated'), callSite: site(12) },
+        { ...call(checkout, save, 1, 1), callSite: site(13) },
+      ],
+      meta: { generatedAt: '2026-08-30T00:00:00.000Z', maxDepth: 1 },
+    });
+  }
+
+  /** A walk rooted at `find`: `find → get`. */
+  function addition(): CallGraph {
+    return createCallGraph({
+      root: find,
+      participants: [participant(catalog, 'Catalog'), participant(store, 'Store')],
+      nodes: [node(find, catalog, 'find'), node(get, store, 'get')],
+      calls: [{ ...call(find, get, 1, 0), callSite: site(40) }],
+      meta: { generatedAt: '2026-08-30T01:00:00.000Z', maxDepth: 1 },
+    });
+  }
+
+  it('inserts the expanded subtree under its own caller, not at the bottom', () => {
+    // The whole point: a sequence diagram reads top to bottom, so `find`'s
+    // message must sit between `find` and `save`, not after both.
+    const merged = mergeCallGraphs(base(), addition());
+    expect(merged.calls.map((c) => `${c.from}->${c.to}`)).toEqual([
+      `${checkout}->${find}`,
+      `${find}->${get}`,
+      `${checkout}->${save}`,
+    ]);
+    expect(merged.calls.map((c) => c.order)).toEqual([0, 1, 2]);
+  });
+
+  it('clears the truncation marker on the call it just followed', () => {
+    const merged = mergeCallGraphs(base(), addition());
+    expect(merged.calls[0]?.marker).toBeUndefined();
+    expect(merged.meta.truncated).toBe(false);
+  });
+
+  it('appends new participants rather than re-sorting the columns', () => {
+    // Lifeline columns are laid out in first-use order, so an expansion must
+    // only ever add columns to the right of the ones the user is looking at.
+    const merged = mergeCallGraphs(base(), addition());
+    expect(merged.participants.map((p) => p.id)).toEqual([service, catalog, store]);
+    expect(merged.nodes.map((n) => n.id)).toEqual([checkout, find, save, get]);
+    expect(merged.root).toBe(checkout);
+  });
+
+  it('rebases the addition’s depths onto where the expanded node sits', () => {
+    const merged = mergeCallGraphs(base(), addition());
+    // `find` is at depth 1 in the base, so its own calls land at depth 2.
+    expect(merged.calls.find((c) => c.to === get)?.depth).toBe(2);
+    expect(merged.meta.maxDepth).toBe(2);
+  });
+
+  it('is idempotent — merging the same expansion twice adds nothing', () => {
+    const once = mergeCallGraphs(base(), addition());
+    const twice = mergeCallGraphs(once, addition());
+    expect(twice.calls).toHaveLength(once.calls.length);
+    expect(twice.nodes).toHaveLength(once.nodes.length);
+    expect(twice.participants).toHaveLength(once.participants.length);
+  });
+
+  it('keeps duplicate messages that are genuinely two calls', () => {
+    // Two calls to `get` from two places in `find`'s body are two messages, and
+    // matching on `from|to` alone would collapse them — the exact mistake
+    // `mergeModels` makes and decision 08 rejects.
+    const twoSites = createCallGraph({
+      root: find,
+      participants: [participant(catalog, 'Catalog'), participant(store, 'Store')],
+      nodes: [node(find, catalog, 'find'), node(get, store, 'get')],
+      calls: [
+        { ...call(find, get, 1, 0), callSite: site(40) },
+        { ...call(find, get, 1, 1), callSite: site(44) },
+      ],
+      meta: { generatedAt: '2026-08-30T01:00:00.000Z', maxDepth: 1 },
+    });
+    const merged = mergeCallGraphs(base(), twoSites);
+    expect(merged.calls.filter((c) => c.to === get)).toHaveLength(2);
+  });
+
+  it('merges notes without duplicating them', () => {
+    const noted = createCallGraph({
+      ...addition(),
+      meta: { generatedAt: '2026-08-30T01:00:00.000Z', maxDepth: 1, notes: ['shared', 'fresh'] },
+      root: find,
+    });
+    const withNote = createCallGraph({
+      ...base(),
+      meta: { generatedAt: '2026-08-30T00:00:00.000Z', maxDepth: 1, notes: ['shared'] },
+      root: checkout,
+    });
+    expect(mergeCallGraphs(withNote, noted).meta.notes).toEqual(['shared', 'fresh']);
+  });
+
+  it('adds a subtree whose root the base has never heard of, rather than dropping it', () => {
+    const stray = createCallGraph({
+      root: 'orphan',
+      participants: [participant(store, 'Store')],
+      nodes: [node('orphan', store, 'orphan'), node(get, store, 'get')],
+      calls: [call('orphan', get, 1, 0)],
+      meta: { generatedAt: '2026-08-30T01:00:00.000Z', maxDepth: 1 },
+    });
+    const merged = mergeCallGraphs(base(), stray);
+    expect(merged.calls).toHaveLength(3);
+    // Unreachable from the root, so it is appended — visible, not silent.
+    expect(merged.calls[2]?.from).toBe('orphan');
+  });
+
+  it('handles an expansion that found nothing — a leaf really is a leaf', () => {
+    const leaf = createCallGraph({
+      root: find,
+      participants: [participant(catalog, 'Catalog')],
+      nodes: [node(find, catalog, 'find')],
+      calls: [],
+      meta: { generatedAt: '2026-08-30T01:00:00.000Z', maxDepth: 1 },
+    });
+    const merged = mergeCallGraphs(base(), leaf);
+    expect(merged.calls).toHaveLength(2);
+    // The marker still goes: we looked, and there was nothing there.
+    expect(merged.calls[0]?.marker).toBeUndefined();
   });
 });
 

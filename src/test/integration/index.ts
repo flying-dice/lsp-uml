@@ -39,6 +39,9 @@ export async function run(): Promise<void> {
     // session registry, and this one leaves `lsp-uml.defaultRenderer` set for
     // part of its run.
     await import('./canvasSession.test');
+    // Same reasoning: it sets `lsp-uml.defaultRenderer` and
+    // `lsp-uml.sequence.maxDepth` for part of its run, and clears both.
+    await import('./canvasSequence.test');
     // Last on purpose: it closes every editor and asserts on a host with no
     // active one, which would pull the rug from under the suites above.
     await import('./degradation.test');

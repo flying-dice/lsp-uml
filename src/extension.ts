@@ -5,6 +5,7 @@ import type {
   GeneratedDiagram,
   GeneratedSequenceDiagram,
   OpenedCanvas,
+  OpenedSequenceCanvas,
   PlantumlDiagram,
   ResolveSavePath,
 } from './app';
@@ -20,6 +21,7 @@ import {
 } from './app';
 import { createCanvasPanel } from './canvas';
 import { VscodeCallGraphSource, VscodeSymbolSource } from './harvest';
+import type { SourceLocation } from './ir';
 import { createPlantumlPreview } from './preview';
 
 /**
@@ -43,6 +45,13 @@ export interface LspUmlApi {
    */
   readonly lastCanvas: OpenedCanvas | undefined;
   /**
+   * The same seam for a *sequence* diagram on the canvas
+   * (boards/project-backlog/28, src/test/integration/canvasSequence.test.ts).
+   * The canvas is handed the `CallGraph`, so this exposes the graph the panel
+   * is drawing — expansions folded in.
+   */
+  readonly lastSequenceCanvas: OpenedSequenceCanvas | undefined;
+  /**
    * The live-update seam (src/test/integration/liveupdate.test.ts). Staleness,
    * pinning and the refresh count are host-side state with no UI the extension
    * host can read back — the panel title carries the indicator, but the
@@ -57,6 +66,16 @@ export interface LspUmlApi {
    * instead of through a webview that is not there.
    */
   expandCanvasEntity(entityId: string): Promise<void>;
+  /**
+   * The host end of the canvas's `expandCall` message
+   * (features/generate-sequence-diagram.feature, "Expanding depth from within
+   * the diagram"), exposed for the same reason `expandCanvasEntity` is: the
+   * real caller is the panel's `onExpandCall` handler below, and an
+   * extension-host test cannot click inside a webview. The webview half — that
+   * the affordance exists, that clicking it posts the message — is covered by
+   * the Storybook play functions.
+   */
+  expandCanvasCall(callNodeId: string, location: SourceLocation): Promise<void>;
   /**
    * The export seam (boards/project-backlog/11,
    * src/test/integration/export.test.ts). `showSaveDialog` is a modal an
@@ -95,8 +114,13 @@ export function activate(context: vscode.ExtensionContext): LspUmlApi {
   // not harvest (src/canvas/types.ts). Panel and use case are therefore
   // mutually referential, and this is the only place allowed to know both. The
   // closure runs long after `canvas` below is initialised.
+  //
+  // `onExpandCall` is the same arrangement for the sequence view (card 28):
+  // walking call hierarchy belongs to the sequence use case, which owns the
+  // `CallGraphSource` port.
   const canvasPanel = createCanvasPanel(context, {
     onExpandEntity: (entityId) => void canvas.expand(entityId),
+    onExpandCall: (callNodeId, location) => void sequenceDiagram.expandCall(callNodeId, location),
   }); // pushes itself onto subscriptions
   // Live update (boards/project-backlog/08): the registry holds the diagram
   // sessions, and `liveUpdate` is the only thing listening to the workspace on
@@ -106,7 +130,13 @@ export function activate(context: vscode.ExtensionContext): LspUmlApi {
   context.subscriptions.push(liveUpdate, sessions);
 
   const classDiagram = createClassDiagramCommand({ symbols, preview, log, sessions });
-  const sequenceDiagram = createSequenceDiagramCommand({ calls, preview, log, sessions });
+  const sequenceDiagram = createSequenceDiagramCommand({
+    calls,
+    preview,
+    canvas: canvasPanel,
+    log,
+    sessions,
+  });
   // Session-backed on the same terms as the preview (boards/project-backlog/23):
   // its own session id, so a canvas and a preview stay live side by side.
   const canvas = createCanvasCommand({ symbols, canvas: canvasPanel, log, sessions });
@@ -164,8 +194,14 @@ export function activate(context: vscode.ExtensionContext): LspUmlApi {
     // Editor-only: a sequence diagram is about the callable under the *cursor*,
     // and the explorer has no cursor. The resource, when present, only says
     // which visible editor was clicked.
+    //
+    // `lsp-uml.defaultRenderer` steers this one too since card 28: the canvas
+    // draws call graphs now (decisions/14-canvas-sequence-layout.md), so the
+    // "sequence is PlantUML-only" limit the setting used to carry is gone.
     vscode.commands.registerCommand('lsp-uml.generateSequenceDiagram', (resource?: vscode.Uri) =>
-      sequenceDiagram.run(resource),
+      defaultRenderer() === 'canvas'
+        ? sequenceDiagram.runOnCanvas(resource)
+        : sequenceDiagram.run(resource),
     ),
     // Same harvest as the class diagram, delivered to the interactive canvas
     // instead of the PlantUML preview (boards/project-backlog/09). Explicit by
@@ -201,7 +237,12 @@ export function activate(context: vscode.ExtensionContext): LspUmlApi {
     get lastCanvas() {
       return canvas.lastCanvas;
     },
+    get lastSequenceCanvas() {
+      return sequenceDiagram.lastSequenceCanvas;
+    },
     expandCanvasEntity: (entityId: string) => canvas.expand(entityId),
+    expandCanvasCall: (callNodeId: string, location: SourceLocation) =>
+      sequenceDiagram.expandCall(callNodeId, location),
     useResolveSavePath: (resolve: ResolveSavePath) => exports.useResolveSavePath(resolve),
     get activeSession() {
       return sessions.active?.snapshot();

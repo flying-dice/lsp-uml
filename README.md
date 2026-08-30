@@ -38,7 +38,7 @@ back empty — is `docs/13-user-guide.md`.
 | --- | --- | --- |
 | **Class diagram** | **LSP UML: Class Diagram** — palette, editor context menu, or the Explorer context menu on a **file or folder** | PlantUML preview, or the canvas if `lsp-uml.defaultRenderer` is `canvas` |
 | **Class diagram, interactively** | **LSP UML: Open in Canvas** — palette or editor context menu | Always the interactive canvas |
-| **Sequence diagram** | **LSP UML: Sequence Diagram**, with the cursor inside a function or method | Always the PlantUML preview |
+| **Sequence diagram** | **LSP UML: Sequence Diagram**, with the cursor inside a function or method | PlantUML preview, or the canvas if `lsp-uml.defaultRenderer` is `canvas` |
 
 A folder harvest runs under a cancellable progress notification and stops at 500
 files, recording the truncation in the diagram's note.
@@ -119,7 +119,7 @@ complete picture.
 | Setting | Type | Default | What it does |
 | --- | --- | --- | --- |
 | `lsp-uml.refreshOnSave` | boolean | `true` | Re-harvest and re-render an open diagram when a contributing file is saved. Off means the diagram is marked `(stale)` and waits for **Refresh Diagram**. Pinning overrides this for one diagram. |
-| `lsp-uml.defaultRenderer` | `plantuml` \| `canvas` | `plantuml` | Which render target **Class Diagram** opens. **Open in Canvas** ignores it; sequence diagrams are always PlantUML. |
+| `lsp-uml.defaultRenderer` | `plantuml` \| `canvas` | `plantuml` | Which render target **Class Diagram** and **Sequence Diagram** open. **Open in Canvas** ignores it. On the canvas a sequence diagram is interactive: click a message to jump to the call site, click `＋` on a call the walk stopped at to harvest deeper in place. |
 | `lsp-uml.export.pngScale` | number 1–8 | `2` | Resolution multiplier for a PNG export. Export SVG instead if you want resolution independence. |
 | `lsp-uml.sequence.maxDepth` | integer 1–10 | `3` | How many levels of outgoing calls a sequence diagram expands. Calls at the limit are still drawn, marked truncated — never silently dropped. |
 | `lsp-uml.sequence.includeExternal` | boolean | `false` | Show calls into code outside the workspace (`lib.es5.d.ts`, `node_modules`, the standard library) as `<<external>>` participants. Off by default, because `Array.push` buries the collaboration you asked about. |
@@ -156,7 +156,7 @@ Each of these is a measured behaviour, not a bug to report:
 | **Visibility, `static` and `abstract` are unknown** | No provider command reports modifiers. Members show as `unknown` visibility rather than a guess inferred from a name. |
 | **Inheritance is partial by scope** | There is one route to an edge — ask a supertype for its implementors — so an edge appears only when the *supertype* is inside the harvested scope. Diagram a subclass on its own and you get the class with no arrow, and the diagram says so. Every entity is therefore stamped `inheritance: partial`. |
 | **No association or dependency edges** | Harvest phase 3 (typed associations from semantic tokens and definitions) is unbuilt. Every entity honestly reports `associations: none`. |
-| **Sequence diagrams are PlantUML-only** | The canvas has no sequence renderer, and honouring `defaultRenderer` there would open an empty canvas. |
+| **A sequence diagram on the canvas cannot be exported** | `exportSvg.ts` serialises a class graph, and a sequence layout is not one. Render it as PlantUML to export it as SVG, PNG or `.puml`. |
 | **No component diagrams** | Roadmap — `boards/project-backlog/18-component-diagram-from-workspace-symbols.md`. |
 | **A sequence diagram is static call data** | Message order follows the order calls appear in the source; conditionals and loops are not shown, and the diagram carries a note saying so. Recursion is drawn as an annotated self-message, not expanded. |
 | **Java's first minute lies** | `redhat.java` defaults to a Hybrid launch mode where a syntax-only server answers document symbols while the real jdtls imports the project. A Java diagram generated too early shows every type and no inheritance (card 21). Wait for the import to finish, or set `java.server.launchMode` to `Standard`. |

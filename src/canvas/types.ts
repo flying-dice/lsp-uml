@@ -2,7 +2,7 @@
  * Shapes shared by the canvas host and its (vscode-free) HTML builder.
  */
 
-import type { UmlModel } from '../ir';
+import type { CallGraph, SourceLocation, UmlModel } from '../ir';
 
 export interface CanvasHtmlParams {
   /** Per-load CSP nonce; must differ every time the HTML is written. */
@@ -29,11 +29,13 @@ export interface CanvasHtmlParams {
 /**
  * The host-side reactions the panel cannot decide for itself.
  *
- * Only one so far, and it exists because of a boundary: the canvas asking to
- * "Expand Related Types" means *harvesting*, and a webview panel is a delivery
- * adapter that must not reach for the `SymbolSource` port (or, worse, a
- * provider command). So the panel forwards the request and the composition root
- * points it at the use case in `src/app/canvasCommand.ts`, which owns the port.
+ * Both exist because of a boundary: the canvas asking to "Expand Related Types"
+ * or to follow a truncated call means *harvesting*, and a webview panel is a
+ * delivery adapter that must not reach for the `SymbolSource` /
+ * `CallGraphSource` ports (or, worse, a provider command). So the panel
+ * forwards the request and the composition root points it at the use case that
+ * owns the port — `src/app/canvasCommand.ts` for entities,
+ * `src/app/sequenceDiagramCommand.ts` for calls.
  */
 export interface CanvasPanelHandlers {
   /**
@@ -42,6 +44,13 @@ export interface CanvasPanelHandlers {
    * revision, like any other model.
    */
   readonly onExpandEntity?: (entityId: string) => void;
+  /**
+   * The webview asked to follow a call the walk stopped at
+   * (features/generate-sequence-diagram.feature, decisions/14). Same shape:
+   * fire-and-forget, and the deeper graph returns through
+   * {@link CanvasPanel.updateCallGraph}.
+   */
+  readonly onExpandCall?: (callNodeId: string, location: SourceLocation) => void;
 }
 
 /** The unsubscribe handle returned by {@link CanvasPanel.onDidDispose}. */
@@ -60,6 +69,19 @@ export interface CanvasPanel {
    * open — unlike `show`, this never opens one.
    */
   update(model: UmlModel): void;
+  /**
+   * The sequence-diagram twin of {@link CanvasPanel.show}: open (or reuse) the
+   * panel and draw `graph` as a sequence diagram
+   * (decisions/14-canvas-sequence-layout.md).
+   *
+   * A second verb rather than a `show(payload)` union because the two IR
+   * structures are independent and the call sites are: the class-diagram use
+   * case has never heard of a `CallGraph` and must not have to name one to
+   * open a canvas.
+   */
+  showCallGraph(graph: CallGraph, title: string): void;
+  /** Push a new call graph into an already-open canvas. No-op when closed. */
+  updateCallGraph(graph: CallGraph): void;
   /**
    * Retitle an open panel without touching its content. No-op when closed.
    *

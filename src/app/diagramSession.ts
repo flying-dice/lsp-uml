@@ -62,10 +62,19 @@ import { parseEntityId } from '../ir';
 // The target seam
 // ---------------------------------------------------------------------------
 
-/** What a session hands a target when it has a new diagram. */
+/**
+ * What a session hands a target when it has a new diagram.
+ *
+ * Three kinds, one per (renderer, IR structure) pair: PlantUML text for the
+ * preview, a `UmlModel` for a class diagram on the canvas, and a `CallGraph`
+ * for a sequence diagram on the canvas
+ * (decisions/14-canvas-sequence-layout.md). A target ignores the kinds it does
+ * not understand, which is what lets one session drive either panel.
+ */
 export type DiagramPayload =
   | { readonly kind: 'plantuml'; readonly source: string }
-  | { readonly kind: 'model'; readonly model: UmlModel };
+  | { readonly kind: 'model'; readonly model: UmlModel }
+  | { readonly kind: 'callgraph'; readonly graph: CallGraph };
 
 /**
  * A render target a session can drive. Implemented by `./previewTarget.ts`;

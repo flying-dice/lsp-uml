@@ -20,6 +20,7 @@ import type {
   CanvasPersistedState,
 } from '../../../src/canvasBridge/protocol';
 import {
+  expandCallMessage,
   expandEntityMessage,
   exportFailedMessage,
   exportResultMessage,
@@ -58,6 +59,13 @@ export interface CanvasBridge {
    */
   expandEntity(entityId: string): void;
   /**
+   * Ask the host to follow a call the walk stopped at and merge what it finds
+   * into the sequence diagram — features/generate-sequence-diagram.feature's
+   * "Expanding depth from within the diagram". The deeper graph arrives as an
+   * ordinary `callGraph` message at a new revision.
+   */
+  expandCall(callNodeId: string, location: SourceLocation): void;
+  /**
    * Answer a `requestExport` with the picture
    * (boards/project-backlog/11). `data` is SVG markup or base64 PNG; the host
    * turns it into bytes and runs the save dialog.
@@ -95,6 +103,10 @@ export function createBridge(api: VsCodeApi): CanvasBridge {
 
     expandEntity(entityId: string): void {
       api.postMessage(expandEntityMessage(entityId));
+    },
+
+    expandCall(callNodeId: string, location: SourceLocation): void {
+      api.postMessage(expandCallMessage(callNodeId, location));
     },
 
     exportResult(requestId: string, format: CanvasExportFormat, data: string): void {

@@ -25,6 +25,19 @@
  * expansion means every node the user was already looking at does not move at
  * all, and only the newcomers arrive when elk answers.
  *
+ * ## Two kinds of picture (card 28)
+ *
+ * The canvas draws either a class diagram from a `UmlModel` or a sequence
+ * diagram from a `CallGraph` (decisions/14-canvas-sequence-layout.md).
+ * {@link CanvasState.kind} says which, and the two never coexist: a `callGraph`
+ * message replaces whatever was on screen and vice versa, because one panel
+ * shows one diagram. The revision counter is shared, so a late `model` can
+ * never overwrite a newer sequence diagram.
+ *
+ * The sequence side has no layout *phase* at all — `sequenceLayout.ts` is a
+ * pure function with no worker behind it, so the picture is finished the moment
+ * the message is reduced.
+ *
  * ## Collapse does not re-run layout
  *
  * Collapsing a node only ever makes it smaller, and the layout it sits in was
@@ -36,9 +49,11 @@
  */
 
 import type { CanvasInbound, CanvasThemeKind } from '../../../src/canvasBridge/protocol';
-import type { UmlModel } from '../../../src/ir';
+import type { CallGraph, UmlModel } from '../../../src/ir';
 import type { CanvasGraph, XY } from './graph';
 import { EMPTY_GRAPH, buildGraph, positionGraph } from './graph';
+import type { SequenceLayout } from './sequenceLayout';
+import { EMPTY_SEQUENCE_LAYOUT, buildSequenceLayout } from './sequenceLayout';
 
 /**
  * - `idle` — nothing to lay out yet.
@@ -48,11 +63,19 @@ import { EMPTY_GRAPH, buildGraph, positionGraph } from './graph';
  */
 export type LayoutPhase = 'idle' | 'laying-out' | 'ready' | 'fallback';
 
+/** Which of the two diagrams the canvas is showing — see the header. */
+export type CanvasKind = 'none' | 'model' | 'callgraph';
+
 export interface CanvasState {
-  /** The revision of the model on screen; -1 before anything has arrived. */
+  /** The revision of the diagram on screen; -1 before anything has arrived. */
   readonly revision: number;
+  readonly kind: CanvasKind;
   readonly model: UmlModel | undefined;
   readonly graph: CanvasGraph;
+  /** The call graph on screen, when {@link CanvasState.kind} is `callgraph`. */
+  readonly callGraph: CallGraph | undefined;
+  /** Its finished geometry. Pure, synchronous, and never laid out by elk. */
+  readonly sequence: SequenceLayout;
   readonly theme: CanvasThemeKind;
   /** Entity ids whose member compartment is hidden. Persisted across a hide. */
   readonly collapsed: readonly string[];
@@ -71,8 +94,11 @@ export interface CanvasState {
 export function initialState(collapsed: readonly string[] = []): CanvasState {
   return {
     revision: -1,
+    kind: 'none',
     model: undefined,
     graph: EMPTY_GRAPH,
+    callGraph: undefined,
+    sequence: EMPTY_SEQUENCE_LAYOUT,
     theme: 'dark',
     collapsed,
     positions: {},
@@ -106,11 +132,36 @@ export function reduce(state: CanvasState, message: CanvasInbound): CanvasState 
       return {
         ...state,
         revision: message.revision,
+        kind: 'model',
         model: message.model,
         // Draw on last known positions immediately; elk refines them next.
         graph: positionGraph(graph, positions),
         positions,
+        // One panel shows one diagram: arriving here means any sequence diagram
+        // that was on screen has been replaced, not hidden.
+        callGraph: undefined,
+        sequence: EMPTY_SEQUENCE_LAYOUT,
         layout: 'laying-out',
+        layoutNote: undefined,
+      };
+    }
+    case 'callGraph': {
+      if (message.revision <= state.revision) {
+        return state;
+      }
+      // No `laying-out` phase and no pinned positions: the geometry is a pure
+      // function of the graph (decisions/14), so the same graph always redraws
+      // identically and there is nothing for the user to have moved.
+      return {
+        ...state,
+        revision: message.revision,
+        kind: 'callgraph',
+        callGraph: message.graph,
+        sequence: buildSequenceLayout(message.graph),
+        model: undefined,
+        graph: EMPTY_GRAPH,
+        positions: {},
+        layout: 'idle',
         layoutNote: undefined,
       };
     }
@@ -195,7 +246,12 @@ export function isCollapsed(state: CanvasState, entityId: string): boolean {
   return state.collapsed.includes(entityId);
 }
 
-/** Has anything been delivered yet? Drives the "waiting for a model" empty state. */
+/** Has anything been delivered yet? Drives the "waiting for a diagram" empty state. */
 export function isEmpty(state: CanvasState): boolean {
-  return state.model === undefined;
+  return state.kind === 'none';
+}
+
+/** Is the canvas showing a sequence diagram? Routes `App.svelte`'s two views. */
+export function isSequence(state: CanvasState): boolean {
+  return state.kind === 'callgraph';
 }

@@ -15,6 +15,15 @@
   derivation of state, so it is started where that event is handled and guarded
   by a token so a slow layout for revision 7 cannot overwrite a fast one for
   revision 8.
+
+  ## Two views, one panel (card 28)
+
+  The host may hand this canvas a `UmlModel` (a class diagram) or a `CallGraph`
+  (a sequence diagram) — decisions/14-canvas-sequence-layout.md. `view.kind`
+  says which arrived last, and this component routes to `<SequenceView>` or to
+  the class flow below. Only the class path has an elk step; the sequence
+  layout is pure and already finished by the time the reducer returns, which is
+  why `runLayout` is never called for it.
 -->
 <script lang="ts">
   import { onDestroy, untrack } from 'svelte';
@@ -34,6 +43,7 @@
   import EntityNode from './components/EntityNode.svelte';
   import FitView from './components/FitView.svelte';
   import GhostNode from './components/GhostNode.svelte';
+  import SequenceView from './components/SequenceView.svelte';
   import TopBar from './components/TopBar.svelte';
   import UmlEdge from './components/UmlEdge.svelte';
   import UmlMarkers from './components/UmlMarkers.svelte';
@@ -45,6 +55,7 @@
   import {
     initialState,
     isEmpty,
+    isSequence,
     reduce,
     withCollapsedToggled,
     withLayout,
@@ -73,6 +84,17 @@
   let viewport = $state.raw<Viewport>(restored.viewport ?? { x: 0, y: 0, zoom: 1 });
   /** Bumped when a layout lands, so <FitView> knows to frame the new picture. */
   let fitToken = $state(0);
+  /**
+   * The sequence view's own fit token, bumped only when the diagram is about a
+   * *different* callable.
+   *
+   * Expanding a truncated call re-sends the whole graph, and re-framing it
+   * would throw the user's scroll position away at exactly the moment they were
+   * reading — features/generate-sequence-diagram.feature asks for "the rest of
+   * the diagram is preserved", and where you were looking is part of that.
+   */
+  let sequenceFitToken = $state(0);
+  let framedRoot: string | undefined;
 
   const nodeTypes: NodeTypes = {
     entity: EntityNode as NodeTypes[string],
@@ -96,6 +118,7 @@
       bridge.persist({ collapsedEntityIds: view.collapsed });
     },
     expandEntity: (entityId) => bridge.expandEntity(entityId),
+    expandCall: (callNodeId, location) => bridge.expandCall(callNodeId, location),
   });
 
   $effect(() => {
@@ -150,6 +173,16 @@
    * PNG rasterises that same SVG, so the two formats can never disagree.
    */
   async function handleExport(requestId: string, format: 'svg' | 'png', scale: number): Promise<void> {
+    if (isSequence(view)) {
+      // `exportSvg.ts` serialises a `CanvasGraph`, and a sequence layout is not
+      // one (decisions/14, "Consequences"). Saying so beats writing a blank
+      // file; the PlantUML path still exports sequence diagrams.
+      bridge.exportFailed(
+        requestId,
+        'exporting a sequence diagram from the canvas is not supported yet — use the PlantUML renderer for that',
+      );
+      return;
+    }
     if (view.model === undefined) {
       bridge.exportFailed(requestId, 'there is no diagram on the canvas yet');
       return;
@@ -197,6 +230,12 @@
     if (view.layout === 'laying-out') {
       void runLayout();
     }
+    if (isSequence(view) && view.sequence.rootNodeId !== framedRoot) {
+      // A different callable: frame it. An expansion of the same one leaves the
+      // viewport exactly where the user put it.
+      framedRoot = view.sequence.rootNodeId;
+      sequenceFitToken += 1;
+    }
   }
 
   $effect(() => {
@@ -206,6 +245,14 @@
   });
 </script>
 
+{#if isSequence(view)}
+  <SequenceView
+    layout={view.sequence}
+    colorMode={view.theme === 'light' || view.theme === 'high-contrast-light' ? 'light' : 'dark'}
+    fitToken={sequenceFitToken}
+    onmoveend={(next) => bridge.persist({ viewport: next })}
+  />
+{:else}
 <TopBar summary={view.graph.summary} layout={view.layout} layoutNote={view.layoutNote} />
 
 <main class="relative min-h-0 flex-1">
@@ -255,3 +302,4 @@
     {/if}
   {/if}
 </main>
+{/if}

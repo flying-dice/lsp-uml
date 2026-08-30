@@ -95,6 +95,7 @@ export {
 
 export type {
   GeneratedSequenceDiagram,
+  OpenedSequenceCanvas,
   SequenceDiagramCommand,
   SequenceDiagramDeps,
 } from './sequenceDiagramCommand';

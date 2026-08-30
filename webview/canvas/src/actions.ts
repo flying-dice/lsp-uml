@@ -7,10 +7,15 @@
  * builds. Context is the seam: `App.svelte` publishes one object, every node
  * component reads it, and `graph.ts` stays a pure mapper.
  *
- * The four verbs are exactly the interactions
- * features/canvas-interaction.feature asks for, and each maps to one outbound
- * bridge message or one pure state transition — nothing here talks to the host
- * directly.
+ * The verbs are exactly the interactions
+ * features/canvas-interaction.feature and
+ * features/generate-sequence-diagram.feature ask for, and each maps to one
+ * outbound bridge message or one pure state transition — nothing here talks to
+ * the host directly.
+ *
+ * Both views publish the same object: `reveal` is what a class member row, a
+ * ghost stub, a lifeline header and a message arrow all do, so it stays one
+ * verb rather than growing a `revealCall` twin.
  */
 
 import { getContext, setContext } from 'svelte';
@@ -26,6 +31,12 @@ export interface CanvasActions {
   toggleCollapsed(entityId: string): void;
   /** "Expand Related Types" — posts `expandEntity` to the host. */
   expandEntity(entityId: string): void;
+  /**
+   * "Follow this truncated call" — posts `expandCall` to the host
+   * (sequence view only, card 28). `location` is the callee's declaration:
+   * where the host aims the deeper walk.
+   */
+  expandCall(callNodeId: string, location: SourceLocation): void;
 }
 
 const CANVAS_ACTIONS = Symbol('lsp-uml.canvas.actions');
@@ -83,4 +94,19 @@ export const KIND_STEREOTYPES: Record<string, string> = {
   struct: '«struct»',
   trait: '«trait»',
   unknown: '«type»',
+};
+
+/**
+ * The stereotype above a lifeline's name (card 28).
+ *
+ * `entity` gets none, for the same reason `class` does: a plain participant box
+ * is a type. `module` and `external` are the two that need saying, and both are
+ * claims the harvest makes explicitly (decisions/08) rather than guesses — a
+ * `module` lifeline is a free function's file, an `external` one is outside the
+ * workspace.
+ */
+export const PARTICIPANT_STEREOTYPES: Record<string, string> = {
+  entity: '',
+  module: '«module»',
+  external: '«external»',
 };

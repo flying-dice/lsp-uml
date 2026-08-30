@@ -37,16 +37,47 @@
  *   nothing", which is a different claim.
  * - **ok** — a diagram, even when it has no messages (a leaf function really
  *   does call nothing, and showing that is useful).
+ *
+ * ## Two render targets, one harvest (card 28)
+ *
+ * `lsp-uml.defaultRenderer` now covers sequence diagrams
+ * (decisions/14-canvas-sequence-layout.md), so this use case has two delivery
+ * paths: {@link SequenceDiagramCommand.run} emits PlantUML into the preview and
+ * {@link SequenceDiagramCommand.runOnCanvas} hands the `CallGraph` itself to
+ * the interactive canvas.
+ *
+ * They are two methods on one command rather than two commands, which is the
+ * opposite of the choice `classDiagramCommand`/`canvasCommand` made — and the
+ * difference is real. Those two harvest *differently* (a file scope versus a
+ * file-or-folder scope, plus an entity-expansion path the preview has no
+ * analogue for). Here the harvest is byte-for-byte the same walk from the same
+ * cursor; only the last step differs. {@link resolveAndHarvest} is that shared
+ * step, and everything it can fail at — no editor, no callable, no call
+ * hierarchy, a thrown port — is answered once, in one voice, for both targets.
+ *
+ * ## Expanding a truncated call (features/generate-sequence-diagram.feature)
+ *
+ * {@link SequenceDiagramCommand.expandCall} is the host end of the canvas's
+ * `expandCall` message. It is here, not in `src/canvas/`, for the boundary
+ * reason `canvasCommand`'s `expand` records: the `CallGraphSource` port is this
+ * use case's dependency and a webview panel must not harvest. The panel
+ * forwards the id and the location, this re-walks from that callable, and
+ * `mergeCallGraphs` (src/ir/callGraph.ts) folds the answer into the graph on
+ * screen without disturbing the lifelines already there.
  */
 
 import * as vscode from 'vscode';
 
+import type { CanvasPanel } from '../canvas';
 import type { CallGraphOptions, CallGraphSource, ResolvedCallable } from '../harvest';
-import type { CallGraph, Position } from '../ir';
+import type { CallGraph, Position, SourceLocation } from '../ir';
+import { mergeCallGraphs } from '../ir';
 import type { PlantumlPreview } from '../preview';
 import { emitSequenceDiagram } from '../render';
+import { createCanvasTarget } from './canvasTarget';
 import type { DiagramSessionRegistry, RefreshOutcome, RefreshRequest } from './diagramSession';
 import {
+  CANVAS_SESSION_ID,
   PREVIEW_SESSION_ID,
   contributingUrisOfGraph,
   createDiagramSession,
@@ -57,6 +88,12 @@ import { createPreviewTarget } from './previewTarget';
 export interface SequenceDiagramDeps {
   readonly calls: CallGraphSource;
   readonly preview: PlantumlPreview;
+  /**
+   * The second render target (card 28). Injected rather than constructed here
+   * for the same reason the preview is: this file owns a use case, and the
+   * composition root owns the adapters.
+   */
+  readonly canvas: CanvasPanel;
   /** The `LSP UML` output channel; owned and disposed by the composition root. */
   readonly log: vscode.OutputChannel;
   /**
@@ -86,6 +123,22 @@ export interface GeneratedSequenceDiagram {
   readonly sourceUri: string | undefined;
 }
 
+/** What the last successful canvas run handed to the panel (card 28). */
+export interface OpenedSequenceCanvas {
+  /** `LendingService.checkout` — the diagram and panel title. */
+  readonly title: string;
+  /** The graph the canvas is drawing, expansions folded in. */
+  readonly graph: CallGraph;
+  /** The document the walk started in, as a URI string. */
+  readonly sourceUri: string | undefined;
+}
+
+/** One "expand this truncated call" the user has performed, so a refresh can replay it. */
+interface Expansion {
+  readonly callNodeId: string;
+  readonly location: SourceLocation;
+}
+
 export interface SequenceDiagramCommand {
   /**
    * The `lsp-uml.generateSequenceDiagram` handler.
@@ -98,12 +151,37 @@ export interface SequenceDiagramCommand {
    */
   run(resource?: vscode.Uri): Promise<void>;
   /**
+   * The same gesture, delivered to the interactive canvas — what
+   * `lsp-uml.generateSequenceDiagram` runs when `lsp-uml.defaultRenderer` is
+   * `canvas` (features/render-targets.feature, card 28).
+   *
+   * Never rejects, for the same reasons {@link SequenceDiagramCommand.run}
+   * does not.
+   */
+  runOnCanvas(resource?: vscode.Uri): Promise<void>;
+  /**
+   * Follow a call the walk stopped at and merge what it finds into the sequence
+   * diagram on the canvas — the handler for the webview's `expandCall`
+   * (features/generate-sequence-diagram.feature, "Expanding depth from within
+   * the diagram").
+   *
+   * A no-op when no sequence diagram is on the canvas. Never rejects: a weak
+   * language server is a sparser answer, not a failure.
+   */
+  expandCall(callNodeId: string, location: SourceLocation): Promise<void>;
+  /**
    * The most recent diagram handed to the preview. Exposed through the
    * extension's activation API so the end-to-end suite can assert on the real
    * PlantUML rather than re-deriving it
    * (src/test/integration/sequenceCommand.test.ts).
    */
   readonly lastSequenceDiagram: GeneratedSequenceDiagram | undefined;
+  /**
+   * The same seam for the canvas path (src/test/integration/canvasSequence.test.ts).
+   * The canvas is handed the `CallGraph` itself rather than rendered text, so
+   * this exposes the graph the panel is showing.
+   */
+  readonly lastSequenceCanvas: OpenedSequenceCanvas | undefined;
 }
 
 /** Settings namespace, read fresh on every run so a change needs no reload. */
@@ -122,14 +200,40 @@ export function createSequenceDiagramCommand(
   deps: SequenceDiagramDeps,
 ): SequenceDiagramCommand {
   let lastSequenceDiagram: GeneratedSequenceDiagram | undefined;
+  let lastSequenceCanvas: OpenedSequenceCanvas | undefined;
+  /**
+   * Truncated calls the user has followed from inside the diagram, in the order
+   * they followed them, so a refresh rebuilds the picture they were looking at.
+   *
+   * The exact analogue of the class canvas's `expandedUris`
+   * (src/app/canvasCommand.ts): without it the first save after an expansion
+   * would quietly collapse the diagram back to its original depth. Reset on
+   * every fresh `runOnCanvas`, because that *is* a new diagram.
+   */
+  let expansions: Expansion[] = [];
 
-  async function run(resource?: vscode.Uri): Promise<void> {
+  /** What a successful walk produced, plus where it was aimed. */
+  interface Harvested {
+    readonly callable: ResolvedCallable;
+    readonly graph: CallGraph;
+    readonly uri: string;
+    readonly position: Position;
+  }
+
+  /**
+   * Resolve the cursor, walk from it, and answer every failure mode in the one
+   * voice both render targets should speak with.
+   *
+   * `undefined` means "the user has already been told what happened" — the
+   * caller has nothing left to do.
+   */
+  async function resolveAndHarvest(resource: vscode.Uri | undefined): Promise<Harvested | undefined> {
     const editor = resolveEditor(resource);
     if (editor === undefined) {
       void vscode.window.showWarningMessage(
         'LSP UML: open a file and put the cursor inside a function or method to generate a sequence diagram.',
       );
-      return;
+      return undefined;
     }
 
     const uri = editor.document.uri.toString();
@@ -153,7 +257,7 @@ export function createSequenceDiagramCommand(
             deps.log.show(true);
           }
         });
-      return;
+      return undefined;
     }
 
     if (outcome.status === 'no-callable') {
@@ -163,7 +267,7 @@ export function createSequenceDiagramCommand(
       void vscode.window.showInformationMessage(
         'LSP UML: a sequence diagram needs a function or method — put the cursor inside one and try again.',
       );
-      return;
+      return undefined;
     }
 
     if (outcome.status === 'unsupported') {
@@ -182,18 +286,20 @@ export function createSequenceDiagramCommand(
             deps.log.show(true);
           }
         });
-      return;
+      return undefined;
     }
 
     const { callable, graph } = outcome;
-    const title = callable.qualifiedName;
     logRun(deps.log, callable, graph);
+    return { callable, graph, uri, position };
+  }
 
-    const source = emitSequenceDiagram(graph, { title });
-    deps.preview.show(source, sequenceTitle(title));
-    lastSequenceDiagram = { title, source, graph, sourceUri: uri };
-    startSession(title, uri, position, graph);
-
+  /**
+   * The one-line summary a fresh diagram earns in the status bar. Shared, so
+   * the two targets cannot drift into telling the user different things about
+   * the same walk.
+   */
+  function reportCaveats(title: string, graph: CallGraph): void {
     if (graph.calls.length === 0) {
       // A real answer, and a useful one — but it deserves a word, because an
       // empty diagram and a broken one look alike at a glance.
@@ -211,6 +317,89 @@ export function createSequenceDiagramCommand(
         8_000,
       );
     }
+  }
+
+  async function run(resource?: vscode.Uri): Promise<void> {
+    const harvested = await resolveAndHarvest(resource);
+    if (harvested === undefined) {
+      return;
+    }
+
+    const { callable, graph, uri, position } = harvested;
+    const title = callable.qualifiedName;
+
+    const source = emitSequenceDiagram(graph, { title });
+    deps.preview.show(source, sequenceTitle(title));
+    lastSequenceDiagram = { title, source, graph, sourceUri: uri };
+    startSession(title, uri, position, graph);
+    reportCaveats(title, graph);
+  }
+
+  /**
+   * The canvas path (card 28). Same walk, handed to the other panel — and the
+   * only place `expansions` is reset, because a new root is a new diagram.
+   */
+  async function runOnCanvas(resource?: vscode.Uri): Promise<void> {
+    const harvested = await resolveAndHarvest(resource);
+    if (harvested === undefined) {
+      return;
+    }
+
+    const { callable, graph, uri, position } = harvested;
+    const title = callable.qualifiedName;
+
+    expansions = [];
+    deps.canvas.showCallGraph(graph, sequenceTitle(title));
+    lastSequenceCanvas = { title, graph, sourceUri: uri };
+    startCanvasSession(title, uri, position, graph);
+    reportCaveats(title, graph);
+  }
+
+  /**
+   * Walk from one truncated callee and merge the answer in.
+   *
+   * The depth is the user's current `lsp-uml.sequence.maxDepth`, measured
+   * *from the callable being expanded* — so "expand" means the same amount of
+   * new detail wherever it is clicked, and clicking again goes deeper still.
+   */
+  async function expandCall(callNodeId: string, location: SourceLocation): Promise<void> {
+    const opened = lastSequenceCanvas;
+    if (opened === undefined) {
+      return;
+    }
+
+    let outcome: Awaited<ReturnType<CallGraphSource['harvestCallGraph']>>;
+    try {
+      outcome = await deps.calls.harvestCallGraph(location.uri, location.range.start, readOptions());
+    } catch (error) {
+      deps.log.appendLine(`[error] sequence expand ${callNodeId}: ${describeError(error)}`);
+      return;
+    }
+
+    if (outcome.status !== 'ok') {
+      // Not a failure worth a dialog: the callable moved, or this server has no
+      // call hierarchy for it. The diagram on screen is still true.
+      deps.log.appendLine(
+        `[sequence] expand ${callNodeId}: nothing to add (${outcome.status})`,
+      );
+      vscode.window.setStatusBarMessage(
+        '$(info) LSP UML: nothing further to expand for that call',
+        5_000,
+      );
+      return;
+    }
+
+    const merged = mergeCallGraphs(opened.graph, outcome.graph);
+    deps.log.appendLine(
+      `[${merged.meta.generatedAt}] sequence expand ${outcome.callable.qualifiedName}: ` +
+        `+${merged.calls.length - opened.graph.calls.length} messages, ` +
+        `+${merged.participants.length - opened.graph.participants.length} participants`,
+    );
+
+    // Remembered so the next refresh replays it: see `expansions`.
+    expansions = [...expansions, { callNodeId, location }];
+    lastSequenceCanvas = { ...opened, graph: merged };
+    deps.canvas.updateCallGraph(merged);
   }
 
   function startSession(
@@ -235,6 +424,102 @@ export function createSequenceDiagramCommand(
         },
       }),
     );
+  }
+
+  /**
+   * The canvas's own session (card 28), keyed by {@link CANVAS_SESSION_ID} so a
+   * sequence canvas and a PlantUML preview can be live at the same time —
+   * exactly as a class canvas and a preview already can
+   * (src/app/canvasCommand.ts). Adopting it disposes whichever *canvas* session
+   * was there before, which is right: one panel, one session.
+   */
+  function startCanvasSession(
+    title: string,
+    uri: string,
+    position: Position,
+    graph: CallGraph,
+  ): void {
+    deps.sessions.adopt(
+      createDiagramSession({
+        id: CANVAS_SESSION_ID,
+        kind: 'sequence',
+        title: sequenceTitle(title),
+        target: createCanvasTarget(deps.canvas),
+        contributingUris: contributingUrisOfGraph(graph),
+        refreshOnSave: refreshOnSaveEnabled,
+        regenerate: (request) => regenerateCanvasFor(uri, position, request),
+        log: (line) => {
+          deps.log.appendLine(line);
+        },
+      }),
+    );
+  }
+
+  /**
+   * A canvas refresh is the same walk as the original run, plus every
+   * expansion the user has performed since, replayed in order — the mirror of
+   * the class canvas's `expandedUris` loop (src/app/canvasCommand.ts).
+   *
+   * An expansion whose callable has since moved simply contributes nothing:
+   * `CallNodeId` carries a position, so an edit above it changes its identity
+   * and the merge adds a subtree the diagram then shows as a separate branch.
+   * That is a visible degradation rather than a silent wrong answer, and the
+   * next re-run from the cursor puts it right.
+   */
+  async function regenerateCanvasFor(
+    uri: string,
+    position: Position,
+    request: RefreshRequest,
+  ): Promise<RefreshOutcome> {
+    const options = { ...readOptions(), cancellation: request.cancellation };
+
+    let outcome: Awaited<ReturnType<CallGraphSource['harvestCallGraph']>>;
+    try {
+      outcome = await deps.calls.harvestCallGraph(uri, position, options);
+    } catch (error) {
+      deps.log.appendLine(`[error] refresh sequence canvas: ${describeError(error)}`);
+      return { status: 'failed', detail: 'could not re-walk the call graph' };
+    }
+
+    if (request.cancellation.isCancellationRequested) {
+      return { status: 'cancelled' };
+    }
+    if (outcome.status === 'no-callable') {
+      return { status: 'empty', detail: 'no callable at the position this diagram came from' };
+    }
+    if (outcome.status === 'unsupported') {
+      return { status: 'failed', detail: 'the language server stopped answering call hierarchy' };
+    }
+
+    const { callable } = outcome;
+    let graph = outcome.graph;
+    for (const expansion of expansions) {
+      if (request.cancellation.isCancellationRequested) {
+        return { status: 'cancelled' };
+      }
+      try {
+        const deeper = await deps.calls.harvestCallGraph(
+          expansion.location.uri,
+          expansion.location.range.start,
+          options,
+        );
+        if (deeper.status === 'ok') {
+          graph = mergeCallGraphs(graph, deeper.graph);
+        }
+      } catch (error) {
+        deps.log.appendLine(
+          `[warn] refresh sequence canvas: could not replay expansion ${expansion.callNodeId}: ${describeError(error)}`,
+        );
+      }
+    }
+
+    logRun(deps.log, callable, graph);
+    lastSequenceCanvas = { title: callable.qualifiedName, graph, sourceUri: uri };
+    return {
+      status: 'ok',
+      payload: { kind: 'callgraph', graph },
+      contributingUris: contributingUrisOfGraph(graph),
+    };
   }
 
   /**
@@ -285,8 +570,13 @@ export function createSequenceDiagramCommand(
 
   return {
     run,
+    runOnCanvas,
+    expandCall,
     get lastSequenceDiagram() {
       return lastSequenceDiagram;
+    },
+    get lastSequenceCanvas() {
+      return lastSequenceCanvas;
     },
   };
 }

@@ -6,6 +6,8 @@
  */
 
 export type {
+  CanvasCallGraphMessage,
+  CanvasExpandCallMessage,
   CanvasExpandEntityMessage,
   CanvasExportFailedMessage,
   CanvasExportFormat,
@@ -25,6 +27,8 @@ export type {
 
 export {
   CANVAS_PROTOCOL_VERSION,
+  callGraphMessage,
+  expandCallMessage,
   expandEntityMessage,
   exportFailedMessage,
   exportResultMessage,

@@ -9,7 +9,14 @@
  * const canvas = createCanvasPanel(context); // registers itself for disposal
  * canvas.show(model, 'Canvas — library.ts');
  * canvas.update(nextModel);                  // no-op if nothing is open
+ *
+ * canvas.showCallGraph(graph, 'Sequence — LendingService.checkout');
+ * canvas.updateCallGraph(deeperGraph);
  * ```
+ *
+ * One panel, two IR structures (decisions/14-canvas-sequence-layout.md): the
+ * webview routes on the message it is handed, and everything about the panel's
+ * lifecycle is the same either way.
  *
  * It is the sibling of `src/preview/plantumlPreview.ts` and deliberately mirrors
  * it: same factory shape, same `show`/`update`/`dispose` verbs, same
@@ -46,12 +53,13 @@ import * as vscode from 'vscode';
 
 import type { CanvasExportFormat, CanvasThemeKind } from '../canvasBridge';
 import {
+  callGraphMessage,
   isCanvasOutbound,
   modelMessage,
   requestExportMessage,
   themeMessage,
 } from '../canvasBridge';
-import type { SourceLocation, UmlModel } from '../ir';
+import type { CallGraph, SourceLocation, UmlModel } from '../ir';
 import { createPendingRequests } from '../webviewRpc';
 import { renderCanvasHtml } from './html';
 import type { CanvasPanel, CanvasPanelHandlers, CanvasSubscription } from './types';
@@ -62,6 +70,16 @@ const VIEW_TYPE = 'lsp-uml.canvas';
 const MEDIA_ROOT = ['out', 'media', 'canvas'];
 const SCRIPT_ASSET = [...MEDIA_ROOT, 'canvas.js'];
 const STYLE_ASSET = [...MEDIA_ROOT, 'canvas.css'];
+
+/**
+ * What the panel is currently showing. One panel, two IR structures
+ * (decisions/14-canvas-sequence-layout.md): the delivery path is identical —
+ * same revision counter, same "skip a hidden webview, it will ask again on
+ * `ready`" rule — so the only thing that varies is which message is posted.
+ */
+type CanvasPayload =
+  | { readonly kind: 'model'; readonly model: UmlModel }
+  | { readonly kind: 'callgraph'; readonly graph: CallGraph };
 
 export function createCanvasPanel(
   context: vscode.ExtensionContext,
@@ -75,7 +93,7 @@ export function createCanvasPanel(
 class CanvasWebviewPanel implements CanvasPanel, vscode.Disposable {
   private panel: vscode.WebviewPanel | undefined;
   private readonly disposables: vscode.Disposable[] = [];
-  private model: UmlModel | undefined;
+  private payload: CanvasPayload | undefined;
   /**
    * Monotonic, never reset. The webview drops any `model` message whose
    * revision is not newer than the one it is showing, which is what makes
@@ -120,7 +138,7 @@ class CanvasWebviewPanel implements CanvasPanel, vscode.Disposable {
     const panel = this.panel;
     // A hidden webview has been torn down: there is no laid-out graph in it to
     // serialise, and nothing listening to answer.
-    if (panel === undefined || !panel.visible || this.model === undefined) {
+    if (panel === undefined || !panel.visible || this.payload === undefined) {
       return undefined;
     }
     const { requestId, answer } = this.exports.open();
@@ -135,7 +153,23 @@ class CanvasWebviewPanel implements CanvasPanel, vscode.Disposable {
   }
 
   show(model: UmlModel, title: string): void {
-    this.setModel(model);
+    this.showPayload({ kind: 'model', model }, title);
+  }
+
+  update(model: UmlModel): void {
+    this.updatePayload({ kind: 'model', model });
+  }
+
+  showCallGraph(graph: CallGraph, title: string): void {
+    this.showPayload({ kind: 'callgraph', graph }, title);
+  }
+
+  updateCallGraph(graph: CallGraph): void {
+    this.updatePayload({ kind: 'callgraph', graph });
+  }
+
+  private showPayload(payload: CanvasPayload, title: string): void {
+    this.setPayload(payload);
 
     if (this.panel === undefined) {
       this.panel = this.createPanel(title);
@@ -147,15 +181,15 @@ class CanvasWebviewPanel implements CanvasPanel, vscode.Disposable {
 
     this.panel.title = title;
     this.panel.reveal(vscode.ViewColumn.Beside, true);
-    this.deliverModel();
+    this.deliverPayload();
   }
 
-  update(model: UmlModel): void {
+  private updatePayload(payload: CanvasPayload): void {
     if (this.panel === undefined) {
       return;
     }
-    this.setModel(model);
-    this.deliverModel();
+    this.setPayload(payload);
+    this.deliverPayload();
   }
 
   dispose(): void {
@@ -171,21 +205,32 @@ class CanvasWebviewPanel implements CanvasPanel, vscode.Disposable {
     this.closeListeners.clear();
   }
 
-  private setModel(model: UmlModel): void {
-    this.model = model;
+  private setPayload(payload: CanvasPayload): void {
+    this.payload = payload;
     this.revision += 1;
   }
 
   /**
-   * Push the current model over the bridge. A hidden webview has been torn
-   * down, so it is skipped — it will ask again with `ready` when it returns.
+   * Push whatever the canvas is showing over the bridge. A hidden webview has
+   * been torn down, so it is skipped — it will ask again with `ready` when it
+   * returns.
+   *
+   * The revision counter is shared by both payload kinds on purpose: it is
+   * "how many times has this panel been given something to draw", and the
+   * webview drops anything not strictly newer. Two counters could let a stale
+   * class model overwrite a fresh sequence diagram.
    */
-  private deliverModel(): void {
+  private deliverPayload(): void {
     const panel = this.panel;
-    if (panel === undefined || !panel.visible || this.model === undefined) {
+    const payload = this.payload;
+    if (panel === undefined || !panel.visible || payload === undefined) {
       return;
     }
-    void panel.webview.postMessage(modelMessage(this.model, this.revision));
+    void panel.webview.postMessage(
+      payload.kind === 'model'
+        ? modelMessage(payload.model, this.revision)
+        : callGraphMessage(payload.graph, this.revision),
+    );
   }
 
   private deliverTheme(): void {
@@ -245,7 +290,7 @@ class CanvasWebviewPanel implements CanvasPanel, vscode.Disposable {
       case 'ready':
         // The single delivery path — see the lifecycle note in the header.
         this.deliverTheme();
-        this.deliverModel();
+        this.deliverPayload();
         return;
       case 'revealLocation':
         void revealLocation(message.location);
@@ -260,6 +305,12 @@ class CanvasWebviewPanel implements CanvasPanel, vscode.Disposable {
         // case's job and the port is the use case's dependency (src/canvas/types.ts).
         // The answer arrives back here as an ordinary `update`.
         this.handlers.onExpandEntity?.(message.entityId);
+        return;
+      case 'expandCall':
+        // Same boundary as `expandEntity`: walking call hierarchy is the
+        // sequence use case's job and the `CallGraphSource` port is its
+        // dependency. The deeper graph comes back as `updateCallGraph`.
+        this.handlers.onExpandCall?.(message.callNodeId, message.location);
         return;
       case 'exportResult':
         // An unknown id is a late answer to a request that already timed out;

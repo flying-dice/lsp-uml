@@ -245,10 +245,17 @@ describe('canvassession: the canvas as a live render target', function () {
     await waitFor(() => webviewTabs(PREVIEW_VIEW_TYPE).length === 1, 'the preview tab');
   });
 
-  it('canvassession: sequence diagrams stay PlantUML whatever the setting says', async () => {
-    // The canvas draws entity boxes and relationship edges from a UmlModel; a
-    // CallGraph is neither (decisions/08-sequence-call-model.md). Honouring the
-    // setting here would open an empty canvas, so it is deliberately ignored.
+  it('canvassession: the setting steers sequence diagrams too, since card 28', async () => {
+    // It used to not: the canvas drew entity boxes from a `UmlModel` and a
+    // `CallGraph` is not one (decisions/08-sequence-call-model.md), so
+    // honouring the setting here would have opened an empty canvas. The canvas
+    // now has a sequence view of its own
+    // (decisions/14-canvas-sequence-layout.md), and this asserts the limit is
+    // gone rather than that it is still there.
+    //
+    // What the sequence canvas *does* once it is open — the graph it is given,
+    // its session, and expanding a truncated call — is
+    // src/test/integration/canvasSequence.test.ts's job.
     await vscode.window.tabGroups.close([
       ...webviewTabs(CANVAS_VIEW_TYPE),
       ...webviewTabs(PREVIEW_VIEW_TYPE),
@@ -267,13 +274,13 @@ describe('canvassession: the canvas as a live render target', function () {
 
     await vscode.commands.executeCommand(SEQUENCE_DIAGRAM);
     await waitFor(
-      () => api.lastSequenceDiagram !== undefined || webviewTabs(PREVIEW_VIEW_TYPE).length === 1,
-      'the sequence diagram to be produced',
+      () => api.lastSequenceCanvas !== undefined || webviewTabs(CANVAS_VIEW_TYPE).length === 1,
+      'the sequence diagram to be produced on the canvas',
     );
     assert.equal(
-      webviewTabs(CANVAS_VIEW_TYPE).length,
+      webviewTabs(PREVIEW_VIEW_TYPE).length,
       0,
-      'a sequence diagram must never open the canvas',
+      'with defaultRenderer=canvas a sequence diagram must not open the PlantUML preview',
     );
 
     await setDefaultRenderer(undefined);

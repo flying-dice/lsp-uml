@@ -22,7 +22,14 @@ Feature: Generate a sequence diagram from call hierarchy
     Then calls are expanded transitively up to depth 2
     And calls beyond depth 2 are shown as collapsed messages marked as truncated
 
-  @proposed
+  # Implemented on the interactive canvas (boards/project-backlog/28,
+  # decisions/14-canvas-sequence-layout.md): a truncated message carries a
+  # clickable affordance, the webview posts `expandCall`, the host re-walks from
+  # that callable and folds the answer in with `mergeCallGraphs` — which appends
+  # lifelines rather than re-sorting them and re-nests the new messages under
+  # their own caller, so the rest of the diagram is preserved. The PlantUML
+  # preview has no click target, so this scenario is canvas-only by nature.
+  @canvas @implemented
   Scenario: Expanding depth from within the diagram
     Given a rendered sequence diagram for "placeOrder" truncated at depth 1
     When I request expansion of the truncated call "PaymentGateway.charge"

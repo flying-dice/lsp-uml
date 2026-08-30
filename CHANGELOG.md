@@ -8,6 +8,45 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- **Sequence diagrams on the interactive canvas.** `lsp-uml.defaultRenderer` now
+  steers **LSP UML: Sequence Diagram** as well as **Class Diagram**; set it to
+  `canvas` and a sequence diagram opens as lifeline columns, numbered message
+  arrows and activation bars instead of a PlantUML image. Clicking a message
+  opens the line where that call is written; clicking a participant header opens
+  its declaration. Recursion is drawn once as an annotated self-message, and a
+  call the walk stopped at keeps its arrow and gains a **`＋ expand`** button.
+
+  The layout is computed in pure code, not by elk: lifeline columns are the
+  participants in first-use order, message rows are the harvest's own call order,
+  and activation spans fall out of the call nesting — so there is no layout step,
+  no worker, and no "laying out…" wait. Only the column pitch is solved for, by a
+  single deterministic pass that makes room for every message label. See
+  `decisions/14-canvas-sequence-layout.md` and
+  `docs/11-canvas-architecture.md` §"As built: the sequence view".
+
+- **Expanding a truncated call from inside the diagram.** `＋ expand` re-walks
+  from that callable with your current `lsp-uml.sequence.maxDepth` measured from
+  *there*, and merges the result into the diagram in place: every lifeline and
+  message already on screen stays in the same order, new lifelines are appended
+  to the right rather than re-sorting the columns you were reading, new messages
+  are nested under their own caller rather than dumped at the bottom, and your
+  scroll position does not move. A save re-walks and replays every expansion, so
+  `Cmd+S` no longer collapses your exploration. This implements
+  `features/generate-sequence-diagram.feature`'s "Expanding depth from within the
+  diagram", which `decisions/08` had left enabled but unbuilt.
+
+  The affordance deliberately does not claim how many calls it is hiding — the
+  walk never looked, so any number would be invented. The count that *is*
+  knowable ("2 calls were not followed — the depth limit of 1 stopped the walk")
+  is on the top bar, alongside the standing note that message order reflects
+  static call sites and not observed execution.
+
+- **31 new Storybook stories** covering the sequence view — a full walk,
+  truncation, the expanded result, recursion, externals, a cancelled walk and an
+  empty diagram, each in both themes — with play tests asserting that a message
+  click reveals *that* call site and `＋` asks the host for *that* callable.
+  `npm run test:storybook` is now 104 stories.
+
 - **Storybook for the canvas components, with interaction tests that actually
   run.** `npm run storybook` opens a workbench over `EntityNode`, `GhostNode`,
   `UmlEdge`/`UmlMarkers`, `TopBar` and `FitView`, plus composed graph states
@@ -28,6 +67,14 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   added to the packaged extension.
 
 ### Changed
+
+- **`lsp-uml.defaultRenderer` no longer excludes sequence diagrams.** The
+  setting's "sequence diagrams are always PlantUML" limit was a statement about
+  what the canvas could draw, and it stopped being true — the description, the
+  docs and the integration test that asserted it have all been updated. The
+  canvas message bridge moves to protocol version 4 (`callGraph` in,
+  `expandCall` out); both halves ship together in one VSIX, so there is nothing
+  to migrate.
 
 - **Editor and Explorer right-click entries now live under one "LSP-UML"
   submenu** instead of appearing as flat, ungrouped entries in the context

@@ -19,10 +19,11 @@ Feature: Render targets for a generated diagram
     And the text is suitable for pasting into docs or pull requests
 
   # `lsp-uml.defaultRenderer` ships with card 23, now the canvas is a peer of
-  # the preview rather than a scaffold. It steers `lsp-uml.generateClassDiagram`
-  # only: `lsp-uml.openInCanvas` is always the canvas because the user named it,
-  # and sequence diagrams are always PlantUML because the canvas has no
-  # sequence renderer (decisions/08-sequence-call-model.md).
+  # the preview rather than a scaffold. It steered `lsp-uml.generateClassDiagram`
+  # only until card 28 gave the canvas a sequence view of its own
+  # (decisions/14-canvas-sequence-layout.md); it now steers
+  # `lsp-uml.generateSequenceDiagram` too. `lsp-uml.openInCanvas` still ignores
+  # it, because the user has just named the target.
   @implemented
   Scenario: Default render target is a user setting
     Given the setting "lsp-uml.defaultRenderer" is "plantuml"

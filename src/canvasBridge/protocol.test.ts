@@ -1,9 +1,11 @@
 import { describe, expect, it } from 'vitest';
 
-import { COMPLETENESS_FULL, createModel, makeEntityId } from '../ir';
-import type { SourceLocation, UmlModel } from '../ir';
+import { COMPLETENESS_FULL, createCallGraph, createModel, makeEntityId } from '../ir';
+import type { CallGraph, SourceLocation, UmlModel } from '../ir';
 import {
   CANVAS_PROTOCOL_VERSION,
+  callGraphMessage,
+  expandCallMessage,
   expandEntityMessage,
   exportFailedMessage,
   exportResultMessage,
@@ -40,6 +42,24 @@ function sampleModel(): UmlModel {
   });
 }
 
+function sampleGraph(): CallGraph {
+  const owner = `${URI}#Library`;
+  return createCallGraph({
+    root: `${owner}.checkout@3:2`,
+    participants: [{ id: owner, name: 'Library', kind: 'entity', isExternal: false }],
+    nodes: [
+      {
+        id: `${owner}.checkout@3:2`,
+        participantId: owner,
+        symbolName: 'checkout',
+        isExternal: false,
+      },
+    ],
+    calls: [],
+    meta: { generatedAt: '2026-08-30T00:00:00.000Z', maxDepth: 3 },
+  });
+}
+
 /**
  * Every message a side can send must survive a JSON round-trip and its own
  * guard: `postMessage` is structured-clone, so anything that does not survive
@@ -47,7 +67,11 @@ function sampleModel(): UmlModel {
  */
 describe('canvas protocol — constructors round-trip through their own guard', () => {
   it('accepts every host → webview message', () => {
-    const messages = [modelMessage(sampleModel(), 1), themeMessage('dark')];
+    const messages = [
+      modelMessage(sampleModel(), 1),
+      callGraphMessage(sampleGraph(), 1),
+      themeMessage('dark'),
+    ];
     for (const message of messages) {
       expect(isCanvasInbound(JSON.parse(JSON.stringify(message)))).toBe(true);
       // ...and the *other* direction's guard must reject it.
@@ -63,6 +87,7 @@ describe('canvas protocol — constructors round-trip through their own guard', 
       stateChangedMessage({ collapsedEntityIds: ['x#Y', 'x#Z'] }),
       stateChangedMessage({}),
       expandEntityMessage('file:///work/src/library.ts#Book'),
+      expandCallMessage('file:///work/src/library.ts#Library.checkout@3:2', LOCATION),
     ];
     for (const message of messages) {
       expect(isCanvasOutbound(JSON.parse(JSON.stringify(message)))).toBe(true);
@@ -76,11 +101,47 @@ describe('canvas protocol — constructors round-trip through their own guard', 
     expect(expandEntityMessage('x#Y').protocolVersion).toBe(CANVAS_PROTOCOL_VERSION);
   });
 
-  it('is at version 3 — card 11 added the export round trip', () => {
+  it('is at version 4 — card 28 added the sequence-diagram pair', () => {
     // Pinned deliberately: both guards reject a mismatch, so this constant is
     // the contract between a shipped webview and a shipped host. Changing it
     // without changing a message shape would drop messages for no reason.
-    expect(CANVAS_PROTOCOL_VERSION).toBe(3);
+    expect(CANVAS_PROTOCOL_VERSION).toBe(4);
+  });
+});
+
+/**
+ * Sequence diagrams on the canvas (boards/project-backlog/28,
+ * decisions/14-canvas-sequence-layout.md).
+ */
+describe('canvas protocol — call graphs', () => {
+  it('round-trips a call graph through the inbound guard', () => {
+    const message = callGraphMessage(sampleGraph(), 7);
+    expect(isCanvasInbound(JSON.parse(JSON.stringify(message)))).toBe(true);
+    expect(isCanvasOutbound(message)).toBe(false);
+  });
+
+  it('requires a graph-shaped payload, a root, and a finite revision', () => {
+    const good = callGraphMessage(sampleGraph(), 7);
+    expect(isCanvasInbound({ ...good, graph: { participants: [] } })).toBe(false);
+    expect(isCanvasInbound({ ...good, graph: null })).toBe(false);
+    // A root is not optional: the sequence layout keys its whole traversal off
+    // it, and an empty one would silently produce a diagram of nothing.
+    expect(isCanvasInbound({ ...good, graph: { ...sampleGraph(), root: '' } })).toBe(false);
+    expect(isCanvasInbound({ ...good, graph: { ...sampleGraph(), calls: null } })).toBe(false);
+    expect(isCanvasInbound({ ...good, revision: 'first' })).toBe(false);
+    expect(isCanvasInbound({ ...good, revision: Number.NaN })).toBe(false);
+  });
+
+  it('validates expandCall — it makes the host open a file and walk from it', () => {
+    const good = expandCallMessage('lib.ts#Library.checkout@3:2', LOCATION);
+    expect(isCanvasOutbound(good)).toBe(true);
+    expect(isCanvasOutbound({ ...good, callNodeId: '' })).toBe(false);
+    expect(isCanvasOutbound({ ...good, callNodeId: 42 })).toBe(false);
+    expect(isCanvasOutbound({ ...good, location: undefined })).toBe(false);
+    expect(isCanvasOutbound({ ...good, location: { uri: URI } })).toBe(false);
+    expect(
+      isCanvasOutbound({ ...good, location: { uri: 1, range: LOCATION.range } }),
+    ).toBe(false);
   });
 });
 

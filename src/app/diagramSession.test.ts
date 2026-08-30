@@ -677,8 +677,9 @@ describe('the preview target adapter', () => {
  * the preview's, and the reason a session never had to learn what a canvas is.
  */
 describe('the canvas target adapter', () => {
-  it('forwards model payloads and titles, and ignores plantuml payloads', () => {
+  it('forwards model and callgraph payloads and titles, and ignores plantuml payloads', () => {
     const updates: UmlModel[] = [];
+    const graphs: CallGraph[] = [];
     const titles: string[] = [];
     let closed: (() => void) | undefined;
     let open = true;
@@ -686,6 +687,8 @@ describe('the canvas target adapter', () => {
     const target = createCanvasTarget({
       show: () => undefined,
       update: (model: UmlModel) => updates.push(model),
+      showCallGraph: () => undefined,
+      updateCallGraph: (graph: CallGraph) => graphs.push(graph),
       setTitle: (title: string) => titles.push(title),
       onDidDispose: (listener: () => void) => {
         closed = listener;
@@ -699,12 +702,17 @@ describe('the canvas target adapter', () => {
     });
 
     const model = createModel({ entities: [entity(FILE_A, 'Book')] });
+    const graph = createCallGraph({ root: 'r', meta: { generatedAt: '2026-08-30T00:00:00.000Z' } });
     target.update({ kind: 'model', model });
+    // A sequence diagram on the same panel (card 28) — a second payload kind
+    // the canvas understands, and the preview does not.
+    target.update({ kind: 'callgraph', graph });
     // PlantUML text means nothing to the canvas; it must not throw.
     target.update({ kind: 'plantuml', source: '@startuml\n@enduml\n' });
     target.setTitle('Canvas — media.ts (stale)');
 
     expect(updates).toEqual([model]);
+    expect(graphs).toEqual([graph]);
     expect(titles).toEqual(['Canvas — media.ts (stale)']);
     expect(target.isOpen).toBe(true);
 

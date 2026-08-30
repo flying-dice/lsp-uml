@@ -22,12 +22,17 @@ export type RendererChoice = 'plantuml' | 'canvas';
  * every scenario in phase 1 assumes. Anything unrecognised falls back to it
  * rather than being trusted — a settings file is user-editable text.
  *
- * **Class diagrams only.** `lsp-uml.generateSequenceDiagram` ignores this,
- * because the canvas has no sequence renderer at all: it draws entity boxes and
- * relationship edges from a `UmlModel`, and a `CallGraph` is neither
- * (decisions/08-sequence-call-model.md). Honouring the setting there would mean
- * opening an empty canvas. Recorded as a known limit on
- * boards/project-backlog/23 and in features/render-targets.feature.
+ * **Class *and* sequence diagrams** since card 28. It used to be class-only,
+ * because the canvas drew entity boxes from a `UmlModel` and a `CallGraph` is
+ * not one (decisions/08-sequence-call-model.md) — honouring the setting for
+ * `lsp-uml.generateSequenceDiagram` would have opened an empty canvas. The
+ * canvas now has a sequence view of its own
+ * (decisions/14-canvas-sequence-layout.md), so that limit is gone and both
+ * commands read this setting. `lsp-uml.openInCanvas` still ignores it: the user
+ * has just named the target.
+ *
+ * Read fresh, in the composition root, so the choice of *which use case a
+ * gesture runs* stays where composition lives (src/extension.ts).
  */
 export function defaultRenderer(): RendererChoice {
   const value = vscode.workspace

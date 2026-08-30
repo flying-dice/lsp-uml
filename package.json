@@ -129,11 +129,11 @@
             "canvas"
           ],
           "enumDescriptions": [
-            "Render class diagrams as PlantUML in the preview panel.",
-            "Render class diagrams on the interactive canvas."
+            "Render diagrams as PlantUML in the preview panel.",
+            "Render diagrams on the interactive canvas."
           ],
           "default": "plantuml",
-          "markdownDescription": "Which render target **LSP UML: Class Diagram** opens. **LSP UML: Open in Canvas** always opens the canvas whatever this says. Sequence diagrams are always PlantUML — the canvas draws class models, not call graphs."
+          "markdownDescription": "Which render target **LSP UML: Class Diagram** and **LSP UML: Sequence Diagram** open. **LSP UML: Open in Canvas** always opens the canvas whatever this says. On the canvas a sequence diagram is interactive: click a message to jump to the call site, and click `＋` on a call the walk stopped at to harvest deeper without regenerating the diagram."
         },
         "lsp-uml.export.pngScale": {
           "type": "number",

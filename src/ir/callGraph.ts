@@ -304,6 +304,219 @@ export function participantsInFirstUseOrder(graph: CallGraph): readonly CallPart
   return ordered;
 }
 
+// ---------------------------------------------------------------------------
+// Message order
+// ---------------------------------------------------------------------------
+
+/** The minimum a value needs for {@link orderCallsFrom} to place it. */
+export interface OrderableCall {
+  readonly from: CallNodeId;
+  readonly to: CallNodeId;
+  readonly marker?: CallMarker;
+}
+
+/**
+ * Renumber a set of edges into the depth-first order a sequence diagram is read
+ * in: `root → A, A → A1, root → B, B → B1`.
+ *
+ * This lives in the IR rather than in the harvest layer because it is an
+ * *invariant of the structure* — `CallGraph.calls` is documented as "ordered by
+ * `Call.order`", and both the walk (`src/harvest/mapCalls.ts`, which delegates
+ * here) and {@link mergeCallGraphs} have to establish the same order or the two
+ * would disagree about what a diagram looks like after an expansion.
+ *
+ * Each caller's own sibling order is preserved, so a source-sorted walk stays
+ * source-sorted. A callee reached twice keeps *both* messages, but its children
+ * are emitted only under the first — expanding it twice would print a subtree
+ * the walk never harvested twice. Anything the traversal cannot reach from the
+ * root is appended rather than dropped.
+ */
+export function orderCallsFrom<T extends OrderableCall>(
+  root: CallNodeId,
+  calls: readonly T[],
+): T[] {
+  const bySource = new Map<CallNodeId, T[]>();
+  for (const call of calls) {
+    const bucket = bySource.get(call.from);
+    if (bucket === undefined) {
+      bySource.set(call.from, [call]);
+    } else {
+      bucket.push(call);
+    }
+  }
+
+  const ordered: T[] = [];
+  const emitted = new Set<T>();
+  const expanded = new Set<CallNodeId>();
+
+  const visit = (node: CallNodeId): void => {
+    if (expanded.has(node)) {
+      return;
+    }
+    expanded.add(node);
+    for (const call of bySource.get(node) ?? []) {
+      ordered.push(call);
+      emitted.add(call);
+      if (call.marker === undefined) {
+        visit(call.to);
+      }
+    }
+  };
+
+  visit(root);
+
+  for (const call of calls) {
+    if (!emitted.has(call)) {
+      ordered.push(call);
+    }
+  }
+  return ordered;
+}
+
+// ---------------------------------------------------------------------------
+// Merging an expansion
+// ---------------------------------------------------------------------------
+
+/**
+ * A call's identity for merge purposes: caller, callee, and *where the call is
+ * written*.
+ *
+ * Not `from|to` alone. A body that calls the same helper twice produces two
+ * genuine messages, and collapsing them is the exact mistake `mergeModels`
+ * makes and decision 08 rejects. Two calls that share all three are the same
+ * message seen twice — which is what happens when a re-walk covers ground the
+ * base graph already has.
+ *
+ * A call the server gave no range for degrades to `from|to|-`; several of those
+ * between one pair are indistinguishable, so the multiset counting in
+ * {@link mergeCallGraphs} keeps as many as the wider of the two graphs had.
+ */
+function callIdentity(call: Call): string {
+  const at =
+    call.callSite === undefined
+      ? '-'
+      : `${call.callSite.uri}@${call.callSite.range.start.line}:${call.callSite.range.start.character}`;
+  return `${call.from} ${call.to} ${at}`;
+}
+
+/** The depth `node` sits at in `graph`: 0 for the root, else the call that reaches it. */
+function depthOf(graph: CallGraph, node: CallNodeId): number {
+  if (graph.root === node) {
+    return 0;
+  }
+  let best: number | undefined;
+  for (const call of graph.calls) {
+    if (call.to === node && (best === undefined || call.depth < best)) {
+      best = call.depth;
+    }
+  }
+  return best ?? 0;
+}
+
+/**
+ * Fold a deeper walk of one callable into the graph already on screen —
+ * features/generate-sequence-diagram.feature's "Expanding depth from within the
+ * diagram", and the whole point of decision 08's parting note that a truncated
+ * call "names the `CallNodeId` that was not expanded, which is everything a
+ * later incremental pass needs to resume".
+ *
+ * `addition` is a graph whose `root` is a callable already present in `base` —
+ * normally one that carried `marker: 'truncated'`. Pure, and deliberately
+ * conservative about what it is allowed to change:
+ *
+ * - **Participants and nodes are appended**, first-write-wins. Lifeline columns
+ *   are laid out in first-use order, so appending means an expansion adds
+ *   columns to the right and never re-sorts the ones the user is looking at.
+ * - **The truncation marker is cleared** on every call into `addition.root`: it
+ *   is no longer true, and leaving it would draw an "expand me" affordance on a
+ *   call that has just been expanded.
+ * - **Depths are rebased** onto where the expanded node actually sits, so
+ *   activation nesting stays meaningful.
+ * - **`order` is recomputed** by {@link orderCallsFrom}. The new messages belong
+ *   *under their caller*, not at the bottom of the diagram — see decision 14.
+ *
+ * Merging an addition whose root `base` has never heard of is still safe: the
+ * subtree is added and reachable-from-root ordering puts it at the end.
+ */
+export function mergeCallGraphs(base: CallGraph, addition: CallGraph): CallGraph {
+  const participants = [...base.participants];
+  const seenParticipants = new Set(participants.map((participant) => participant.id));
+  for (const participant of addition.participants) {
+    if (!seenParticipants.has(participant.id)) {
+      seenParticipants.add(participant.id);
+      participants.push(participant);
+    }
+  }
+
+  const nodes = [...base.nodes];
+  const seenNodes = new Set(nodes.map((node) => node.id));
+  for (const node of addition.nodes) {
+    if (!seenNodes.has(node.id)) {
+      seenNodes.add(node.id);
+      nodes.push(node);
+    }
+  }
+
+  // The call into the expanded node is no longer truncated — it has been
+  // followed. Everything else about `base.calls` is left exactly as it was.
+  const kept: Call[] = base.calls.map((call) => {
+    if (call.to !== addition.root || call.marker !== 'truncated') {
+      return call;
+    }
+    // Rebuilt field by field rather than spread-minus-`marker`: `marker` is
+    // optional, and an explicit `undefined` on the property is not the same
+    // thing as its absence once the graph crosses the JSON bridge.
+    return {
+      from: call.from,
+      to: call.to,
+      depth: call.depth,
+      order: call.order,
+      ...(call.callSite === undefined ? {} : { callSite: call.callSite }),
+    };
+  });
+
+  const have = new Map<string, number>();
+  for (const call of kept) {
+    have.set(callIdentity(call), (have.get(callIdentity(call)) ?? 0) + 1);
+  }
+
+  const rebase = depthOf(base, addition.root);
+  for (const call of addition.calls) {
+    const identity = callIdentity(call);
+    const remaining = have.get(identity) ?? 0;
+    if (remaining > 0) {
+      // Already on screen — the re-walk simply covered ground we had.
+      have.set(identity, remaining - 1);
+      continue;
+    }
+    kept.push({ ...call, depth: call.depth + rebase });
+  }
+
+  const calls = orderCallsFrom(base.root, kept).map((call, index) => ({ ...call, order: index }));
+
+  const notes = [...(base.meta.notes ?? [])];
+  for (const note of addition.meta.notes ?? []) {
+    if (!notes.includes(note)) {
+      notes.push(note);
+    }
+  }
+
+  return {
+    root: base.root,
+    participants,
+    nodes,
+    calls,
+    meta: {
+      ...base.meta,
+      // The deepest level anything in this picture was expanded to.
+      maxDepth: Math.max(base.meta.maxDepth, rebase + addition.meta.maxDepth),
+      generatedAt: addition.meta.generatedAt,
+      truncated: calls.some((call) => call.marker === 'truncated'),
+      ...(notes.length > 0 ? { notes } : {}),
+    },
+  };
+}
+
 /**
  * Drop every external participant, its callables, and the calls that touch
  * them.

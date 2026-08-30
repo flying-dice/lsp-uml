@@ -65,10 +65,10 @@ editor context menu. It diagrams the **callable under your cursor**, so put the
 cursor inside a function or method first; there is no Explorer entry, because a
 folder has no cursor in it.
 
-Sequence diagrams are **always** rendered as PlantUML. The canvas draws entity
-boxes and relationship edges from a `UmlModel`, and a call graph is neither
-(decisions/08-sequence-call-model.md), so honouring `defaultRenderer` there would
-open an empty canvas.
+`lsp-uml.defaultRenderer` steers this command too: leave it at `plantuml` for the
+preview, or set it to `canvas` for the interactive sequence view described in
+[Sequence diagrams on the canvas](#sequence-diagrams-on-the-canvas) below. Both
+render the same walk — only the presentation differs.
 
 What you get:
 
@@ -96,6 +96,60 @@ Three outcomes are distinct on purpose:
 | `LSP UML: a sequence diagram needs a function or method — put the cursor inside one and try again.` | The cursor was not inside a callable. |
 | `LSP UML: the active language server does not provide call hierarchy for …` | The server answered, but has no call-hierarchy provider. You never get an empty diagram here, because an empty diagram reads as "this method calls nothing". |
 | `… makes no calls the language server can see` (status bar) | A real, empty answer. The diagram is correct and boring. |
+
+### Sequence diagrams on the canvas
+
+Set `lsp-uml.defaultRenderer` to `canvas` and **LSP UML: Sequence Diagram** opens
+the interactive canvas instead of the PlantUML preview. Same walk, same caveats,
+but you can click it.
+
+| Gesture | What happens |
+| --- | --- |
+| Drag the background / scroll | Pan and zoom |
+| Click a **message** | Opens the line where that call is written — the call site, not the callee's declaration |
+| Click a **participant header** | Opens that type's declaration. An `«external»` participant has no source of yours to open, so nothing happens |
+| **＋ expand** on a message | Harvests the calls made by that callee and merges them into the diagram, in place |
+
+Reading it:
+
+- **Lifelines run left to right in first-use order**, root first, and they cannot
+  be dragged — a sequence diagram whose columns can be reordered is a lie about
+  message order. There is no layout step and nothing to wait for.
+- **Messages are numbered** in the order the call sites appear in the source, the
+  same numbering PlantUML's `autonumber` produces.
+- **Activation bars** show when each callable is doing work. Nested calls on one
+  lifeline step to the right, so "checkout is still running while find runs" is
+  readable.
+- **A recursive call** is a loop back onto its own lifeline, marked `«recursive»`,
+  drawn once and never expanded.
+- **A call the walk stopped at** keeps its arrow and gains a **＋ expand** button.
+  It deliberately does not claim how many calls it is hiding — the walk never
+  looked, so any number would be invented. The top bar says how many calls were
+  not followed and at what depth limit.
+
+### Expanding a truncated call
+
+**＋ expand** re-walks from that callable and folds the result into the diagram
+you are looking at, using your current `lsp-uml.sequence.maxDepth` measured from
+*there*. Click it again on a newly revealed message to go deeper still.
+
+The expansion is a **merge**, not a redraw:
+
+- every lifeline and message already on screen stays, in the same order;
+- new lifelines are added to the right — the columns you were reading never
+  re-sort;
+- new messages are nested under their own caller rather than appended at the
+  bottom, so the activation bars stay meaningful;
+- your scroll position and zoom do not move.
+
+Saving a file the diagram came from re-walks it and replays every expansion you
+made, so a `Cmd+S` does not collapse your exploration back to depth 3. Pin the
+diagram (**LSP UML: Pin / Unpin Diagram**) to freeze it.
+
+Two limits worth knowing: **exporting** a sequence diagram from the canvas is not
+supported yet — use the PlantUML renderer, which exports it as SVG, PNG or
+`.puml` — and `＋` is disabled on an `«external»` callee, because a declaration
+file has no bodies to walk into.
 
 ---
 

@@ -56,6 +56,7 @@ export type {
   CallNodeId,
   CallParticipant,
   CreateCallGraphInput,
+  OrderableCall,
   ParticipantId,
   ParticipantKind,
 } from './callGraph';
@@ -69,6 +70,8 @@ export {
   makeCallNodeId,
   makeExternalParticipantId,
   makeParticipantId,
+  mergeCallGraphs,
+  orderCallsFrom,
   participantOf,
   participantsInFirstUseOrder,
   qualifiedCallName,

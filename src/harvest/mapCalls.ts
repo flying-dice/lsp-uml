@@ -38,7 +38,13 @@ import type {
   SourceLocation,
   UmlEntity,
 } from '../ir';
-import { createCallGraph, makeCallNodeId, makeExternalParticipantId, makeParticipantId } from '../ir';
+import {
+  createCallGraph,
+  makeCallNodeId,
+  makeExternalParticipantId,
+  makeParticipantId,
+  orderCallsFrom,
+} from '../ir';
 
 import { SymbolKindCode, resolveEntityAt } from './mapSymbols';
 import type { PlainDocumentSymbol } from './mapSymbols';
@@ -382,44 +388,15 @@ export interface UnorderedCall {
  * how much was explored. Any edge the traversal cannot reach from the root
  * (impossible for a real walk, possible for a hand-built graph) is appended
  * afterwards rather than dropped.
+ *
+ * The traversal itself moved to `src/ir/callGraph.ts` when card 28 needed the
+ * *same* renumbering for `mergeCallGraphs` — message order is an invariant of
+ * the structure, not a detail of how it was harvested
+ * (decisions/14-canvas-sequence-layout.md). This is the harvest layer's name
+ * for it, kept so the walk and its tests read as they did.
  */
 export function orderCalls(root: string, calls: readonly UnorderedCall[]): UnorderedCall[] {
-  const bySource = new Map<string, UnorderedCall[]>();
-  for (const call of calls) {
-    const bucket = bySource.get(call.from);
-    if (bucket === undefined) {
-      bySource.set(call.from, [call]);
-    } else {
-      bucket.push(call);
-    }
-  }
-
-  const ordered: UnorderedCall[] = [];
-  const emitted = new Set<UnorderedCall>();
-  const expanded = new Set<string>();
-
-  const visit = (node: string): void => {
-    if (expanded.has(node)) {
-      return;
-    }
-    expanded.add(node);
-    for (const call of bySource.get(node) ?? []) {
-      ordered.push(call);
-      emitted.add(call);
-      if (call.marker === undefined) {
-        visit(call.to);
-      }
-    }
-  };
-
-  visit(root);
-
-  for (const call of calls) {
-    if (!emitted.has(call)) {
-      ordered.push(call);
-    }
-  }
-  return ordered;
+  return orderCallsFrom(root, calls);
 }
 
 // ---------------------------------------------------------------------------

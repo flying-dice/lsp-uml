@@ -109,6 +109,9 @@
       onToggleCollapsed(entityId);
     },
     expandEntity: (entityId) => onExpandEntity(entityId),
+    // The class view never offers it; the sequence harness
+    // (./SequenceStory.svelte) is where `expandCall` is exercised.
+    expandCall: () => {},
   });
 
   // Same shape as App.svelte's seeding effect, including the per-element spread:

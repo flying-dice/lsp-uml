@@ -31,11 +31,12 @@
  * ## Trust
  *
  * Webview → host messages are the real trust boundary: `revealLocation` makes
- * the host open a document and `expandEntity` makes it re-harvest a file, so
+ * the host open a document, `expandEntity` makes it re-harvest a file and
+ * `expandCall` makes it walk call hierarchy from a position, so
  * {@link isCanvasOutbound} validates them field by field. Host → webview
- * messages are checked for *shape* only — `model` is a `UmlModel` the host just
- * built, and deep-validating a few thousand entities on every delivery would
- * cost more than it could ever catch.
+ * messages are checked for *shape* only — `model` is a `UmlModel` and
+ * `callGraph` a `CallGraph` the host just built, and deep-validating a few
+ * thousand entities on every delivery would cost more than it could ever catch.
  *
  * ## Version history
  *
@@ -54,12 +55,19 @@
  *   in flight at once, and correlating on the id is cheaper than serialising
  *   them. A v2 webview would silently ignore `requestExport` and the host would
  *   sit out its timeout, so the version moves.
+ * - **4** — card 28: sequence diagrams on the canvas
+ *   (decisions/14-canvas-sequence-layout.md). `callGraph` in, alongside
+ *   `model`, so the canvas can be handed either IR structure; `expandCall` out,
+ *   for deepening a truncated call from inside the diagram
+ *   (features/generate-sequence-diagram.feature). Additive again, but a v3
+ *   webview handed a `callGraph` would drop it and sit on an empty canvas
+ *   forever, so the version moves.
  */
 
-import type { SourceLocation, UmlModel } from '../ir';
+import type { CallGraph, SourceLocation, UmlModel } from '../ir';
 
 /** Bumped when a message shape below changes incompatibly. */
-export const CANVAS_PROTOCOL_VERSION = 3;
+export const CANVAS_PROTOCOL_VERSION = 4;
 
 /**
  * What the canvas can hand back (boards/project-backlog/11).
@@ -114,6 +122,23 @@ export interface CanvasModelMessage {
   readonly revision: number;
 }
 
+/**
+ * A new call graph to draw as a sequence diagram (card 28,
+ * decisions/14-canvas-sequence-layout.md).
+ *
+ * A *sibling* of {@link CanvasModelMessage}, not a variant of it: the two IR
+ * structures are independent (decisions/08-sequence-call-model.md) and the
+ * canvas draws them with two different views. `revision` counts the same
+ * sequence as the model's, so a canvas that switches from a class diagram to a
+ * sequence diagram never sees a message that looks stale.
+ */
+export interface CanvasCallGraphMessage {
+  readonly protocolVersion: number;
+  readonly type: 'callGraph';
+  readonly graph: CallGraph;
+  readonly revision: number;
+}
+
 /** The active colour theme changed (or is being announced for the first time). */
 export interface CanvasThemeMessage {
   readonly protocolVersion: number;
@@ -137,6 +162,7 @@ export interface CanvasRequestExportMessage {
 
 export type CanvasInbound =
   | CanvasModelMessage
+  | CanvasCallGraphMessage
   | CanvasThemeMessage
   | CanvasRequestExportMessage;
 
@@ -182,6 +208,34 @@ export interface CanvasExpandEntityMessage {
 }
 
 /**
+ * "This call was truncated at the depth limit — go and look at what it calls,
+ * and merge that into the diagram I am showing"
+ * (features/generate-sequence-diagram.feature, "Expanding depth from within the
+ * diagram"; decisions/14-canvas-sequence-layout.md).
+ *
+ * Two fields, each doing one job:
+ *
+ * - `callNodeId` is the `CallNodeId` of the callee that was not expanded. It is
+ *   the *identity* the host merges on — it is what makes the answer attach to
+ *   the node already on screen instead of creating a twin — and it is what the
+ *   log line names.
+ * - `location` is where to aim the walk. Sending it explicitly, rather than
+ *   making the host parse a URI and a position back out of the id, is the same
+ *   choice `revealLocation` makes: this is a trust boundary, and a
+ *   field-by-field-validated `SourceLocation` is a much smaller thing to trust
+ *   than a string-splitting parser.
+ *
+ * Fire-and-forget. The deeper graph comes back as an ordinary `callGraph`
+ * message at a new revision.
+ */
+export interface CanvasExpandCallMessage {
+  readonly protocolVersion: number;
+  readonly type: 'expandCall';
+  readonly callNodeId: string;
+  readonly location: SourceLocation;
+}
+
+/**
  * The picture, as text: SVG markup for `svg`, base64 (no data-URI prefix) for
  * `png`. Base64 rather than bytes because host↔webview `postMessage` is a JSON
  * channel — a `Uint8Array` arrives as an object with numeric keys.
@@ -207,6 +261,7 @@ export type CanvasOutbound =
   | CanvasRevealLocationMessage
   | CanvasStateChangedMessage
   | CanvasExpandEntityMessage
+  | CanvasExpandCallMessage
   | CanvasExportResultMessage
   | CanvasExportFailedMessage;
 
@@ -235,6 +290,23 @@ function isUmlModelLike(value: unknown): value is UmlModel {
     isRecord(value) &&
     Array.isArray(value.entities) &&
     Array.isArray(value.relationships) &&
+    isRecord(value.meta)
+  );
+}
+
+/**
+ * Shape check for a `CallGraph`, on the same terms as
+ * {@link isUmlModelLike} — see "Trust" above. `root` is checked as a non-empty
+ * string because the sequence view keys its whole traversal off it.
+ */
+function isCallGraphLike(value: unknown): value is CallGraph {
+  return (
+    isRecord(value) &&
+    typeof value.root === 'string' &&
+    value.root.length > 0 &&
+    Array.isArray(value.participants) &&
+    Array.isArray(value.nodes) &&
+    Array.isArray(value.calls) &&
     isRecord(value.meta)
   );
 }
@@ -294,6 +366,8 @@ export function isCanvasInbound(value: unknown): value is CanvasInbound {
   switch (value.type) {
     case 'model':
       return isUmlModelLike(value.model) && isFiniteNumber(value.revision);
+    case 'callGraph':
+      return isCallGraphLike(value.graph) && isFiniteNumber(value.revision);
     case 'theme':
       return typeof value.kind === 'string' && THEME_KINDS.includes(value.kind);
     case 'requestExport':
@@ -324,6 +398,15 @@ export function isCanvasOutbound(value: unknown): value is CanvasOutbound {
       // Non-empty because the host splits it into a URI it will open
       // (`parseEntityId`); an empty string could only ever be a bug.
       return typeof value.entityId === 'string' && value.entityId.length > 0;
+    case 'expandCall':
+      // Both halves matter: the host opens `location` and walks from it, and it
+      // merges the answer onto `callNodeId`. A message missing either would
+      // produce a walk with nowhere to land.
+      return (
+        typeof value.callNodeId === 'string' &&
+        value.callNodeId.length > 0 &&
+        isSourceLocationLike(value.location)
+      );
     case 'exportResult':
       return (
         isRequestId(value.requestId) &&
@@ -351,6 +434,10 @@ export function modelMessage(model: UmlModel, revision: number): CanvasModelMess
   return { protocolVersion: CANVAS_PROTOCOL_VERSION, type: 'model', model, revision };
 }
 
+export function callGraphMessage(graph: CallGraph, revision: number): CanvasCallGraphMessage {
+  return { protocolVersion: CANVAS_PROTOCOL_VERSION, type: 'callGraph', graph, revision };
+}
+
 export function themeMessage(kind: CanvasThemeKind): CanvasThemeMessage {
   return { protocolVersion: CANVAS_PROTOCOL_VERSION, type: 'theme', kind };
 }
@@ -369,6 +456,18 @@ export function stateChangedMessage(state: CanvasPersistedState): CanvasStateCha
 
 export function expandEntityMessage(entityId: string): CanvasExpandEntityMessage {
   return { protocolVersion: CANVAS_PROTOCOL_VERSION, type: 'expandEntity', entityId };
+}
+
+export function expandCallMessage(
+  callNodeId: string,
+  location: SourceLocation,
+): CanvasExpandCallMessage {
+  return {
+    protocolVersion: CANVAS_PROTOCOL_VERSION,
+    type: 'expandCall',
+    callNodeId,
+    location,
+  };
 }
 
 export function requestExportMessage(
