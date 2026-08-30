@@ -28,8 +28,10 @@ import type {
   DiagramSessionRegistry,
   DiagramSessionSnapshot,
   ExportCommand,
+  GeneratedActivityDiagram,
   GeneratedDiagram,
   GeneratedSequenceDiagram,
+  GeneratedUseCaseDiagram,
   OpenedCanvas,
   OpenedSequenceCanvas,
   OpenedThreeView,
@@ -52,6 +54,25 @@ export interface LspUmlTestApi {
   readonly lastDiagram: GeneratedDiagram | undefined;
   /** The same seam for sequence diagrams (src/test/integration/sequenceCommand.test.ts). */
   readonly lastSequenceDiagram: GeneratedSequenceDiagram | undefined;
+  /**
+   * The same seam for activity diagrams (boards/project-backlog/35,
+   * src/test/integration/activityCommand.test.ts). Distinct from
+   * `lastSequenceDiagram` on purpose: the two views come from one walk but are
+   * two different pictures, and a test that could not tell them apart could not
+   * prove the preview is showing the one that was asked for.
+   */
+  readonly lastActivityDiagram: GeneratedActivityDiagram | undefined;
+  /**
+   * The derived use-case view in the preview (boards/project-backlog/34,
+   * src/test/integration/useCaseCommand.test.ts).
+   *
+   * It exposes the `UseCaseModel` as well as the rendered source, because the
+   * claims worth asserting are about the *model* — which callables were found to
+   * receive outside calls, which modules make them, how many call sites — and a
+   * test that could only read PlantUML text would be asserting on the emitter
+   * instead of on the harvest.
+   */
+  readonly lastUseCaseDiagram: GeneratedUseCaseDiagram | undefined;
   /**
    * The class diagram on the canvas (src/test/integration/canvas.test.ts). The
    * canvas is handed the whole `UmlModel` rather than rendered text, so this
@@ -126,6 +147,12 @@ export function createTestSeam(parts: {
     },
     get lastSequenceDiagram() {
       return parts.preview.sequenceDiagram;
+    },
+    get lastActivityDiagram() {
+      return parts.preview.activityDiagram;
+    },
+    get lastUseCaseDiagram() {
+      return parts.preview.useCaseDiagram;
     },
     get lastCanvas() {
       return parts.canvas.model;

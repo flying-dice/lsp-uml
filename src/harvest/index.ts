@@ -39,3 +39,6 @@ export { VscodeSymbolSource } from './vscodeSymbolSource';
 
 export type { VscodeCallGraphSourceOptions } from './vscodeCallGraphSource';
 export { VscodeCallGraphSource } from './vscodeCallGraphSource';
+
+export type { VscodeUseCaseSourceOptions } from './vscodeUseCaseSource';
+export { VscodeUseCaseSource } from './vscodeUseCaseSource';

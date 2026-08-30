@@ -2,7 +2,7 @@
   "name": "lsp-uml",
   "displayName": "LSP UML",
   "description": "Generate UML diagrams from whatever language server is already running.",
-  "version": "0.3.3",
+  "version": "0.4.0",
   "publisher": "jonathanturnock",
   "license": "MIT",
   "icon": "icon.png",
@@ -25,6 +25,16 @@
       {
         "command": "lsp-uml.generateSequenceDiagram",
         "title": "Sequence Diagram",
+        "category": "LSP UML"
+      },
+      {
+        "command": "lsp-uml.generateActivityDiagram",
+        "title": "Activity Diagram",
+        "category": "LSP UML"
+      },
+      {
+        "command": "lsp-uml.generateUseCaseDiagram",
+        "title": "Use Case Diagram (derived)",
         "category": "LSP UML"
       },
       {
@@ -88,6 +98,16 @@
         },
         {
           "command": "lsp-uml.generateSequenceDiagram",
+          "group": "lsp-uml",
+          "when": "resourceScheme == file"
+        },
+        {
+          "command": "lsp-uml.generateActivityDiagram",
+          "group": "lsp-uml",
+          "when": "resourceScheme == file"
+        },
+        {
+          "command": "lsp-uml.generateUseCaseDiagram",
           "group": "lsp-uml",
           "when": "resourceScheme == file"
         },
@@ -159,6 +179,13 @@
           "default": "on",
           "markdownDescription": "Fill in member signatures (parameters and return types) from the language server's **hover** text where the symbol provider reports none — which on TypeScript is every member. The text is display-only: it is never parsed for types, relationships or completeness. Costs one hover request per bare member, capped at 500 per diagram; set `off` on a slow server or a very large scope."
         },
+        "lsp-uml.useCase.maxCallerLookups": {
+          "type": "integer",
+          "default": 200,
+          "minimum": 10,
+          "maximum": 2000,
+          "markdownDescription": "How many callables **LSP UML: Use Case Diagram (derived)** asks \"who calls you?\" about before it stops. Each one costs up to two call-hierarchy requests, so this bounds a whole-`src` gesture. The cap is never silent: the diagram's legend says how many of how many callables were scanned."
+        },
         "lsp-uml.export.pngScale": {
           "type": "number",
           "default": 2,
@@ -171,12 +198,12 @@
           "default": 3,
           "minimum": 1,
           "maximum": 10,
-          "markdownDescription": "How many levels of outgoing calls a sequence diagram expands. Calls at the limit are still drawn, marked as truncated — they are never silently dropped."
+          "markdownDescription": "How many levels of outgoing calls a sequence **or activity** diagram expands. Both views are the same walk, so one setting governs both. Calls at the limit are still drawn, marked as truncated — they are never silently dropped."
         },
         "lsp-uml.sequence.includeExternal": {
           "type": "boolean",
           "default": false,
-          "markdownDescription": "Show calls into code outside the workspace (`lib.es5.d.ts`, `node_modules`, the standard library) as participants marked `<<external>>`. Off by default, because `Date.setDate` and `Array.push` bury the collaboration you asked about."
+          "markdownDescription": "Show calls into code outside the workspace (`lib.es5.d.ts`, `node_modules`, the standard library) — as participants marked `<<external>>` on a sequence diagram, as actions on an activity diagram. Off by default, because `Date.setDate` and `Array.push` bury the collaboration you asked about."
         }
       }
     }

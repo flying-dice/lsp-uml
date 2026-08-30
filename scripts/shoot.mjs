@@ -75,6 +75,8 @@ async function loadProduction() {
       contents: `
         export { emitClassDiagram } from './src/render/plantuml/emit';
         export { emitSequenceDiagram } from './src/render/plantuml/emitSequence';
+        export { emitActivityDiagram } from './src/render/plantuml/emitActivity';
+        export { emitUseCaseDiagram } from './src/render/plantuml/emitUseCase';
         export { renderPreviewHtml } from './src/preview/html';
         export { renderCanvasHtml } from './src/canvas/html';
         export { renderThreeHtml } from './src/three/html';
@@ -319,6 +321,33 @@ async function main() {
   const sequenceSource = production.emitSequenceDiagram(checkout.graph, {
     title: checkout.callable.qualifiedName,
   });
+  /**
+   * The activity figure: the *same* corpus walk as the sequence figure, drawn as
+   * a call flow (boards/project-backlog/35). Deliberately the same graph — the
+   * two views are one harvest, and a reader should be able to hold the pictures
+   * side by side and see that they agree.
+   */
+  const activitySource = production.emitActivityDiagram(checkout.graph, {
+    title: checkout.callable.qualifiedName,
+  });
+  /**
+   * The use-case figure: the corpus `src/domain` boundary
+   * (boards/project-backlog/34).
+   *
+   * `src/domain` and not `src`, because a boundary needs an *outside* to say
+   * anything and this corpus's arrow points `services -> domain`. Aimed at the
+   * whole tree, everything is inside the boundary and the honest answer is an
+   * empty rectangle: a true diagram and a useless figure.
+   */
+  const useCaseModel = await dump(
+    process.env.LSP_UML_USECASE_DUMP ?? 'corpus-usecases-src-domain.json',
+  );
+  const useCaseSource = production.emitUseCaseDiagram(useCaseModel, {
+    // The exact string the command builds (src/app/useCaseDiagramCommand.ts's
+    // `useCaseDiagramTitle`), em dash included, so the figure shows what the
+    // product shows. It cannot be imported: that module reaches for `vscode`.
+    title: `${useCaseModel.boundary.name} \u2014 derived use-case view`,
+  });
 
   const documents = new Map();
   const { origin, close } = await serve(documents);
@@ -361,13 +390,24 @@ async function main() {
 
   try {
     // --- PlantUML: two views of the same corpus -----------------------------
-    if (wanted('class-diagram.png') || wanted('sequence-diagram.png')) {
+    if (
+      wanted('class-diagram.png') ||
+      wanted('sequence-diagram.png') ||
+      wanted('activity-diagram.png') ||
+      wanted('use-case-diagram.png')
+    ) {
       const uml = await plantumlPage(context, origin);
       if (wanted('class-diagram.png')) {
         await drawPlantuml(uml, classSource, 'class-diagram.png');
       }
       if (wanted('sequence-diagram.png')) {
         await drawPlantuml(uml, sequenceSource, 'sequence-diagram.png');
+      }
+      if (wanted('activity-diagram.png')) {
+        await drawPlantuml(uml, activitySource, 'activity-diagram.png');
+      }
+      if (wanted('use-case-diagram.png')) {
+        await drawPlantuml(uml, useCaseSource, 'use-case-diagram.png');
       }
       await uml.close();
     }

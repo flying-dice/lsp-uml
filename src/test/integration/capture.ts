@@ -33,7 +33,7 @@ import * as vscode from 'vscode';
 
 import type { CallGraph, UmlModel } from '../../ir';
 import { buildScene3dModel } from '../../ir';
-import { VscodeCallGraphSource, VscodeSymbolSource } from '../../harvest';
+import { VscodeCallGraphSource, VscodeSymbolSource, VscodeUseCaseSource } from '../../harvest';
 import { sampleCallFlows } from '../../app/callFlowPass';
 
 const OUT_DIR = process.env.LSP_UML_CAPTURE_DIR ?? '';
@@ -162,6 +162,35 @@ describe('capture: harvesting lsp-uml with lsp-uml', function () {
         ` ${scene.flows.length} flows, notes ${JSON.stringify(scene.meta.notes ?? [])}`,
     );
     write(`${CORPUS ? 'corpus-' : ''}scene.json`, scene);
+  });
+
+  /**
+   * The derived use-case view (boards/project-backlog/34).
+   *
+   * `src/domain` and not `src`: the boundary has to have an *outside* for the
+   * picture to say anything, and in this corpus the arrow points
+   * `services → domain`. Aimed at `src` the whole tree is inside the boundary
+   * and the honest answer is an empty rectangle — a true diagram, and a useless
+   * gallery figure.
+   */
+  it('dumps a use-case view of a corpus folder that has callers', async function () {
+    if (!CORPUS) {
+      this.skip();
+    }
+    const useCases = new VscodeUseCaseSource();
+    for (const folder of ['src/domain', 'src/services']) {
+      const outcome = await useCases.harvestUseCases({
+        kind: 'folder',
+        uri: workspaceUri(...folder.split('/')).toString(),
+      });
+      const model = outcome.model;
+      console.log(
+        `[capture] use cases ${folder}: ${outcome.status} — ${model.useCases.length} use cases,` +
+          ` ${model.actors.length} actors, ${model.links.length} links,` +
+          ` scanned ${model.meta.caps.callablesQueried}/${model.meta.caps.callablesFound}`,
+      );
+      write(`corpus-usecases-${folder.replace(/\//gu, '-')}.json`, model);
+    }
   });
 
   it('dumps a call graph walked with the shipped defaults', async () => {

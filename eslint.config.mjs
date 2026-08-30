@@ -135,6 +135,9 @@ const PROVIDER_PROBE_SUITES = [
   'src/test/integration/hover.test.ts',
   // Card 12: readiness probes and the per-language capability table.
   'src/test/integration/matrix.test.ts',
+  // Card 34: measures reference vs incoming-call shapes, which is the evidence
+  // decisions/17-derived-use-case-view.md picks its provider on.
+  'src/test/integration/references.test.ts',
 ];
 
 export default tseslint.config(

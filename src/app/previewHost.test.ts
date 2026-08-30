@@ -88,6 +88,30 @@ describe('the preview host owns what is on screen', () => {
     expect(host.classDiagram).toBeUndefined();
   });
 
+  it('tells a sequence diagram from an activity diagram of the same walk', () => {
+    // Two pictures of one `CallGraph` (boards/project-backlog/35). The panel
+    // holds one at a time, so "which view am I looking at?" must have exactly
+    // one answer — and the source text is no help, since both are PlantUML.
+    const { host } = harness();
+    const graph = createCallGraph({ root: 'root', participants: [], nodes: [], calls: [] });
+
+    host.present(
+      { kind: 'sequence', title: 'Catalog.find', source: SAME_TEXT, graph, sourceUri: FILE },
+      sessionRequest({ kind: 'sequence', title: 'Sequence — Catalog.find' }),
+    );
+    expect(host.sequenceDiagram?.title).toBe('Catalog.find');
+    expect(host.activityDiagram).toBeUndefined();
+
+    host.present(
+      { kind: 'activity', title: 'Catalog.find', source: SAME_TEXT, graph, sourceUri: FILE },
+      sessionRequest({ kind: 'activity', title: 'Activity — Catalog.find' }),
+    );
+    expect(host.onScreen?.kind).toBe('activity');
+    expect(host.activityDiagram?.title).toBe('Catalog.find');
+    expect(host.sequenceDiagram).toBeUndefined();
+    expect(host.classDiagram).toBeUndefined();
+  });
+
   it('keeps one session on the preview target, replacing the previous one', () => {
     const { host, sessions } = harness();
 

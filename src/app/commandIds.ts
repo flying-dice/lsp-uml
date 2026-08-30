@@ -32,6 +32,10 @@ export const COMMAND_IDS = {
   generateClassDiagram: 'lsp-uml.generateClassDiagram',
   /** Sequence diagram for the callable under the cursor. */
   generateSequenceDiagram: 'lsp-uml.generateSequenceDiagram',
+  /** Activity diagram — the same walk as a call flow (decisions/18). */
+  generateActivityDiagram: 'lsp-uml.generateActivityDiagram',
+  /** The derived use-case view for the clicked folder (boards/project-backlog/34). */
+  generateUseCaseDiagram: 'lsp-uml.generateUseCaseDiagram',
   /** The class-diagram harvest, delivered to the interactive canvas. */
   openInCanvas: 'lsp-uml.openInCanvas',
   /** The experimental 3D system view (boards/project-backlog/30). */

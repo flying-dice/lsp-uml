@@ -55,15 +55,20 @@ export function slugify(value: string): string {
  *
  * A class diagram or a canvas is named after the **file or folder it came
  * from**, which is what makes `order-service.ts` → `order-service.puml`. A
- * sequence diagram is named after its **callable** instead: several sequence
- * diagrams come out of one file, and naming them all after the file would have
+ * sequence or activity diagram is named after its **callable** instead: several
+ * of those come out of one file, and naming them all after the file would have
  * each one propose to overwrite the last.
  */
 export function exportBaseName(
-  diagram: { readonly kind?: 'class' | 'sequence'; readonly sourceUri?: string } | undefined,
+  diagram:
+    | {
+        readonly kind?: 'class' | 'sequence' | 'activity' | 'usecase';
+        readonly sourceUri?: string;
+      }
+    | undefined,
   title: string,
 ): string {
-  if (diagram?.kind !== 'sequence' && diagram?.sourceUri !== undefined) {
+  if (!isCallableScoped(diagram?.kind) && diagram?.sourceUri !== undefined) {
     const name = basenameOfPath(pathOfUri(diagram.sourceUri));
     if (name !== '') {
       const slug = slugify(stripExtension(name));
@@ -75,6 +80,23 @@ export function exportBaseName(
   // The title is *not* extension-stripped: a title is a display string, not a
   // file name, and `OrderService.cancelOrder` would lose its method.
   return slugify(title) || 'diagram';
+}
+
+/**
+ * The two diagram kinds that are about a *callable* rather than a file — and so
+ * take their name from the title, which is the callable's qualified name.
+ *
+ * `undefined` counts as file-scoped: it is what the preview's untitled fallback
+ * passes (src/app/exportArtifacts.ts), and that fallback has a `sourceUri` or it
+ * has nothing.
+ */
+function isCallableScoped(
+  kind: 'class' | 'sequence' | 'activity' | 'usecase' | undefined,
+): boolean {
+  // `'usecase'` is deliberately absent: a derived use-case view is about a
+  // *folder*, so it takes its `.puml` name from that folder exactly as a
+  // folder-scoped class diagram does (decisions/17-derived-use-case-view.md).
+  return kind === 'sequence' || kind === 'activity';
 }
 
 /**

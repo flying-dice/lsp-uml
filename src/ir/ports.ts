@@ -40,6 +40,7 @@
 
 import type { CallGraph } from './callGraph';
 import type { HarvestScope, Position, SourceLocation, UmlModel } from './model';
+import type { UseCaseModel } from './useCase';
 
 /**
  * The one thing we need from a cancellation token. `vscode.CancellationToken`
@@ -221,4 +222,81 @@ export interface CallGraphSource {
     position: Position,
     options?: CallGraphOptions,
   ): Promise<CallGraphOutcome>;
+}
+
+// ---------------------------------------------------------------------------
+// The `UseCaseSource` port (decisions/17-derived-use-case-view.md)
+// ---------------------------------------------------------------------------
+
+/**
+ * A **third** port, and for the reason decision 08 gave for the second.
+ *
+ * A `UseCaseModel` is not a `UmlModel`, so folding this into `SymbolSource`
+ * would make that contract two ports wearing one name and would hand the
+ * class-diagram use case a capability it never exercises.
+ * {@link CallGraphSource} is closer in machinery — both walk VS Code's call
+ * hierarchy — but its contract is "walk *out* of this callable from a cursor",
+ * which is the opposite direction over a different unit of work. Three
+ * questions, three ports; the composition root wires all three to adapters that
+ * happen to share a provider.
+ *
+ * The failure policy is the same as both siblings': a server that cannot answer
+ * call hierarchy yields an *outcome*, never a rejection.
+ */
+
+export interface UseCaseOptions {
+  readonly cancellation?: CancellationLike;
+  readonly onProgress?: (progress: HarvestProgress) => void;
+  /**
+   * Upper bound on **symbols asked about** in one run. Each costs up to two
+   * provider round trips (`prepareCallHierarchy`, then `provideIncomingCalls`),
+   * so this is not the round-trip count; it is the count of things the picture
+   * could have been about. Past it the pass stops and the caveat reports how
+   * many of how many were scanned. Default 200 (decision 17).
+   */
+  readonly maxCallerLookups?: number;
+  /** Provider calls in flight. Default 4, like every other pass. */
+  readonly maxConcurrency?: number;
+  /** Glob (relative to the scope) limiting which files are enumerated. */
+  readonly include?: string;
+  /** Glob of paths to skip. Defaults to the usual dependency/build directories. */
+  readonly exclude?: string;
+  /** Upper bound on files visited. Default 500, as for a class harvest. */
+  readonly maxFiles?: number;
+  /**
+   * Workspace folder URIs, used to render an actor's module path relative to
+   * something a human recognises, and to decide what collapses into the single
+   * `external` actor. Defaults to the open folders.
+   */
+  readonly workspaceRoots?: readonly string[];
+}
+
+/**
+ * Why a request for a use-case view did or did not produce one. Three outcomes
+ * because the UI owes the user three different sentences:
+ *
+ * - `'ok'` — a model. Possibly with no use cases in it, which is a real answer:
+ *   nothing outside the scope calls into it.
+ * - `'no-symbols'` — the scope yielded nothing to ask about. An empty folder, a
+ *   folder of data files, or a server that never woke up; the model's notes say
+ *   which, as far as it can be known.
+ * - `'unsupported'` — callables were found, and the server answered no call
+ *   hierarchy for any of them. features/graceful-degradation.feature's case, and
+ *   it must be *said* rather than shown as an empty diagram.
+ */
+export type UseCaseOutcome =
+  | { readonly status: 'ok'; readonly model: UseCaseModel }
+  | { readonly status: 'no-symbols'; readonly model: UseCaseModel }
+  | { readonly status: 'unsupported'; readonly model: UseCaseModel };
+
+export interface UseCaseSource {
+  /**
+   * Analyse a folder's boundary: which of its callables receive calls from
+   * outside it, and which modules make them.
+   *
+   * Always resolves. A `file` or `workspace` scope is accepted and answered
+   * honestly — a file boundary is a legitimate, narrower question — but the
+   * gesture that produces one is a folder in the explorer.
+   */
+  harvestUseCases(scope: HarvestScope, options?: UseCaseOptions): Promise<UseCaseOutcome>;
 }

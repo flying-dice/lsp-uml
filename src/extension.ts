@@ -2,6 +2,7 @@ import * as vscode from 'vscode';
 
 import {
   COMMAND_IDS,
+  createActivityDiagramCommand,
   createCanvasCommand,
   createCanvasHost,
   createClassDiagramCommand,
@@ -13,11 +14,12 @@ import {
   createSequenceDiagramCommand,
   createSequenceHarvest,
   createThreeViewCommand,
+  createUseCaseDiagramCommand,
   defaultRenderer,
   pngExportScale,
 } from './app';
 import { createCanvasPanel } from './canvas';
-import { VscodeCallGraphSource, VscodeSymbolSource } from './harvest';
+import { VscodeCallGraphSource, VscodeSymbolSource, VscodeUseCaseSource } from './harvest';
 import { createPlantumlPreview } from './preview';
 import { createThreePanel } from './three';
 import type { LspUmlTestApi } from './testApi';
@@ -85,6 +87,10 @@ export function activate(context: vscode.ExtensionContext): LspUmlApi {
   // A second driven port, not a second method on the first: a `CallGraph` is
   // not a `UmlModel` (decisions/08-sequence-call-model.md).
   const calls = new VscodeCallGraphSource();
+  // A third driven port, for the third question (decisions/17). It walks the
+  // same call hierarchy as `calls` but in the opposite direction and over a
+  // folder rather than a cursor, which is a different contract, not a flag.
+  const useCases = new VscodeUseCaseSource();
 
   // ---- Delivery adapters. Each pushes itself onto context.subscriptions. ----
   const previewPanel = createPlantumlPreview(context);
@@ -133,6 +139,19 @@ export function activate(context: vscode.ExtensionContext): LspUmlApi {
     canvas,
     log,
   });
+  // The third client of that same walk (boards/project-backlog/35,
+  // decisions/18-call-flow-activity-view.md). Preview-only: an activity diagram
+  // has no canvas layout, so `lsp-uml.defaultRenderer` does not steer it.
+  const activityDiagram = createActivityDiagramCommand({
+    calls,
+    harvest: sequenceHarvest,
+    preview,
+    log,
+  });
+  // Folder-scoped like the class diagram, and preview-only: a use-case view has
+  // no canvas layout, so `lsp-uml.defaultRenderer` does not steer it
+  // (decisions/17-derived-use-case-view.md).
+  const useCaseDiagram = createUseCaseDiagramCommand({ useCases, preview, log });
   const threeView = createThreeViewCommand({ symbols, calls, view: threePanel, log });
 
   // The panel *forwards* "Expand Related Types" rather than acting on it: the
@@ -187,6 +206,21 @@ export function activate(context: vscode.ExtensionContext): LspUmlApi {
     // "sequence is PlantUML-only" limit the setting used to carry is gone.
     vscode.commands.registerCommand(COMMAND_IDS.generateSequenceDiagram, (resource?: vscode.Uri) =>
       defaultRenderer() === 'canvas' ? sequenceCanvas.run(resource) : sequenceDiagram.run(resource),
+    ),
+    // Editor-only for the same reason as the sequence command: the target is the
+    // callable under the cursor. Unsteered by `lsp-uml.defaultRenderer` — that
+    // setting picks between two peer renderers and the activity view has only
+    // one (decisions/18-call-flow-activity-view.md).
+    vscode.commands.registerCommand(COMMAND_IDS.generateActivityDiagram, (resource?: vscode.Uri) =>
+      activityDiagram.run(resource),
+    ),
+    // Explorer-first: a boundary is a *place in the tree*, so the gesture this
+    // is designed for is right-clicking a folder. The palette passes nothing and
+    // the use case falls back to the active editor's folder
+    // (boards/project-backlog/34). Unsteered by `lsp-uml.defaultRenderer` for
+    // the same reason the activity view is — there is only one renderer for it.
+    vscode.commands.registerCommand(COMMAND_IDS.generateUseCaseDiagram, (resource?: vscode.Uri) =>
+      useCaseDiagram.run(resource),
     ),
     // Same harvest as the class diagram, delivered to the interactive canvas
     // instead of the PlantUML preview (boards/project-backlog/09). Explicit by

@@ -36,10 +36,21 @@ export async function run(): Promise<void> {
     // signature pass depends on, so a format change is reported as "the shape
     // moved" rather than as a dozen wrong member strings.
     await import('./hover.test');
+    // Card 34: same idea one provider over — it measures what the reference and
+    // incoming-call providers answer, which is what the boundary pass reads.
+    await import('./references.test');
     await import('./harvest.test');
     await import('./preview.test');
     await import('./commands.test');
     await import('./sequenceCommand.test');
+    // Card 35: the same walk, drawn as a call flow. Straight after the sequence
+    // suite because the two share a harvest and a preview panel, and the last
+    // test in it asserts that the second gesture takes the panel from the first.
+    await import('./activityCommand.test');
+    // Card 34: the derived use-case view. After the two call-hierarchy suites
+    // because it walks the same provider in the opposite direction, and before
+    // the canvas ones because it takes the preview panel from them.
+    await import('./useCaseCommand.test');
     await import('./canvas.test');
     await import('./canvasRender.test');
     // The experimental 3D view (boards/project-backlog/30). After the canvas

@@ -27,8 +27,10 @@ export type {
 } from './canvasHost';
 export { createCanvasHost } from './canvasHost';
 export type {
+  GeneratedActivityDiagram,
   GeneratedDiagram,
   GeneratedSequenceDiagram,
+  GeneratedUseCaseDiagram,
   PreviewContent,
   PreviewHost,
   PreviewHostDeps,
@@ -141,6 +143,7 @@ export {
   defaultRenderer,
   pngExportScale,
   signatureLookup,
+  useCaseLookupBudget,
 } from './settings';
 
 /**
@@ -170,11 +173,37 @@ export {
  * step answers every failure mode in one voice; the two command modules do
  * nothing but deliver what it produced.
  */
-export type { Harvested, SequenceHarvest, SequenceHarvestDeps } from './sequenceHarvest';
+export type {
+  CallView,
+  Harvested,
+  SequenceHarvest,
+  SequenceHarvestDeps,
+} from './sequenceHarvest';
 export { DEFAULT_MAX_DEPTH, createSequenceHarvest, sequenceTitle } from './sequenceHarvest';
 
 export type { SequenceDiagramCommand, SequenceDiagramDeps } from './sequenceDiagramCommand';
 export { createSequenceDiagramCommand } from './sequenceDiagramCommand';
+
+/**
+ * The derived use-case view (boards/project-backlog/34,
+ * decisions/17-derived-use-case-view.md). Folder-scoped like the class diagram,
+ * behind its own port because a `UseCaseModel` is neither a `UmlModel` nor a
+ * `CallGraph`.
+ */
+export type { UseCaseDiagramCommand, UseCaseDiagramDeps } from './useCaseDiagramCommand';
+export {
+  createUseCaseDiagramCommand,
+  useCaseDiagramTitle,
+  useCaseTitle,
+} from './useCaseDiagramCommand';
+
+/**
+ * The activity view (boards/project-backlog/35,
+ * decisions/18-call-flow-activity-view.md): a third client of the same walk,
+ * drawing the call graph as a flow of actions rather than a conversation.
+ */
+export type { ActivityDiagramCommand, ActivityDiagramDeps } from './activityDiagramCommand';
+export { activityTitle, createActivityDiagramCommand } from './activityDiagramCommand';
 
 export type { SequenceCanvasCommand, SequenceCanvasDeps } from './sequenceCanvasCommand';
 export { createSequenceCanvasCommand } from './sequenceCanvasCommand';

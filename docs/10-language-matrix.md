@@ -47,6 +47,31 @@ Two of these contradict the desk research in docs/04 §4, and the measurement wi
 
 Call hierarchy was probed at a *type* name rather than a method name, so its column is not reported here: a `0` for rust-analyzer means "no call-hierarchy item for a struct", not "no call hierarchy". docs/04 spike correction 4 covers the method-level case for tsserver.
 
+## Use-case derivation: which servers answer *incoming* calls
+
+The derived use-case view (`decisions/17-derived-use-case-view.md`) asks a question no other view asks: `vscode.prepareCallHierarchy` at a member's identifier, then `vscode.provideIncomingCalls` on the item it returns. Everything else in this extension walks call hierarchy *outwards*; this walks it *in*.
+
+**Only TypeScript is measured.** `src/test/integration/references.test.ts` is a permanent probe against tsserver on `corpus/typescript`, and it is the evidence decision 17 chose its provider on. The other five rows of the matrix are **unmeasured for incoming calls** — the matrix suite probes type hierarchy and implementations, not this. A server without an incoming-call provider degrades honestly: the pass reports `unsupported`, the command says "the language server for … answers no call hierarchy, so callers cannot be found", and no empty diagram is drawn in place of that sentence.
+
+| Server | `provideIncomingCalls` at a method | notes |
+|---|---|---|
+| tsserver | **yes**, measured | 0-1 ms warm; names the calling function; carries `fromRanges` |
+| jdtls | not measured | — |
+| Pylance | not measured | — |
+| rust-analyzer | not measured | — |
+| gopls | not measured | — |
+| C# | not measured | the row is UNVERIFIED for everything |
+
+### What tsserver answers, exactly
+
+Two properties matter for the view, and both were measured rather than assumed.
+
+**It reports calls, not mentions.** Asked about `Notifier.notify` — an interface method — the *reference* provider returns two hits outside `src/domain`: the real call in `services/lendingService.ts` and the `implements` method declaration in `services/emailNotifier.ts`. Incoming calls returns the one call. Asked about the `Member` type, references returns five outside hits (an import, a re-export, three type positions) and incoming calls returns **zero**, because nothing in the corpus constructs a `Member`. That difference is why the view is built on incoming calls; a references-based view would claim `src/services` "uses Member" on the strength of a type annotation.
+
+**It follows virtual dispatch.** `LendingService.checkout` writes `item.loanPeriodDays()` against the abstract `MediaItem`. tsserver answers the incoming-call question for the base declaration *and* for `Book.loanPeriodDays` and `Dvd.loanPeriodDays`. The view shows all three, deliberately: each override is genuinely a callable the folder offers that the call can land on, and collapsing them into the base would be deciding the polymorphism does not matter.
+
+This is the property most likely to differ per server. A server that resolved only the static target would produce a shorter list — not a more correct one — and a folder's use-case view would look different between two languages holding the same design. Anyone extending the matrix should measure this first.
+
 ## Per-language findings
 
 ### TypeScript — the reference row

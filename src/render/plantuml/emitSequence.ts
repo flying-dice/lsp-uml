@@ -51,6 +51,7 @@
 import type { Call, CallGraph, CallNode, CallParticipant } from '../../ir';
 import { participantsInFirstUseOrder } from '../../ir';
 
+import { STATIC_CALL_CAVEAT } from './disclosures';
 import { AliasTable, sanitizeText } from './text';
 
 // ---------------------------------------------------------------------------
@@ -92,15 +93,16 @@ const EMPTY_SEQUENCE_HEADER: readonly string[] = DEFAULT_SEQUENCE_HEADER.filter(
   (directive) => directive !== 'autonumber',
 );
 
-/**
- * The body of the standing caveat. The wrapper around it is chosen at emit time
- * (see {@link footerBlocks}) because `note across` needs a lifeline to span.
+/*
+ * The body of the standing caveat used to be a `STATIC_CAVEAT` literal here.
+ * Since card 35 it lives in `./disclosures.ts` and is shared with the activity
+ * emitter — the two views are two pictures of the same walk, and decision 18
+ * requires this disclosure to carry over *verbatim*. Moving it made "verbatim" a
+ * property of the code rather than a promise in a doc comment.
+ *
+ * The wrapper around it is still chosen at emit time (see `footerBlocks`)
+ * because `note across` needs a lifeline to span.
  */
-const STATIC_CAVEAT = [
-  'Static call sites, not observed execution:',
-  'message order follows the order calls appear in the source,',
-  'and conditional or repeated execution is not shown.',
-];
 
 // ---------------------------------------------------------------------------
 // Entry point
@@ -345,9 +347,9 @@ function footerBlocks(
   }
 
   if (hasParticipants) {
-    blocks.push(['note across', ...STATIC_CAVEAT, 'end note']);
+    blocks.push(['note across', ...STATIC_CALL_CAVEAT, 'end note']);
   } else {
-    sections.push([...STATIC_CAVEAT]);
+    sections.push([...STATIC_CALL_CAVEAT]);
   }
 
   const bullets = (graph.meta.notes ?? []).map((note) => `* ${sanitizeText(note)}`);

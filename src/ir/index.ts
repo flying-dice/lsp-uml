@@ -55,6 +55,9 @@ export type {
   HarvestProgress,
   ResolvedCallable,
   SymbolSource,
+  UseCaseOptions,
+  UseCaseOutcome,
+  UseCaseSource,
 } from './ports';
 
 /** Which files a diagram was built from, and whether a URI is inside a scope (`./contributing.ts`). */
@@ -120,3 +123,34 @@ export {
   participantsInFirstUseOrder,
   withoutExternals,
 } from './callGraph';
+
+/**
+ * The use-case model — the derived use-case view's IR
+ * (decisions/17-derived-use-case-view.md). A third sibling of `UmlModel` and
+ * `CallGraph`: a bipartite graph with counted edges and a boundary, whose
+ * invariants neither of the other two can hold.
+ */
+export type {
+  ActorId,
+  CreateUseCaseModelInput,
+  UseCase,
+  UseCaseActor,
+  UseCaseBoundary,
+  UseCaseCaps,
+  UseCaseId,
+  UseCaseLink,
+  UseCaseMeta,
+  UseCaseModel,
+  UseCaseProvenance,
+} from './useCase';
+
+export {
+  EMPTY_USE_CASE_CAPS,
+  EXTERNAL_MODULE,
+  contributingUrisOfUseCases,
+  createUseCaseModel,
+  danglingLinks,
+  makeActorId,
+  makeUseCaseId,
+  orderedUseCaseModel,
+} from './useCase';

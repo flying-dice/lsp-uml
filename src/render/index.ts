@@ -15,10 +15,22 @@
  * DEAD 0.45) rather than left as an interface nothing implements twice.
  */
 
-export type { EmitClassDiagramOptions, EmitSequenceDiagramOptions } from './plantuml';
+export type {
+  ActionLabel,
+  EmitActivityDiagramOptions,
+  EmitClassDiagramOptions,
+  EmitSequenceDiagramOptions,
+  EmitUseCaseDiagramOptions,
+} from './plantuml';
 export {
+  DEFAULT_ACTIVITY_HEADER,
   DEFAULT_HEADER,
   DEFAULT_SEQUENCE_HEADER,
+  NO_BRANCHES_CAVEAT,
+  STATIC_CALL_CAVEAT,
+  emitActivityDiagram,
+  DEFAULT_USE_CASE_HEADER,
   emitClassDiagram,
   emitSequenceDiagram,
+  emitUseCaseDiagram,
 } from './plantuml';

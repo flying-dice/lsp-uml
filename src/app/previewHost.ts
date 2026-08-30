@@ -39,7 +39,7 @@
  * the invariants above against a fake panel.
  */
 
-import type { CallGraph, UmlModel } from '../ir';
+import type { CallGraph, UmlModel, UseCaseModel } from '../ir';
 import type { PlantumlPreview } from '../preview';
 import { PREVIEW_SESSION_ID, createDiagramSession } from './diagramSession';
 import type { DiagramSessionSpec } from './diagramSession';
@@ -79,16 +79,62 @@ export interface GeneratedSequenceDiagram {
 }
 
 /**
- * The two things the preview can be showing.
+ * An activity diagram in the preview — the same `CallGraph` as a sequence
+ * diagram, drawn as a call flow (decisions/18-call-flow-activity-view.md).
  *
- * Note what this union already is: `{ kind: 'class' | 'sequence', title,
- * source, sourceUri }` plus one extra field each — which is exactly
- * `PlantumlDiagram`, the export use case's vocabulary
+ * A separate member of the union rather than a flag on
+ * {@link GeneratedSequenceDiagram}, because the two are different pictures with
+ * different panel titles and different `.puml` file names, and "which one is the
+ * user looking at?" must have exactly one answer — the reason this host exists
+ * at all.
+ */
+export interface GeneratedActivityDiagram {
+  readonly kind: 'activity';
+  /** `LendingService.checkout` — the diagram and panel title. */
+  readonly title: string;
+  /** The exact PlantUML source passed to `preview.show`. */
+  readonly source: string;
+  readonly graph: CallGraph;
+  /** The document the walk started in, as a URI string. */
+  readonly sourceUri: string | undefined;
+}
+
+/**
+ * A derived use-case view in the preview
+ * (decisions/17-derived-use-case-view.md).
+ *
+ * The fourth member of the union, and the second one that is about a *folder*
+ * rather than a callable — but it is not a variant of {@link GeneratedDiagram}
+ * either: a class diagram is a `UmlModel`, this is a `UseCaseModel`, and the
+ * export command's `.puml` name and the panel title differ. One kind, one
+ * answer to "what is on screen".
+ */
+export interface GeneratedUseCaseDiagram {
+  readonly kind: 'usecase';
+  /** `src/domain` — the boundary path, and the diagram and panel title. */
+  readonly title: string;
+  /** The exact PlantUML source passed to `preview.show`. */
+  readonly source: string;
+  readonly model: UseCaseModel;
+  /** The folder the boundary was taken from, as a URI string. */
+  readonly sourceUri: string | undefined;
+}
+
+/**
+ * The four things the preview can be showing.
+ *
+ * Note what this union already is: `{ kind: 'class' | 'sequence' | 'activity' |
+ * 'usecase', title, source, sourceUri }` plus one extra field each — which is
+ * exactly `PlantumlDiagram`, the export use case's vocabulary
  * (src/app/exportCommand.ts). So the export command can be handed
  * {@link PreviewHost.onScreen} directly, and the two mapper functions that used
- * to sit in the composition root translating between the two shapes are gone.
+ * to sit in the composition root translating between the shapes are gone.
  */
-export type PreviewContent = GeneratedDiagram | GeneratedSequenceDiagram;
+export type PreviewContent =
+  | GeneratedDiagram
+  | GeneratedSequenceDiagram
+  | GeneratedActivityDiagram
+  | GeneratedUseCaseDiagram;
 
 /** The half of a {@link DiagramSessionSpec} a client owns. See {@link CanvasSessionRequest}. */
 export type PreviewSessionRequest = Omit<DiagramSessionSpec, 'id' | 'target'>;
@@ -120,6 +166,10 @@ export interface PreviewHost {
   readonly classDiagram: GeneratedDiagram | undefined;
   /** The sequence diagram in the preview, or `undefined` when it shows something else. */
   readonly sequenceDiagram: GeneratedSequenceDiagram | undefined;
+  /** The activity diagram in the preview, or `undefined` when it shows something else. */
+  readonly activityDiagram: GeneratedActivityDiagram | undefined;
+  /** The use-case view in the preview, or `undefined` when it shows something else. */
+  readonly useCaseDiagram: GeneratedUseCaseDiagram | undefined;
 }
 
 export function createPreviewHost(deps: PreviewHostDeps): PreviewHost {
@@ -148,6 +198,12 @@ export function createPreviewHost(deps: PreviewHostDeps): PreviewHost {
     },
     get sequenceDiagram(): GeneratedSequenceDiagram | undefined {
       return onScreen?.kind === 'sequence' ? onScreen : undefined;
+    },
+    get activityDiagram(): GeneratedActivityDiagram | undefined {
+      return onScreen?.kind === 'activity' ? onScreen : undefined;
+    },
+    get useCaseDiagram(): GeneratedUseCaseDiagram | undefined {
+      return onScreen?.kind === 'usecase' ? onScreen : undefined;
     },
   };
 }

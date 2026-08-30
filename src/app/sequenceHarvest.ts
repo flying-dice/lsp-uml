@@ -31,10 +31,20 @@
  * - **thrown** — the stack goes to the output channel; the user gets a sentence
  *   and a `Show Details` action.
  *
- * All four are answered here and nowhere else, so the two render targets cannot
+ * All four are answered here and nowhere else, so the render targets cannot
  * drift into telling the user different things about the same walk. A caller
  * that gets `undefined` back has nothing left to do: the user has already been
  * told what happened.
+ *
+ * ## A third client (card 35)
+ *
+ * `./activityDiagramCommand.ts` is the same walk again, drawn as an activity
+ * flow (decisions/18-call-flow-activity-view.md). It reuses this module rather
+ * than repeating it — the cursor resolution, the settings, the progress
+ * notification and all four failure sentences are identical — and the only thing
+ * it varies is the noun those sentences use, through {@link CallView}. If a
+ * future client needs to vary anything *else*, that is the signal this module
+ * has stopped being shared and should be split rather than parameterised.
  */
 
 import * as vscode from 'vscode';
@@ -54,6 +64,28 @@ const CONFIG_SECTION = 'lsp-uml.sequence';
  */
 export const DEFAULT_MAX_DEPTH = 3;
 
+/**
+ * Which call-graph view asked for the walk (boards/project-backlog/35).
+ *
+ * The walk is byte-for-byte identical for all of them — same cursor, same port,
+ * same settings — and this changes **nothing but the wording** of the four
+ * sentences below and the log prefix. It exists because "one voice" means one
+ * voice *per gesture*: telling someone who asked for an activity diagram that "a
+ * sequence diagram needs a function or method" is not the same voice, it is the
+ * wrong one.
+ *
+ * Note what is deliberately not here: no branch on `view` reaches the port, the
+ * options, or the graph. If one ever does, this parameter has outgrown its job
+ * and the harvest should be split rather than switched.
+ */
+export type CallView = 'sequence' | 'activity';
+
+/** What each view calls its own picture. The article is part of it — "an activity". */
+const VIEW_NOUNS: Record<CallView, string> = {
+  sequence: 'a sequence diagram',
+  activity: 'an activity diagram',
+};
+
 export interface SequenceHarvestDeps {
   readonly calls: CallGraphSource;
   /** The `LSP UML` output channel; owned and disposed by the composition root. */
@@ -72,23 +104,27 @@ export interface SequenceHarvest {
   /**
    * Resolve the cursor, walk from it, and answer every failure mode.
    *
-   * `undefined` means "the user has already been told what happened".
+   * `undefined` means "the user has already been told what happened". `view`
+   * only picks the noun those answers use (see {@link CallView}).
    */
-  resolveAndHarvest(resource: vscode.Uri | undefined): Promise<Harvested | undefined>;
+  resolveAndHarvest(
+    resource: vscode.Uri | undefined,
+    view?: CallView,
+  ): Promise<Harvested | undefined>;
   /**
    * The one-line summary a fresh diagram earns in the status bar. Shared so the
-   * two targets cannot drift into telling the user different things about the
+   * render targets cannot drift into telling the user different things about the
    * same walk.
    */
   reportCaveats(title: string, graph: CallGraph): void;
   /** Append the run's counts and caveats to the output channel. */
-  logRun(callable: ResolvedCallable, graph: CallGraph): void;
+  logRun(callable: ResolvedCallable, graph: CallGraph, view?: CallView): void;
 }
 
 export function createSequenceHarvest(deps: SequenceHarvestDeps): SequenceHarvest {
-  function logRun(callable: ResolvedCallable, graph: CallGraph): void {
+  function logRun(callable: ResolvedCallable, graph: CallGraph, view: CallView = 'sequence'): void {
     deps.log.appendLine(
-      `[${graph.meta.generatedAt}] sequence ${callable.qualifiedName}: ` +
+      `[${graph.meta.generatedAt}] ${view} ${callable.qualifiedName}: ` +
         `${graph.participants.length} participants, ${graph.calls.length} messages, ` +
         `maxDepth ${graph.meta.maxDepth}, includeExternal ${graph.meta.includeExternal}` +
         (graph.meta.truncated ? ' (truncated at depth)' : ''),
@@ -100,11 +136,13 @@ export function createSequenceHarvest(deps: SequenceHarvestDeps): SequenceHarves
 
   async function resolveAndHarvest(
     resource: vscode.Uri | undefined,
+    view: CallView = 'sequence',
   ): Promise<Harvested | undefined> {
+    const noun = VIEW_NOUNS[view];
     const editor = resolveEditor(resource);
     if (editor === undefined) {
       void vscode.window.showWarningMessage(
-        'LSP UML: open a file and put the cursor inside a function or method to generate a sequence diagram.',
+        `LSP UML: open a file and put the cursor inside a function or method to generate ${noun}.`,
       );
       return undefined;
     }
@@ -122,9 +160,9 @@ export function createSequenceHarvest(deps: SequenceHarvestDeps): SequenceHarves
       // The port contracts not to reject (src/ir/ports.ts), so this is a bug
       // rather than a weak language server. The stack goes to the channel; the
       // user gets a sentence.
-      deps.log.appendLine(`[error] sequence diagram: ${describeError(error)}`);
+      deps.log.appendLine(`[error] ${view} diagram: ${describeError(error)}`);
       void vscode.window
-        .showErrorMessage('LSP UML: could not build a sequence diagram.', 'Show Details')
+        .showErrorMessage(`LSP UML: could not build ${noun}.`, 'Show Details')
         .then((choice) => {
           if (choice === 'Show Details') {
             deps.log.show(true);
@@ -135,10 +173,10 @@ export function createSequenceHarvest(deps: SequenceHarvestDeps): SequenceHarves
 
     if (outcome.status === 'no-callable') {
       deps.log.appendLine(
-        `[sequence] no callable at ${basenameOfUri(editor.document.uri)}:${position.line + 1}`,
+        `[${view}] no callable at ${basenameOfUri(editor.document.uri)}:${position.line + 1}`,
       );
       void vscode.window.showInformationMessage(
-        'LSP UML: a sequence diagram needs a function or method — put the cursor inside one and try again.',
+        `LSP UML: ${noun} needs a function or method — put the cursor inside one and try again.`,
       );
       return undefined;
     }
@@ -147,11 +185,11 @@ export function createSequenceHarvest(deps: SequenceHarvestDeps): SequenceHarves
       // features/graceful-degradation.feature: name the capability and the
       // symbol, so the user knows it is the server and not their cursor.
       deps.log.appendLine(
-        `[sequence] ${outcome.callable.qualifiedName}: the language server returned no call-hierarchy item`,
+        `[${view}] ${outcome.callable.qualifiedName}: the language server returned no call-hierarchy item`,
       );
       void vscode.window
         .showWarningMessage(
-          `LSP UML: the active language server does not provide call hierarchy for ${outcome.callable.qualifiedName}, so no sequence diagram can be built.`,
+          `LSP UML: the active language server does not provide call hierarchy for ${outcome.callable.qualifiedName}, so no ${view} diagram can be built.`,
           'Show Details',
         )
         .then((choice) => {
@@ -163,7 +201,7 @@ export function createSequenceHarvest(deps: SequenceHarvestDeps): SequenceHarves
     }
 
     const { callable, graph } = outcome;
-    logRun(callable, graph);
+    logRun(callable, graph, view);
     return { callable, graph, uri, position };
   }
 

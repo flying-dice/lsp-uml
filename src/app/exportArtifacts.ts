@@ -87,7 +87,7 @@ export interface ExportArtifact {
 
 /** A PlantUML diagram the host still has the source of. */
 export interface PlantumlDiagram {
-  readonly kind: 'class' | 'sequence';
+  readonly kind: 'class' | 'sequence' | 'activity' | 'usecase';
   readonly title: string;
   readonly source: string;
   /** The file or folder it was generated from, as a URI string. */

@@ -178,6 +178,168 @@ file has no bodies to walk into.
 
 ---
 
+## Generating an activity diagram
+
+**LSP UML: Activity Diagram** (`lsp-uml.generateActivityDiagram`) — palette or
+editor context menu, same gesture as the sequence diagram and pointed at the same
+thing: the **callable under your cursor**.
+
+It is the same walk drawn a different way. A sequence diagram shows a
+conversation between participants; an activity diagram shows the work as a flow
+you read straight down — `start`, an action per call in source order, `stop`.
+Both come from one call graph, one pair of settings and one set of caveats, so
+you can switch between them without wondering whether they agree.
+
+What you get:
+
+- **An action per call**, labelled `Owner.callee()` — `:Catalog.find();`,
+  `:Member.addLoan();`. The owner is on the label rather than implied, so a call
+  is attributable wherever it sits in the flow.
+- **A partition per expanded call**, labelled with the entity or module whose
+  code is running. `:Catalog.find();` followed by
+  `partition "Catalog" { :Repository.get(); }` reads as "call `Catalog.find`;
+  inside `Catalog`, it calls `Repository.get`". The boxes nest as deep as the walk
+  went.
+- **Depth and externals from the same two settings** as the sequence view —
+  `lsp-uml.sequence.maxDepth` and `lsp-uml.sequence.includeExternal`. There is
+  deliberately no `lsp-uml.activity.*`: it is one walk, so it gets one set of
+  knobs (decisions/18-call-flow-activity-view.md).
+- **Truncation marked on the action it stopped at**:
+  `note right: depth limit 3 reached — calls made by find() are not shown`. The
+  action still appears, because an action with nothing under it would read as
+  "this callee calls nothing".
+- **Recursion annotated, not looped**: `recursive call — overdueFine() is not
+  expanded again`, on an action drawn exactly once.
+
+### What it will not show you — and why
+
+**No decision diamonds. Ever.** This is the honest limit of the whole view, and
+it is worth being blunt about: a language server exposes declarations and call
+edges, and nothing at all about control flow. There is no request that returns a
+method's branches. So a diamond would be an invention — a claim that the flow
+splits *here* on *this* condition, every part of which we made up.
+
+Every activity diagram therefore carries this, whether or not the code branches:
+
+> Conditional logic is not visible to the language server:
+> this shows calls in source order, not branches.
+
+…directly under the standing static-call note the sequence view carries too. The
+practical consequence: **a method with an `if` and a method without one produce
+the same diagram**, and the code is the only place the difference lives.
+
+Two more things are deliberately absent for the same reason:
+
+- **No fork/join for fan-out.** Three calls from one caller are drawn one under
+  another. A fork means "these run in parallel", and nothing observed says they
+  do — all we know is the order the call sites are written in.
+- **No loop arrow for recursion.** A loop is control flow too. What the walk
+  knows is that it declined to expand a callee already on its path, which is a
+  fact about the walk, not about the program.
+
+The activity view is PlantUML-preview only; `lsp-uml.defaultRenderer` does not
+steer it, because there is no canvas layout for it to steer to.
+
+---
+
+## Deriving a use-case view
+
+**LSP UML: Use Case Diagram (derived)** (`lsp-uml.generateUseCaseDiagram`) —
+right-click a **folder** in the Explorer. That is the gesture this one is built
+for: a boundary is a place in the tree. The palette works too and uses the folder
+your active editor is in; so does right-clicking a file, which widens to its
+folder rather than answering the narrower question you did not ask.
+
+### What it actually shows
+
+The word *derived* in the command title is load-bearing. This is not a
+requirements diagram, and it will never invent a human actor. What it draws is a
+measurable fact about your code, in use-case notation:
+
+- **The system boundary is the folder.** Nothing is inferred about where your
+  module "really" begins; you pointed at a directory and that directory is the
+  box.
+- **A use case is a callable inside the folder that receives a call from
+  outside it.** Methods and constructors, found by asking the language server's
+  incoming-call provider about each one.
+- **An actor is a calling module** — the directory the caller's file lives in,
+  named relative to your workspace root: `src/services`, `src/api`. Callers
+  outside the workspace collapse into one `external` actor.
+- **A link carries its call-site count.** `x3` on an arrow means three places in
+  that module you can go and look at. An unlabelled arrow means one.
+
+So `src/domain` in the test corpus draws a boundary holding `Member.addLoan`,
+`MediaItem.describe`, `Loan.constructor` and friends, with one actor:
+`src/services`. Point it at `src/services` instead and you get the boundary and
+nothing in it, because in that corpus nothing calls back the other way — which
+is a real and useful answer, not a failure.
+
+### What it will not show you — and why
+
+**An actor here is a module, not a person.** The diagram says so itself, in a
+legend on every single view:
+
+> A derived use-case view, not a requirements model:
+> an actor here is a calling module, never a person or an external system,
+> and a use case is a callable that receives calls from outside this folder.
+> Only calls a static call hierarchy can see are counted.
+
+**A callable with no outside caller is not shown — and that is not the same as
+unused.** A framework entry point, a CLI handler, an event callback, anything
+invoked by a runtime or by reflection: all of them are called from somewhere no
+static call hierarchy can see. The view refuses to stay quiet about it and prints
+the size of the set it is not drawing:
+
+> 26 scanned callable(s) had no caller outside the boundary and are not drawn.
+> That is not the same as unused: an entry point invoked by a framework, a
+> runtime or reflection is called from somewhere static call hierarchy cannot
+> see.
+
+**Only members of types are candidates.** A folder written as free functions at
+file scope has no use cases this way, because the symbol mapping treats a
+top-level function as a member of nothing. You get an honest empty answer naming
+that reason, not a wrong one.
+
+**Visibility is never guessed.** `DocumentSymbol` carries no modifiers, so
+"public" is not knowable. Every callable member is asked about and the evidence
+decides: a genuinely private method cannot be called from outside the folder, so
+it produces no link and never appears. That is why the copy says "receives calls
+from outside" rather than "public API".
+
+**A call through an abstract type reaches every implementation the server names.**
+Asked about `MediaItem.loanPeriodDays`, tsserver answers for the base declaration
+*and* for `Book.loanPeriodDays` and `Dvd.loanPeriodDays`, because the call site
+writes `item.loanPeriodDays()` against the base. All three are shown. Each really
+is a callable the folder offers that the call can land on, and collapsing them
+would be deciding the polymorphism away. This varies by server — see
+docs/10-language-matrix.md.
+
+### The lookup budget
+
+`lsp-uml.useCase.maxCallerLookups` (default 200) bounds how many callables one
+scan asks about, because each costs up to two call-hierarchy requests and a
+whole-`src` gesture would otherwise be hundreds of round trips. The cap is never
+silent — when it bites, the legend says so:
+
+> Scanned 200 of 640 callables; the lookup budget (200) stopped the scan, so
+> callers of the rest are unknown.
+
+Callables are visited in a stable order, so a capped run is reproducible rather
+than arbitrary. Narrow the folder for a complete picture, or raise the budget.
+
+### Live update, and the one edit it misses
+
+The view is a live diagram like the others: save a file **inside the boundary**
+and it re-derives. An edit *outside* the boundary — adding a call in a caller
+module — genuinely changes what the view should say, and a save there does not
+trigger it; use **LSP UML: Refresh Diagram**. The session watches the files the
+diagram is drawn from, and a caller's file is not one of them.
+
+The use-case view is PlantUML-preview only; `lsp-uml.defaultRenderer` does not
+steer it, because there is no canvas layout for it to steer to.
+
+---
+
 ## Reading completeness notes
 
 Assume every diagram is partial until it says otherwise — that is the honest

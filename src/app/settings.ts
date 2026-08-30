@@ -60,6 +60,37 @@ export function signatureLookup(): 'on' | 'off' {
 }
 
 /** Bounds match the `package.json` schema; a hand-edited settings file may not. */
+export const MIN_USE_CASE_LOOKUPS = 10;
+export const MAX_USE_CASE_LOOKUPS = 2_000;
+export const DEFAULT_USE_CASE_LOOKUPS = 200;
+
+/**
+ * `lsp-uml.useCase.maxCallerLookups`
+ * (decisions/17-derived-use-case-view.md, card 34).
+ *
+ * How many callables a boundary scan asks "who calls you?" about. 200 by
+ * default, which covers a normal folder and stops a whole-`src` gesture from
+ * becoming hundreds of round trips. It is a *cap*, never a silent one: past it
+ * the view's legend says how many of how many were scanned.
+ *
+ * Read here rather than in `src/harvest/`, for the reason
+ * {@link signatureLookup} gives — that package is settings-free by contract and
+ * takes the answer as a `UseCaseOptions` field (src/ir/ports.ts).
+ */
+export function useCaseLookupBudget(): number {
+  const value = vscode.workspace
+    .getConfiguration(CONFIG_SECTION)
+    .get<number>('useCase.maxCallerLookups', DEFAULT_USE_CASE_LOOKUPS);
+  return clampLookups(value);
+}
+
+export function clampLookups(value: unknown): number {
+  if (typeof value !== 'number' || !Number.isFinite(value)) {
+    return DEFAULT_USE_CASE_LOOKUPS;
+  }
+  return Math.min(MAX_USE_CASE_LOOKUPS, Math.max(MIN_USE_CASE_LOOKUPS, Math.floor(value)));
+}
+
 export const MIN_PNG_SCALE = 1;
 export const MAX_PNG_SCALE = 8;
 export const DEFAULT_PNG_SCALE = 2;

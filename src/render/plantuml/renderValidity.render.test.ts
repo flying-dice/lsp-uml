@@ -56,20 +56,28 @@ import type {
   UmlMember,
   UmlModel,
   UmlRelationship,
+  UseCaseModel,
 } from '../../ir';
 import {
   COMPLETENESS_FULL,
   createCallGraph,
   createModel,
+  createUseCaseModel,
+  makeActorId,
   makeEntityId,
   makeExternalParticipantId,
   makeParticipantId,
+  makeUseCaseId,
 } from '../../ir';
 
 import type { EmitClassDiagramOptions } from './emit';
 import { emitClassDiagram } from './emit';
 import type { EmitSequenceDiagramOptions } from './emitSequence';
 import { emitSequenceDiagram } from './emitSequence';
+import type { EmitActivityDiagramOptions } from './emitActivity';
+import { emitActivityDiagram } from './emitActivity';
+import type { EmitUseCaseDiagramOptions } from './emitUseCase';
+import { emitUseCaseDiagram } from './emitUseCase';
 
 // ---------------------------------------------------------------------------
 // The engine, in a browser
@@ -545,6 +553,222 @@ const HOSTILE_GRAPH: CallGraph = createCallGraph({
   meta: { generatedAt: AT, maxDepth: 1, notes: ['A note with "quotes" and a -- dash.'] },
 });
 
+/**
+ * Three levels of nesting, all of them entered from a different owner
+ * (boards/project-backlog/35).
+ *
+ * The sequence emitter draws depth as `activate`/`deactivate` on a lifeline;
+ * `emitActivityDiagram` draws it as a `partition` inside a `partition` inside a
+ * `partition`, which is a construct nothing else in this suite produces and which
+ * `activity-beta` parses with its own rules. `HOSTILE_GRAPH` covers what happens
+ * when the labels on those boxes are hostile; this covers the boxes themselves.
+ */
+const DEEP_GRAPH: CallGraph = createCallGraph({
+  root: CHECKOUT,
+  participants: [
+    participant(SERVICE_P, 'LendingService'),
+    participant(CATALOG_P, 'Catalog'),
+    participant(REPO_P, 'Repository'),
+    participant(BOX_P, 'Box<T>'),
+  ],
+  nodes: [
+    { id: CHECKOUT, participantId: SERVICE_P, symbolName: 'checkout', isExternal: false },
+    { id: FIND, participantId: CATALOG_P, symbolName: 'find', isExternal: false },
+    { id: GET, participantId: REPO_P, symbolName: 'get', isExternal: false },
+    { id: BOX_OF, participantId: BOX_P, symbolName: 'of<T>', isExternal: false },
+    { id: OVERDUE, participantId: SERVICE_P, symbolName: 'overdueFine', isExternal: false },
+  ],
+  calls: [
+    call(CHECKOUT, FIND, 1, 0),
+    call(FIND, GET, 2, 1),
+    call(GET, BOX_OF, 3, 2),
+    // A nested call back into the *root's own* owner: the case a group-by-entity
+    // partition rule would have flattened (decisions/18).
+    call(GET, OVERDUE, 3, 3, 'truncated'),
+    call(CHECKOUT, OVERDUE, 1, 4),
+  ],
+  meta: {
+    generatedAt: AT,
+    maxDepth: 3,
+    includeExternal: false,
+    notes: ['Depth limit 3 stopped 1 branch.'],
+  },
+});
+
+// --- use-case models --------------------------------------------------------
+
+/*
+ * The use-case emitter's own hostile set (boards/project-backlog/34). Its shapes
+ * are different from the other two emitters', so the fixtures are too: a
+ * `rectangle` with a body, a `rectangle` with none, arrow labels, and a `legend`
+ * that is the *only* thing on the page in the degenerate case.
+ */
+
+const DOMAIN_DIR = 'file:///w/corpus/typescript/src/domain';
+const MEMBER_URI = `${DOMAIN_DIR}/member.ts`;
+
+const USE_CASE_CAPS = {
+  maxCallerLookups: 200,
+  callablesFound: 14,
+  callablesQueried: 14,
+  callablesWithoutExternalCallers: 9,
+};
+
+/** What a real `corpus/typescript/src/domain` boundary scan produces. */
+const CORPUS_USE_CASES: UseCaseModel = createUseCaseModel({
+  boundary: { name: 'src/domain', uri: DOMAIN_DIR },
+  useCases: [
+    {
+      id: makeUseCaseId(DOMAIN, 'MediaItem.describe'),
+      name: 'MediaItem.describe',
+      detail: '(): string',
+      location: { uri: DOMAIN, range: { start: { line: 12, character: 2 }, end: { line: 14, character: 3 } } },
+      externalCallerCount: 1,
+    },
+    {
+      id: makeUseCaseId(DOMAIN, 'MediaItem.loanPeriodDays'),
+      name: 'MediaItem.loanPeriodDays',
+      location: { uri: DOMAIN, range: { start: { line: 9, character: 2 }, end: { line: 9, character: 30 } } },
+      externalCallerCount: 1,
+    },
+    {
+      id: makeUseCaseId(MEMBER_URI, 'Member.addLoan'),
+      name: 'Member.addLoan',
+      location: { uri: MEMBER_URI, range: { start: { line: 11, character: 2 }, end: { line: 13, character: 3 } } },
+      externalCallerCount: 2,
+    },
+    {
+      id: makeUseCaseId(DOMAIN, 'Box<T>.of'),
+      name: 'Box<T>.of',
+      location: { uri: DOMAIN, range: { start: { line: 40, character: 2 }, end: { line: 42, character: 3 } } },
+      externalCallerCount: 1,
+    },
+  ],
+  actors: [
+    {
+      id: makeActorId('src/services'),
+      name: 'src/services',
+      location: {
+        uri: 'file:///w/corpus/typescript/src/services',
+        range: { start: { line: 0, character: 0 }, end: { line: 0, character: 0 } },
+      },
+    },
+    { id: makeActorId('external'), name: 'external' },
+  ],
+  links: [
+    { actorId: makeActorId('external'), useCaseId: makeUseCaseId(DOMAIN, 'Box<T>.of'), callSiteCount: 1 },
+    {
+      actorId: makeActorId('src/services'),
+      useCaseId: makeUseCaseId(MEMBER_URI, 'Member.addLoan'),
+      callSiteCount: 4,
+    },
+    {
+      actorId: makeActorId('src/services'),
+      useCaseId: makeUseCaseId(DOMAIN, 'MediaItem.describe'),
+      callSiteCount: 1,
+    },
+    {
+      actorId: makeActorId('src/services'),
+      useCaseId: makeUseCaseId(DOMAIN, 'MediaItem.loanPeriodDays'),
+      callSiteCount: 1,
+    },
+  ],
+  meta: {
+    generatedAt: AT,
+    caps: USE_CASE_CAPS,
+    notes: [
+      'Scanned 200 of 640 callables; the lookup budget (200) stopped the scan.',
+      '9 scanned callable(s) had no caller outside the boundary and are not drawn.',
+    ],
+  },
+});
+
+/** Nothing calls in: a boxless `rectangle` and a legend, and nothing else. */
+const NO_USE_CASES: UseCaseModel = createUseCaseModel({
+  boundary: { name: 'src/services', uri: 'file:///w/corpus/typescript/src/services' },
+  meta: {
+    generatedAt: AT,
+    caps: { ...USE_CASE_CAPS, callablesWithoutExternalCallers: 14 },
+    notes: ['The language server returned no call hierarchy for any callable in this folder.'],
+  },
+});
+
+/** Names a server really can hand back, in every label position this emitter has. */
+const HOSTILE_USE_CASES: UseCaseModel = createUseCaseModel({
+  boundary: { name: 'src/{weird}."scoped"' },
+  useCases: [
+    {
+      id: makeUseCaseId(DOMAIN, 'Weird."quoted".{braced}'),
+      name: 'Weird."quoted".{braced}',
+      detail: '(x: "lit") => number',
+      location: { uri: DOMAIN, range: { start: { line: 0, character: 0 }, end: { line: 1, character: 0 } } },
+      externalCallerCount: 1,
+    },
+    {
+      id: makeUseCaseId(DOMAIN, 'Ünïcödé—Name.rectangle'),
+      name: 'Ünïcödé—Name.rectangle',
+      location: { uri: DOMAIN, range: { start: { line: 2, character: 0 }, end: { line: 3, character: 0 } } },
+      externalCallerCount: 1,
+    },
+    {
+      // A declared name beside a derived one — the annotation path decision 17
+      // shapes the model for, rendered before anything writes it.
+      id: makeUseCaseId(DOMAIN, 'LendingService.checkout'),
+      name: 'LendingService.checkout',
+      location: { uri: DOMAIN, range: { start: { line: 5, character: 0 }, end: { line: 6, character: 0 } } },
+      externalCallerCount: 1,
+      provenance: 'declared',
+      declaredName: 'Check out a "book"',
+    },
+  ],
+  actors: [
+    { id: makeActorId('src/a "b" {c}'), name: 'src/a "b" {c}' },
+    { id: makeActorId('src/-- dashed'), name: 'src/-- dashed' },
+  ],
+  links: [
+    {
+      actorId: makeActorId('src/a "b" {c}'),
+      useCaseId: makeUseCaseId(DOMAIN, 'Weird."quoted".{braced}'),
+      callSiteCount: 12,
+    },
+    {
+      actorId: makeActorId('src/-- dashed'),
+      useCaseId: makeUseCaseId(DOMAIN, 'Ünïcödé—Name.rectangle'),
+      callSiteCount: 1,
+    },
+    // Deliberately dangling: the emitter must comment it out, and a comment must
+    // not take the diagram down with it.
+    { actorId: makeActorId('src/ghost'), useCaseId: 'ghost', callSiteCount: 1 },
+  ],
+  meta: {
+    generatedAt: AT,
+    caps: USE_CASE_CAPS,
+    notes: ['A note with "quotes", {braces} and a -- dash.'],
+  },
+});
+
+/** One actor, one use case, no caveats at all — the smallest real picture. */
+const MINIMAL_USE_CASES: UseCaseModel = createUseCaseModel({
+  boundary: { name: 'src/domain' },
+  useCases: [
+    {
+      id: makeUseCaseId(MEMBER_URI, 'Member.addLoan'),
+      name: 'Member.addLoan',
+      location: { uri: MEMBER_URI, range: { start: { line: 11, character: 2 }, end: { line: 13, character: 3 } } },
+      externalCallerCount: 1,
+    },
+  ],
+  actors: [{ id: makeActorId('src/services'), name: 'src/services' }],
+  links: [
+    {
+      actorId: makeActorId('src/services'),
+      useCaseId: makeUseCaseId(MEMBER_URI, 'Member.addLoan'),
+      callSiteCount: 1,
+    },
+  ],
+  meta: { generatedAt: AT, caps: USE_CASE_CAPS },
+});
+
 // ---------------------------------------------------------------------------
 // Option matrices — every switch each emitter exposes
 // ---------------------------------------------------------------------------
@@ -570,6 +794,38 @@ const CLASS_OPTIONS: readonly EmitClassDiagramOptions[] = (['none', 'directory']
 
 const SEQUENCE_OPTIONS: readonly EmitSequenceDiagramOptions[] = [
   { title: 'LendingService.checkout' },
+];
+
+/**
+ * The activity emitter's two output shapes (boards/project-backlog/35).
+ *
+ * `declaredNames` is the authored-annotation seam decision 18 records: nothing
+ * populates it yet, but when something does it changes what an action label
+ * *is* — arbitrary human prose inside `:…;` rather than a symbol name — and adds
+ * a provenance line to the legend. Both belong in front of the engine now rather
+ * than the first time a tag is parsed.
+ */
+const ACTIVITY_OPTIONS: readonly EmitActivityDiagramOptions[] = [
+  { title: 'LendingService.checkout' },
+  {
+    title: 'LendingService.checkout',
+    declaredNames: new Map([
+      [FIND, 'Validate the loan request'],
+      // A declared name is prose, and prose is where the punctuation lives.
+      [GET, 'Fetch "the" item; then stop'],
+    ]),
+  },
+];
+
+/**
+ * The use-case emitter has one switch, and the title is not decorative here: it
+ * is where the "derived use-case view" wording lands, and an em dash in a
+ * `title` line is exactly the kind of thing that has broken a diagram before.
+ * Both values are swept.
+ */
+const USE_CASE_OPTIONS: readonly EmitUseCaseDiagramOptions[] = [
+  {},
+  { title: 'src/domain — derived use-case view' },
 ];
 
 function describeOptions(options: object): string {
@@ -683,6 +939,73 @@ describe('emitSequenceDiagram renders', () => {
           source: emitSequenceDiagram(graph, options),
         })),
         graph === CORPUS_GRAPH ? [false, true] : [false],
+      );
+    }, 300_000);
+  }
+});
+
+/**
+ * `activity-beta` is a *different parser* inside PlantUML, with adjacency rules
+ * of its own that no golden test can discover — which is exactly the lesson card
+ * 25 paid for on the sequence side. Every shape `emitActivityDiagram` can produce
+ * meets the engine here: nested partitions, a `note right` inside one, a note as
+ * the last thing before `stop`, a bare `start`/`stop` with nothing between them,
+ * a `legend` after `stop`, and hostile text in both an action label and a box
+ * label.
+ */
+describe('emitActivityDiagram renders', () => {
+  const graphs: readonly { readonly name: string; readonly graph: CallGraph }[] = [
+    { name: 'the corpus graph — recursion, truncation, externals, caveats', graph: CORPUS_GRAPH },
+    { name: 'three levels of nested partitions', graph: DEEP_GRAPH },
+    { name: 'a root with no outgoing calls', graph: NO_CALLS_GRAPH },
+    { name: 'a graph with no participants at all', graph: NOTHING_GRAPH },
+    { name: 'an action whose callee has no node', graph: DANGLING_GRAPH },
+    { name: 'hostile action and partition labels', graph: HOSTILE_GRAPH },
+  ];
+
+  for (const { name, graph } of graphs) {
+    it(`${name}, across every option combination`, async () => {
+      await sweep(
+        ACTIVITY_OPTIONS.map((options) => ({
+          label: `emitActivityDiagram(${name}, ${describeOptions({
+            ...options,
+            declaredNames: options.declaredNames === undefined ? undefined : 'set',
+          })})`,
+          source: emitActivityDiagram(graph, options),
+        })),
+        graph === CORPUS_GRAPH || graph === DEEP_GRAPH ? [false, true] : [false],
+      );
+    }, 300_000);
+  }
+});
+
+/**
+ * A use-case diagram is a *third* PlantUML dialect, and it shares nothing with
+ * the two above except the wrapper: `rectangle`, `usecase`, `actor` and a
+ * `left to right direction` directive. Card 25's lesson is that a construct
+ * valid in one diagram type can abandon another one entirely, so every shape
+ * this emitter can produce meets the engine here: a rectangle with a body, a
+ * rectangle with none (the degenerate case, where the legend is the only other
+ * thing on the page), a commented-out link, labelled and unlabelled arrows, and
+ * hostile text in the boundary label, an actor label, a use-case label and a
+ * note.
+ */
+describe('emitUseCaseDiagram renders', () => {
+  const models: readonly { readonly name: string; readonly model: UseCaseModel }[] = [
+    { name: 'a corpus/typescript-shaped boundary with caveats', model: CORPUS_USE_CASES },
+    { name: 'a boundary nothing calls into', model: NO_USE_CASES },
+    { name: 'hostile boundary, actor, use-case and note labels', model: HOSTILE_USE_CASES },
+    { name: 'one actor, one use case, no caveats', model: MINIMAL_USE_CASES },
+  ];
+
+  for (const { name, model } of models) {
+    it(`${name}, across every option combination`, async () => {
+      await sweep(
+        USE_CASE_OPTIONS.map((options) => ({
+          label: `emitUseCaseDiagram(${name}, ${describeOptions(options)})`,
+          source: emitUseCaseDiagram(model, options),
+        })),
+        model === CORPUS_USE_CASES ? [false, true] : [false],
       );
     }, 300_000);
   }

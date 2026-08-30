@@ -72,6 +72,14 @@ describe('exportBaseName', () => {
     ).toBe('OrderService-cancelOrder');
   });
 
+  it('names an activity diagram after its callable too', () => {
+    // Same rule and the same reason: an activity diagram is about a callable,
+    // and one file holds many (decisions/18-call-flow-activity-view.md).
+    expect(
+      exportBaseName({ kind: 'activity', sourceUri: ORDERS }, 'OrderService.cancelOrder'),
+    ).toBe('OrderService-cancelOrder');
+  });
+
   it('falls back to the title, and then to a constant, when there is no URI', () => {
     // Not extension-stripped: a title is a display string, not a file name.
     expect(exportBaseName(undefined, 'UML — media.ts')).toBe('UML-media-ts');

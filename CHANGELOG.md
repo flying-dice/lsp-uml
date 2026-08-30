@@ -4,7 +4,97 @@ All notable changes to this extension are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project
 adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.4.0] - 2026-08-30
+
+### Added
+
+- **Activity diagrams: `LSP UML: Activity Diagram`.** Put the cursor in a
+  function or method and get the calls it makes as a flow you read straight
+  down — `start`, an action per call in source order, a nested `partition` for
+  each call the walk expanded, `stop`. It is the same call graph the sequence
+  view walks, with the same two settings governing it
+  (`lsp-uml.sequence.maxDepth`, `lsp-uml.sequence.includeExternal`), rendered by
+  a new emitter into PlantUML's `activity-beta` syntax.
+
+  **It draws no decision points, and that is the feature.** The product owner
+  asked for "workflows and decision points"; a language server exposes
+  declarations and call edges and says nothing whatever about control flow, so
+  half of that request is buildable and half of it would have to be invented.
+  Rather than draw a diamond nobody has evidence for, every activity diagram
+  carries the missing half in its legend: *conditional logic is not visible to
+  the language server: this shows calls in source order, not branches*. A method
+  with an `if` and a method without one produce the same picture, on purpose.
+
+  Two more absences for the same reason. **Fan-out is drawn sequentially, never
+  as a fork/join** — a fork claims concurrency, and the one ordering fact the walk
+  has is that the call sites are written one after another. **Recursion is a note,
+  never a loop-back arrow** — the walk declined to expand a callee already on its
+  path, which is a fact about the walk rather than about the program. Truncation
+  keeps its action and gains a note naming the depth that stopped it, exactly as
+  the sequence view does.
+
+  `decisions/18-call-flow-activity-view.md` records the semantics, including why
+  nested partitions beat swimlanes (swimlanes cannot nest, so the call tree's
+  nesting — the most useful thing this view has — would be erased) and why there
+  is no `lsp-uml.activity.maxDepth`.
+
+- `src/render/plantuml/disclosures.ts`: the standing "static call sites, not
+  observed execution" caveat now lives in one constant that both the sequence and
+  the activity emitter read. Decision 18 requires the disclosure to carry over
+  verbatim between the two views; sharing the constant is what makes "verbatim" a
+  property of the code rather than a promise in a comment.
+
+- The render-validity gate covers the new emitter across every shape it can
+  produce. `activity-beta` is a different parser inside PlantUML with adjacency
+  rules of its own, and a golden test cannot discover one — the lesson card 25
+  paid for on the sequence side.
+
+- **Derived use-case views: `LSP UML: Use Case Diagram (derived)`.** Right-click
+  a folder in the Explorer and get the callables it offers the rest of the
+  codebase, and the modules that take them up. The folder is the system boundary;
+  a use case is a callable inside it that receives a call from outside; an actor
+  is the directory a caller's file lives in. Links carry their call-site count,
+  so `x3` on an arrow means three places you can go and look at.
+
+  **The word "derived" is in the command title and it is doing work.** This is
+  not a requirements model and it will never invent a human actor. Every view
+  carries the claim it is actually making, in its legend: *an actor here is a
+  calling module, never a person or an external system, and a use case is a
+  callable that receives calls from outside this folder*. What the picture leaves
+  out is a number rather than a silence — *26 scanned callable(s) had no caller
+  outside the boundary and are not drawn; that is not the same as unused*, because
+  a framework entry point is called from somewhere no static call hierarchy can
+  see.
+
+  Built on **incoming call hierarchy, not the reference provider**, and that was
+  measured rather than assumed. Asked about an interface method, references
+  return the real call *and* the `implements` declaration in another file; asked
+  about a type, they return imports, re-exports and type annotations. Incoming
+  calls return the one call, name the calling function, and carry the ranges the
+  call-site count comes from. `src/test/integration/references.test.ts` stays in
+  the suite as the permanent evidence.
+
+  One measured surprise, kept on purpose: **tsserver follows virtual dispatch**.
+  A call written against an abstract type resolves to the base declaration and to
+  every override, so all of them appear. Each really is a callable the folder
+  offers that the call can land on, and collapsing them would be deciding the
+  polymorphism away.
+
+  The scan is bounded by `lsp-uml.useCase.maxCallerLookups` (default 200) and is
+  cancellable; when the cap bites, the legend says how many of how many callables
+  were scanned. `decisions/17-derived-use-case-view.md` records the semantics,
+  the provider measurement, and the honest limits — including that a folder of
+  free functions has no use cases this way, and that visibility is never guessed
+  because `DocumentSymbol` carries no modifiers.
+
+- `src/ir/useCase.ts`: a third IR structure beside `UmlModel` and `CallGraph`,
+  and a third driven port beside `SymbolSource` and `CallGraphSource`. A use-case
+  model is a bipartite graph with counted edges and a boundary; folding it into
+  either sibling would mean collapsing links whose counts are the point. Its
+  `provenance` and `declaredName` fields are unwritten today and shaped for a
+  follow-up: reading `@usecase` / `@actor` doc-comment tags is *declared author
+  metadata*, not inference, so it stays inside the zero-parser rule — and it will
+  show an authored name beside the derived one, never instead of it.
 
 ## [0.3.3] - 2026-08-30
 

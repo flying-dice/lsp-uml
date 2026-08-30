@@ -166,7 +166,7 @@ export const DEFAULT_DEBOUNCE_MS = 500;
 // The session
 // ---------------------------------------------------------------------------
 
-export type DiagramKind = 'class' | 'sequence';
+export type DiagramKind = 'class' | 'sequence' | 'activity' | 'usecase';
 
 /**
  * `refreshing` is transient and only exists so the status bar can spin;

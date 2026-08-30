@@ -126,6 +126,71 @@ workspace it left out. Where a walk *is* cut short, that message is drawn dashed
 and carries a `＋ expand` that picks the walk back up from that call and redraws
 in place, so the rest of the diagram and your scroll position both stay put.
 
+## Activity diagrams, and the diamonds that aren't there
+
+![An activity diagram of LendingService.checkout: a start node, seven actions in source order labelled with their owner and callee, a partition box named Catalog wrapping the call into Repository.get, a stop node, and a legend carrying the static-call note, the no-branches caveat and the four omitted external calls](images/activity-diagram.png)
+
+Same cursor, same walk, different picture. **LSP UML: Activity Diagram** takes the
+calls the method makes and lays them out as a flow you read top to bottom. Each
+action says who it calls and who owns them. Each call the walk followed gets a
+box named after the class whose code is running inside it, so the `Catalog` box
+above is `Catalog.find` doing its work, and `Repository.get` is what it did.
+
+Now the part worth being upfront about. `checkout` has an `if` in it and an early
+return, and neither is in that picture. They can't be: a language server will tell
+you what a method declares and what it calls, and it will not tell you anything at
+all about branches. Drawing a diamond would mean making one up. So the diagram
+says what it doesn't know, in the legend, on every single one:
+
+> Conditional logic is not visible to the language server:
+> this shows calls in source order, not branches.
+
+The practical version: a method with an `if` and a method without one give you the
+same diagram. Fan-out is drawn one action under another rather than as a
+fork/join, because a fork claims things run in parallel and all we actually know
+is the order the calls are written in. Recursion gets a note saying it wasn't
+expanded again, not a loop arrow back up the flow. Depth, external calls and
+truncation work exactly as they do for sequence diagrams, and they share the same
+two settings, because underneath it is the same walk.
+
+## Use case diagrams, honestly labelled
+
+![A derived use-case view of the corpus folder src/domain: a boundary rectangle holding eight use-case ovals, one stick-figure actor named src/services with an arrow to each of them, and a legend stating that an actor here is a calling module rather than a person and that six scanned callables had no caller outside the boundary](images/use-case-diagram.png)
+
+Right-click a folder and pick **LSP UML: Use Case Diagram (derived)**. The folder
+becomes the system boundary. Everything inside it that something outside it
+actually calls becomes a use case. The modules doing the calling become the
+actors, named after their directory.
+
+That is a genuinely useful picture of a package's surface, and it is not a
+requirements diagram. The word *derived* is in the command name for a reason, and
+the diagram repeats it in a legend you cannot miss: an actor here is a calling
+module, never a person. `src/services` is not a librarian. Nothing in a language
+server knows about people, so nothing here pretends to.
+
+The other thing it tells you is what it left out, as a number rather than a
+shrug. A method with no caller outside the folder is not drawn, and that is not
+the same as saying nobody calls it. Framework entry points, CLI handlers, event
+callbacks, anything a runtime reaches by reflection: all of them are called from
+somewhere no static call hierarchy can see. So the legend counts them:
+
+> 6 scanned callable(s) had no caller outside the boundary and are not drawn.
+> That is not the same as unused.
+
+An arrow carries the number of call sites behind it when there is more than one,
+so `x3` means three places you can go and look. Which callables get asked about is
+bounded by `lsp-uml.useCase.maxCallerLookups`, and when that bound bites the
+legend says how many of how many were scanned. Point it at a folder nothing calls
+into and you get the boundary drawn empty with a sentence explaining why, which
+is a real answer rather than a failure.
+
+One thing that surprised us and stayed in. Ask about `MediaItem.loanPeriodDays`
+and TypeScript reports the call site as reaching `Book.loanPeriodDays` and
+`Dvd.loanPeriodDays` as well, because the caller writes `item.loanPeriodDays()`
+against the abstract base. All three are shown above. Each one really is a
+callable the folder offers that the call can land on, and hiding two of them
+would be deciding the polymorphism away on your behalf.
+
 ## Rendering to PlantUML
 
 ![A PlantUML class diagram of one corpus file, domain/media.ts: three types with full signatures, two generalization arrows, and a partial-data note](images/class-diagram.png)
@@ -218,6 +283,14 @@ hover pass is capped at 500 lookups per harvest and says so in the diagram when
 it runs out. Turn it off with `lsp-uml.signatures` if you would rather not spend
 a request per bare member.
 
+**A use-case view shows calling modules, and only the calls it can see.** An
+actor is a directory, not a person, and a callable with no caller outside the
+boundary is not drawn even though plenty of them are entry points a framework
+calls. The view counts what it omitted so the gap is a number you can act on.
+Free functions at file scope can never become use cases either, because the
+symbol mapping treats them as members of nothing, so a folder written that way
+gives you an honest empty answer with the reason named.
+
 **Visibility, `static` and `abstract` are unknown, on every language.** No
 provider command reports modifiers, so the harvest records visibility as unknown
 rather than guessing it from a naming convention, and both renderers draw no
@@ -232,6 +305,13 @@ did not harvest has no honest name to put on the diagram. Diagram a subclass on
 its own and you get the class with no arrow, and the diagram says as much. That
 is why every type is stamped as partially harvested, and why the canvas header
 always reads *N of N*.
+
+**No control flow, so an activity diagram has no branches in it.** There is no
+LSP request that returns a method's `if`s, loops or early returns, and lsp-uml has
+no parser to find them with. So the activity view draws the calls in source order
+and prints the gap in its own legend rather than filling it with a diamond nobody
+has evidence for. Same reason there is no fork/join on fan-out and no loop arrow
+on recursion. If you need the branches, the code is the only place they are.
 
 **The 3D view samples.** Call flow is walked from the first 50 callable members
 in scope, one level deep, and at most 150 types are drawn. Both bounds are
@@ -295,6 +375,8 @@ the full text of a run and is the single most useful thing to paste into one.
 | --- | --- |
 | LSP UML: Class Diagram | `lsp-uml.generateClassDiagram` |
 | LSP UML: Sequence Diagram | `lsp-uml.generateSequenceDiagram` |
+| LSP UML: Activity Diagram | `lsp-uml.generateActivityDiagram` |
+| LSP UML: Use Case Diagram (derived) | `lsp-uml.generateUseCaseDiagram` |
 | LSP UML: Open in Canvas | `lsp-uml.openInCanvas` |
 | LSP UML: 3D View (experimental) | `lsp-uml.open3dView` |
 | LSP UML: Refresh Diagram | `lsp-uml.refreshDiagram` |
@@ -309,9 +391,10 @@ the full text of a run and is the single most useful thing to paste into one.
 | `lsp-uml.refreshOnSave` | `true` | Re-harvest and redraw an open diagram when a contributing file is saved. Off marks it `(stale)` instead. |
 | `lsp-uml.defaultRenderer` | `plantuml` | Which renderer **Class Diagram** and **Sequence Diagram** open. `canvas` is the other option. **Open in Canvas** ignores it. |
 | `lsp-uml.signatures` | `on` | Fill in member signatures from hover text where the symbol provider reports none. Display text only, capped at 500 lookups per harvest. |
+| `lsp-uml.useCase.maxCallerLookups` | `200` | How many callables a derived use-case view asks "who calls you?" about, 10 to 2000. Each costs up to two call-hierarchy requests. The cap is never silent: the legend says how many of how many were scanned. |
 | `lsp-uml.export.pngScale` | `2` | Resolution multiplier for a PNG export, 1 to 8. Export SVG if you want resolution independence. |
-| `lsp-uml.sequence.maxDepth` | `3` | How many levels of outgoing calls a sequence diagram expands, 1 to 10. Calls at the limit are drawn and marked, never dropped. |
-| `lsp-uml.sequence.includeExternal` | `false` | Show calls into `node_modules` and the standard library as `<<external>>` participants. Off, because `Array.push` buries the collaboration you asked about. The diagram counts what it dropped either way. |
+| `lsp-uml.sequence.maxDepth` | `3` | How many levels of outgoing calls a sequence *or activity* diagram expands, 1 to 10. Both are the same walk, so one setting governs both. Calls at the limit are drawn and marked, never dropped. |
+| `lsp-uml.sequence.includeExternal` | `false` | Show calls into `node_modules` and the standard library, as `<<external>>` participants on a sequence diagram and as actions on an activity diagram. Off, because `Array.push` buries the collaboration you asked about. The diagram counts what it dropped either way. |
 
 Two bounds are not settings, and are listed here because they shape what you see:
 the 3D view walks call flow from the first 50 callable members in scope and draws
