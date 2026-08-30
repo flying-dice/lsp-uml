@@ -4,6 +4,18 @@ All notable changes to this extension are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project
 adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.4.1] - 2026-08-30
+
+### Changed
+
+- README prose regenerated through the agy technical-writer pipeline
+  (fact-sheet-per-section, verified against ground truth); opening line now
+  names all four diagram types.
+- CI: registry-optional pipeline (container jobs are created only when the
+  instance has a registry; integration falls back to a provisioned public
+  image) and vsix artifact upload disabled pending a reverse-proxy body-size
+  fix. See docs/12-ci.md.
+
 ## [0.4.0] - 2026-08-30
 
 ### Added
