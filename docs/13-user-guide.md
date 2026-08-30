@@ -41,6 +41,31 @@ interactive canvas if you have set `lsp-uml.defaultRenderer` to `canvas`. One
 panel of each kind is reused: re-running the command retitles and redraws in
 place rather than piling up tabs.
 
+### Member signatures — what the text on a row means
+
+Each member row carries the signature the language server reports for it:
+`checkout(member: Member, itemId: string, today: Date): Loan | undefined`,
+`item : MediaItem`, `Active = "active"`. Where the server fills
+`DocumentSymbol.detail` — Java, Go, Python, Rust, C# — that is its own wording,
+kept verbatim. Where it does not, and on TypeScript it never does, the signature
+is read from the **hover provider** and tidied down to the part that reads after
+the member's name (`decisions/15-hover-display-signatures.md`).
+
+Two things worth being clear about:
+
+- **It is a label, not a resolved reference.** A row reading `item : MediaItem`
+  does not mean the extension found the type `MediaItem` and linked to it — no
+  edge is drawn, and the diagram still reports `associations: none`. Resolving
+  member types to boxes is harvest phase 3 and is unbuilt.
+- **On the canvas it truncates; the tooltip does not.** A long signature is
+  clipped to fit the box, and hovering the row shows it in full.
+
+The pass costs one hover request per member the symbol provider left bare, and
+stops after 500 per diagram (the cap is written into the diagram's note when it
+bites). Set **`lsp-uml.signatures`** to `off` to skip it entirely and go back to
+bare names — worth doing on a slow server, or on a scope large enough that the
+extra round trips are noticeable.
+
 ### Reading the PlantUML preview
 
 The panel toolbar has zoom **−** / **+**, a reset button showing the current
@@ -179,7 +204,11 @@ Things a diagram will routinely admit to:
   is inside the harvested scope. Diagram a subclass alone and you get a box with
   no arrow.
 - `associations: none` on every entity. Typed associations are harvest phase 3
-  and are unbuilt.
+  and are unbuilt — **including** when a member row shows a type name, which is
+  display text and nothing more.
+- `Signature lookup capped at 500 members` — a scope with more bare members than
+  the hover pass will spend requests on. The rest keep their names; narrow the
+  scope, or turn `lsp-uml.signatures` off.
 - Members with `unknown` visibility and no `+`/`-` marker: no provider command
   reports modifiers, and guessing from a name was rejected as dishonest.
 - `<<external>>` stubs: a relationship endpoint that was never harvested, drawn

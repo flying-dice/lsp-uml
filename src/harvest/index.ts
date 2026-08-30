@@ -50,7 +50,18 @@ export {
   toEntityKind,
   toMemberKind,
   withCompletenessAxis,
+  withMemberDetails,
 } from './mapSymbols';
+
+// Hover → display signature (decisions/15-hover-display-signatures.md). Pure,
+// and display-only by contract: nothing structural may ever read its output.
+export type { HoverSignatureInput, PlainHover } from './hoverSignature';
+export {
+  MAX_SIGNATURE_LENGTH,
+  cleanHoverSignature,
+  firstCodeBlock,
+  hoverMarkdown,
+} from './hoverSignature';
 
 // The sequence-diagram mapping surface (decisions/08). Pure, like mapSymbols.
 export type {

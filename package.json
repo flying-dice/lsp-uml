@@ -135,6 +135,19 @@
           "default": "plantuml",
           "markdownDescription": "Which render target **LSP UML: Class Diagram** and **LSP UML: Sequence Diagram** open. **LSP UML: Open in Canvas** always opens the canvas whatever this says. On the canvas a sequence diagram is interactive: click a message to jump to the call site, and click `＋` on a call the walk stopped at to harvest deeper without regenerating the diagram."
         },
+        "lsp-uml.signatures": {
+          "type": "string",
+          "enum": [
+            "on",
+            "off"
+          ],
+          "enumDescriptions": [
+            "Ask the hover provider for a signature for every member the symbol provider left bare.",
+            "Show member names only; issue no hover requests."
+          ],
+          "default": "on",
+          "markdownDescription": "Fill in member signatures (parameters and return types) from the language server's **hover** text where the symbol provider reports none — which on TypeScript is every member. The text is display-only: it is never parsed for types, relationships or completeness. Costs one hover request per bare member, capped at 500 per diagram; set `off` on a slow server or a very large scope."
+        },
         "lsp-uml.export.pngScale": {
           "type": "number",
           "default": 2,

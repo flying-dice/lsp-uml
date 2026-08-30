@@ -220,14 +220,125 @@ export const StaticAndAbstractMembers: Story = {
   },
   play: async ({ canvasElement }) => {
     const node = await findOnlyNode(canvasElement);
-    const nameSpan = (name: string) => {
-      const spans = memberRow(node, name).querySelectorAll('span');
-      // visibility glyph, kind glyph, then the name.
-      return spans.item(2);
-    };
+    // Addressed by class, not by span index: the name and its signature now sit
+    // inside a shared truncation wrapper (EntityNode.svelte), and the modifiers
+    // must land on the *name* alone — an italic return type is not UML.
+    const nameSpan = (name: string) =>
+      memberRow(node, name).querySelector<HTMLElement>('.uml-member-name');
     await expect(nameSpan('staticFactory')?.className).toContain('underline');
     await expect(nameSpan('abstractHook')?.className).toContain('italic');
     await expect(nameSpan('instanceMethod')?.className).not.toContain('underline');
+  },
+};
+
+// ---------------------------------------------------------------------------
+// Hover-derived signatures (card 29, decisions/15-hover-display-signatures.md)
+// ---------------------------------------------------------------------------
+
+/**
+ * What `corpus/typescript` looks like now that the harvest layer fills empty
+ * `DocumentSymbol.detail` from the hover provider. Every `detail` below is the
+ * *real* cleaned output for that member, copied from
+ * `src/harvest/hoverSignature.test.ts`'s captured tsserver fixtures.
+ *
+ * The assertion is the join rule: a signature that opens with `(` sits flush
+ * against the name (`checkout(member: Member…`), an annotation keeps its space
+ * (`item : MediaItem`), and an enum initialiser reads as one phrase
+ * (`Active = "active"`). That rule lives in `graph.ts` and is shared with the
+ * PlantUML emitter, so the two renderers cannot drift.
+ */
+export const HoverDerivedSignatures: Story = {
+  args: {
+    model: model([
+      entity({
+        name: 'LendingService',
+        members: [
+          member('catalog', { kind: 'property', detail: ': Catalog', line: 2 }),
+          member('checkout', {
+            kind: 'method',
+            detail: '(member: Member, itemId: string, today: Date): Loan | undefined',
+            line: 3,
+          }),
+          member('overdueFine', { kind: 'method', detail: '(daysOverdue: number): number', line: 4 }),
+        ],
+      }),
+    ]),
+  },
+  play: async ({ canvasElement }) => {
+    const node = await findOnlyNode(canvasElement);
+    const text = (name: string) =>
+      (memberRow(node, name).textContent ?? '').replace(/\s+/g, ' ').trim();
+
+    await expect(text('checkout')).toContain(
+      'checkout(member: Member, itemId: string, today: Date): Loan | undefined',
+    );
+    await expect(text('catalog')).toContain('catalog : Catalog');
+  },
+};
+
+/** An enum constant's cleaned hover is an initialiser, and reads as one phrase. */
+export const EnumMemberInitialisers: Story = {
+  args: {
+    model: model([
+      entity({
+        name: 'LoanStatus',
+        kind: 'enum',
+        members: [
+          member('Active', { kind: 'enumMember', detail: '= "active"', line: 2 }),
+          member('Overdue', { kind: 'enumMember', detail: '= "overdue"', line: 3 }),
+          member('Returned', { kind: 'enumMember', detail: '= "returned"', line: 4 }),
+        ],
+      }),
+    ]),
+  },
+  play: async ({ canvasElement }) => {
+    const node = await findOnlyNode(canvasElement);
+    const text = (memberRow(node, 'Active').textContent ?? '').replace(/\s+/g, ' ').trim();
+    await expect(text).toContain('Active = "active"');
+    // Not `Active : = "active"`, and not `Active= "active"`.
+    await expect(text).not.toContain(': =');
+  },
+};
+
+/**
+ * The truncation contract for a signature wider than the 340px node clamp: the
+ * row clips, and the **row's `title` carries the whole thing**. That tooltip is
+ * the only place the full return type survives once a box is at max width, so
+ * this story asserts the text is complete there — not merely that something was
+ * truncated.
+ */
+export const LongSignatureTruncatesWithFullTooltip: Story = {
+  args: {
+    model: model([
+      entity({
+        name: 'Repository',
+        members: [
+          member('registerOverdueNotificationHandler', {
+            kind: 'method',
+            visibility: 'public',
+            detail:
+              '(handler: (loan: Loan, member: Member, daysOverdue: number) => Promise<void>, options?: DispatchOptions): Disposable',
+            line: 2,
+          }),
+        ],
+      }),
+    ]),
+  },
+  play: async ({ canvasElement }) => {
+    const node = await findOnlyNode(canvasElement);
+    const row = memberRow(node, 'registerOverdueNotificationHandler');
+
+    // The whole signature, name included, is in the tooltip.
+    await expect(row.title).toContain(
+      'registerOverdueNotificationHandler(handler: (loan: Loan, member: Member, ' +
+        'daysOverdue: number) => Promise<void>, options?: DispatchOptions): Disposable',
+    );
+
+    // …and the visible run is one clipped element, so what is painted is a
+    // prefix of that tooltip rather than two independently-clipped fragments.
+    const clipped = row.querySelector<HTMLElement>('.uml-member-name')?.parentElement;
+    await expect(clipped?.className).toContain('truncate');
+    await expect(clipped?.scrollWidth ?? 0).toBeGreaterThan(clipped?.clientWidth ?? 0);
   },
 };
 

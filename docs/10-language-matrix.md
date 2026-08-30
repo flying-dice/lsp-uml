@@ -12,16 +12,17 @@ Every row is the same eleven-type lending domain, implemented six times (docs/06
 |---|---|
 | **Entities** | boxes on the diagram — did all eleven corpus types come back, with the right kind? |
 | **Edges** | `──▷` inheritance and `..|>` realization. v0.1.0 finds them one way only: ask a supertype for its implementors (`executeImplementationProvider`) |
-| **Members** | fields and methods inside each box, and whether `DocumentSymbol.detail` carried anything usable |
+| **Members** | fields and methods inside each box, and whether their kinds came back right |
+| **Member types** | the signature text on a member row — parameters and return type. `documentSymbol` where the server fills `DocumentSymbol.detail`, `hover` where it does not and the signature pass fills it instead (decisions/15) |
 
 ## The matrix
 
 | Language | Server | Status | Entities | Edges | Members | Member types |
 |---|---|---|---|---|---|---|
-| **TypeScript** | tsserver (built in) | **VERIFIED** | 11 / 11, kinds exact | **3 / 3** | complete, kinds exact | none — `detail` is always `""` |
-| **Java** | jdtls (`redhat.java` 1.55.0) | **VERIFIED** | 11 / 11, kinds exact | **3 / 3** | complete; fields, methods, constructors and enum constants all distinguished | **yes** — `detail` carries the return type (`: Optional<Loan>`) |
-| **Python** | Pylance (`ms-python.python` 2026.4.0 + Pylance 2026.3.1) | **VERIFIED** | 11 / 11 — but no `interface` and no `enum` exist | **3 / 3** (all read as inheritance) | complete | none |
-| **Rust** | rust-analyzer (`rust-lang.rust-analyzer` 0.3.3025) | **VERIFIED, degraded** | 11 / 11, kinds exact | **0 / 3** | struct **fields only — every method is missing** | none |
+| **TypeScript** | tsserver (built in) | **VERIFIED** | 11 / 11, kinds exact | **3 / 3** | complete, kinds exact | **yes, from `hover`** — `detail` is always `""`, so signatures are read from the hover provider (`checkout` → `(member: Member, itemId: string, today: Date): Loan \| undefined`) |
+| **Java** | jdtls (`redhat.java` 1.55.0) | **VERIFIED** | 11 / 11, kinds exact | **3 / 3** | complete; fields, methods, constructors and enum constants all distinguished | **yes, from `documentSymbol`** — `detail` carries the return type (`: Optional<Loan>`), fields read `String title` |
+| **Python** | Pylance (`ms-python.python` 2026.4.0 + Pylance 2026.3.1) | **VERIFIED** | 11 / 11 — but no `interface` and no `enum` exist | **3 / 3** (all read as inheritance) | complete | **yes, from `documentSymbol`** — Pylance's own syntax, `(self: Self@MediaItem, id: str) -> None` |
+| **Rust** | rust-analyzer (`rust-lang.rust-analyzer` 0.3.3025) | **VERIFIED, degraded** | 11 / 11, kinds exact | **0 / 3** | struct **fields only — every method is missing** | **yes, from `documentSymbol`** — Rust syntax, `fn(&self) -> String`; enum variants carry nothing and the hover pass declines to invent any |
 | **Go** | gopls (`golang.go`) | **UNVERIFIED** | — | — | — | — |
 | **C#** | Roslyn LSP (`ms-dotnettools.csharp`) | **UNVERIFIED** | — | — | — | — |
 
@@ -49,11 +50,20 @@ Call hierarchy was probed at a *type* name rather than a method name, so its col
 
 ### TypeScript — the reference row
 
-Everything the corpus contract asks for, minus associations. Eleven entities with exact kinds, all three edges, members with correct kinds in source order. `DocumentSymbol.detail` is the empty string for every member, so a TypeScript diagram carries member *names* and nothing else (docs/04 spike correction 1). This row is asserted twice over: here and in `src/test/integration/harvest.test.ts`.
+Everything the corpus contract asks for, minus associations. Eleven entities with exact kinds, all three edges, members with correct kinds in source order. This row is asserted twice over: here and in `src/test/integration/harvest.test.ts`.
+
+**Signatures come from the hover provider, not from `documentSymbol`.** `DocumentSymbol.detail` is the empty string for every member tsserver reports (docs/04 spike correction 1), so until card 29 a TypeScript diagram carried member *names* and nothing else. It now carries full signatures — `checkout(member: Member, itemId: string, today: Date): Loan | undefined`, `item : MediaItem`, `Active = "active"` — read from `executeHoverProvider` at each bare member's identifier and cleaned down to display text (`decisions/15-hover-display-signatures.md`, docs/04 corrections 15-21).
+
+Two things that text is **not**:
+
+- it is **not parsed**. `item : MediaItem` is a label. No edge connects `Loan` to `MediaItem`, `associations` stays `'none'`, and no member kind is derived from it. That is the zero-parser rule, and the harvest integration suite asserts it directly.
+- it is **not a substitute for phase 3**. A resolved association still needs the definition provider (docs/04 §3). The signature makes the gap easier to see, not smaller.
+
+Cost: one hover per bare member, ~1.7 ms each against a warm tsserver (folder harvest of the corpus 278 ms → 363 ms for 47 members). Bounded by a 500-lookup cap per harvest, and switchable off with `lsp-uml.signatures`.
 
 ### Java — the richest row, behind a trap
 
-jdtls gives more than any other server measured: member `detail` carries the return type (`checkout(Member, String, LocalDate)` → `: Optional<Loan>`), fields arrive as `Field` rather than `Property`, constructors as `Constructor`, enum constants as real `EnumMember`s. Two deviations a renderer has to live with:
+jdtls fills `DocumentSymbol.detail` itself, so the hover pass never fires for Java — the rule is *never overwrite*, and the matrix pins jdtls's exact strings so a regression would show up immediately. Member `detail` carries the return type (`checkout(Member, String, LocalDate)` → `: Optional<Loan>`), fields arrive as `Field` rather than `Property`, constructors as `Constructor`, enum constants as real `EnumMember`s. Two deviations a renderer has to live with:
 
 1. **Generic type parameters are part of the symbol name.** The store comes back as the entity `Repository<T>`; tsserver calls the same class `Repository`. Normalising that would mean parsing a name, which the zero-parser rule forbids, so the IR carries what the server said.
 2. **Member names are signatures.** `add(String, T)` is the *name*, not the `detail`. Golden files pinned to one language's member names do not transfer to another.

@@ -51,6 +51,7 @@ import {
   createDiagramSession,
 } from './diagramSession';
 import { refreshOnSaveEnabled } from './liveUpdate';
+import { signatureLookup } from './settings';
 import { createPreviewTarget } from './previewTarget';
 
 export interface ClassDiagramDeps {
@@ -349,9 +350,12 @@ async function harvestModel(
   target: Target,
   options: HarvestOptions,
 ): Promise<UmlModel> {
+  // `lsp-uml.signatures` is read here, fresh, and passed *in*: src/harvest is
+  // settings-free by contract (src/harvest/ports.ts, decisions/15).
+  const withSettings: HarvestOptions = { ...options, signatures: signatureLookup() };
   return target.scope.kind === 'file' && target.scope.uri !== undefined
-    ? symbols.harvestDocument(target.scope.uri, options)
-    : symbols.harvestScope(target.scope, options);
+    ? symbols.harvestDocument(target.scope.uri, withSettings)
+    : symbols.harvestScope(target.scope, withSettings);
 }
 
 // ---------------------------------------------------------------------------

@@ -229,6 +229,18 @@ export interface MappedDocument {
    * renderer — so identifiers travel beside the model, inside harvest only.
    */
   readonly anchors: ReadonlyMap<string, Range>;
+  /**
+   * Entity id → one identifier range per member, **index-aligned with
+   * `entity.members` after the sort**.
+   *
+   * Same job as {@link anchors} one level down, and needed for the same reason:
+   * the signature pass (decisions/15-hover-display-signatures.md) asks the hover
+   * provider about a member, and a hover must be aimed at the member's *name*.
+   * `member.location.range` is the whole declaration, whose first character is a
+   * modifier (`public readonly id: string` starts at `public`) — a position the
+   * server describes as nothing at all.
+   */
+  readonly memberAnchors: ReadonlyMap<string, readonly Range[]>;
 }
 
 /**
@@ -247,6 +259,7 @@ export function mapDocument(
 ): MappedDocument {
   const entities: UmlEntity[] = [];
   const anchors = new Map<string, Range>();
+  const memberAnchors = new Map<string, readonly Range[]>();
 
   const visit = (symbol: PlainDocumentSymbol, prefix: readonly string[]): void => {
     const path = [...prefix, symbol.name];
@@ -270,7 +283,9 @@ export function mapDocument(
 
     const kind = toEntityKind(symbol.kind);
     const qualifiedName = path.join('.');
-    const members: UmlMember[] = [];
+    // The member and its identifier range travel together through the sort, so
+    // `memberAnchors` stays index-aligned with the emitted `members`.
+    const paired: { member: UmlMember; identifier: Range }[] = [];
 
     for (const child of symbol.children ?? []) {
       const memberKind = toMemberKind(child.kind, kind);
@@ -279,13 +294,15 @@ export function mapDocument(
         visit(child, path);
         continue;
       }
-      members.push(toMember(child, uri, memberKind));
+      paired.push({ member: toMember(child, uri, memberKind), identifier: child.selectionRange });
     }
 
-    members.sort((a, b) => positionBefore(a.location.range, b.location.range));
+    paired.sort((a, b) => positionBefore(a.member.location.range, b.member.location.range));
+    const members = paired.map((entry) => entry.member);
 
     const id = makeEntityId(uri, qualifiedName);
     anchors.set(id, symbol.selectionRange);
+    memberAnchors.set(id, paired.map((entry) => entry.identifier));
     entities.push({
       id,
       name: symbol.name,
@@ -301,7 +318,35 @@ export function mapDocument(
     visit(symbol, []);
   }
 
-  return { entities, anchors };
+  return { entities, anchors, memberAnchors };
+}
+
+/**
+ * Rewrite one entity's members through `enrich`, which returns replacement
+ * `detail` text for the member at that index or `undefined` to leave it alone.
+ *
+ * Pure, and deliberately **incapable of overwriting an existing detail**: a
+ * server that filled `DocumentSymbol.detail` (jdtls, gopls) keeps its native
+ * text, which is decision 15's second rule. Entities with nothing to change are
+ * returned by reference so a no-op pass allocates nothing.
+ */
+export function withMemberDetails(
+  entity: UmlEntity,
+  enrich: (member: UmlMember, index: number) => string | undefined,
+): UmlEntity {
+  let changed = false;
+  const members = entity.members.map((member, index) => {
+    if (member.detail !== undefined && member.detail !== '') {
+      return member;
+    }
+    const detail = cleanDetail(enrich(member, index));
+    if (detail === undefined) {
+      return member;
+    }
+    changed = true;
+    return { ...member, detail };
+  });
+  return changed ? { ...entity, members } : entity;
 }
 
 /** Convenience wrapper for callers that do not need the provider anchors. */

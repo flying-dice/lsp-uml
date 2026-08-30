@@ -113,6 +113,51 @@ describe('emitClassDiagram — entities and members', () => {
     );
   });
 
+  it('joins hover-derived signatures without inventing a separator', () => {
+    // Every `detail` here is the real cleaned output of the hover pass for the
+    // corpus member named (src/harvest/hoverSignature.test.ts). The three join
+    // shapes that matters: `(` and `<` sit flush against the name, `=` reads as
+    // a phrase, and an annotation keeps its colon.
+    const service = entity('LendingService', {
+      members: [
+        member('catalog', { kind: 'property', detail: ': Catalog' }),
+        member('checkout', {
+          kind: 'method',
+          detail: '(member: Member, itemId: string, today: Date): Loan | undefined',
+        }),
+        member('constructor', {
+          kind: 'constructor',
+          detail: '(catalog: Catalog, notifier: Notifier): LendingService',
+        }),
+        member('map', { kind: 'method', detail: '<U>(f: (t: T) => U): U[]' }),
+      ],
+    });
+    const status = entity('LoanStatus', {
+      kind: 'enum',
+      members: [member('Active', { kind: 'enumMember', detail: '= "active"' })],
+    });
+
+    expect(emitClassDiagram(model([service, status]), bare)).toBe(
+      [
+        '@startuml',
+        '',
+        'class "LendingService" as LendingService {',
+        '  catalog : Catalog',
+        '  checkout(member: Member, itemId: string, today: Date): Loan | undefined',
+        '  constructor(catalog: Catalog, notifier: Notifier): LendingService',
+        '  map<U>(f: (t: T) => U): U[]',
+        '}',
+        'enum "LoanStatus" as LoanStatus {',
+        // PlantUML has no escape for a quote inside a label, so `sanitizeText`
+        // swaps it — the string literal survives, in single quotes.
+        "  Active = 'active'",
+        '}',
+        '@enduml',
+        '',
+      ].join('\n'),
+    );
+  });
+
   it('maps every entity kind, and derives `abstract class` from an abstract member', () => {
     const entities = [
       entity('Shape', {

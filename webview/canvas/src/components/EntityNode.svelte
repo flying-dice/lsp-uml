@@ -27,7 +27,7 @@
     VISIBILITY_TITLES,
     getCanvasActions,
   } from '../actions';
-  import { memberLine } from '../graph';
+  import { memberDetailSuffix, memberLine } from '../graph';
   import type { CanvasMember, EntityNodeData } from '../graph';
 
   let { data, selected }: NodeProps & { data: EntityNodeData } = $props();
@@ -150,14 +150,22 @@
           <span class="uml-member-kind w-[9px] shrink-0 text-center text-muted-foreground"
             >{MEMBER_GLYPHS[member.kind] ?? '•'}</span
           >
-          <span
-            class="truncate"
-            class:underline={member.isStatic}
-            class:italic={member.isAbstract}>{member.name}</span
-          >
-          {#if member.detail}
-            <span class="truncate text-muted-foreground">{member.detail}</span>
-          {/if}
+          <!--
+            Name and signature truncate as ONE run, so a long signature eats
+            the ellipsis and the member name stays readable — and so the visible
+            text is a prefix of the `title` above, which carries it in full.
+            Two sibling `truncate` spans clipped independently and could show
+            `checkout…(member: Mem…`, which is a prefix of nothing.
+          -->
+          <span class="truncate">
+            <span
+              class="uml-member-name"
+              class:underline={member.isStatic}
+              class:italic={member.isAbstract}>{member.name}</span
+            ><span class="uml-member-detail text-muted-foreground"
+              >{memberDetailSuffix(member)}</span
+            >
+          </span>
         </button>
       {/each}
 

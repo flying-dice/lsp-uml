@@ -73,6 +73,27 @@ export interface MatrixLanguage {
     readonly members: Readonly<Record<string, string>>;
   };
   /**
+   * Expected `UmlMember.detail` — the signature text a diagram shows — for one
+   * entity, and **where it came from**.
+   *
+   * The `source` column is the point. Card 29 added a hover pass that fills
+   * members the symbol provider left bare (decisions/15), and the rule that
+   * makes it safe is that it never overwrites: a server that fills
+   * `DocumentSymbol.detail` itself keeps its own text, in its own shape. Pinning
+   * the exact strings per language is how that rule is enforced rather than
+   * asserted — jdtls's `String fromAddress` and rust-analyzer's
+   * `fn(&self) -> String` are shapes the hover cleaner would never produce, so
+   * this test fails the moment the pass starts stamping over them.
+   *
+   * Absent for a row that has never run on a machine with its toolchain: an
+   * expectation nobody has measured is a guess, and this file does not guess.
+   */
+  readonly detailProbe?: {
+    readonly entity: string;
+    readonly source: 'hover' | 'documentSymbol';
+    readonly details: Readonly<Record<string, string>>;
+  };
+  /**
    * Members the corpus contains that this pipeline provably does **not**
    * harvest. Pinned rather than described, so that fixing the gap fails this
    * suite and forces the matrix — and docs/10 — to be updated with it.
@@ -144,9 +165,23 @@ const ROWS: readonly MatrixLanguage[] = [
         title: 'property',
       },
     },
+    // The only row whose signatures come from the hover provider, because it is
+    // the only server measured that leaves `DocumentSymbol.detail` empty.
+    detailProbe: {
+      entity: 'MediaItem',
+      source: 'hover',
+      details: {
+        constructor: '(id: string, title: string, year: number): MediaItem',
+        id: ': string',
+        title: ': string',
+        year: ': number',
+        loanPeriodDays: '(): number',
+        describe: '(): string',
+      },
+    },
     readinessMs: 60_000,
     caveat:
-      'No type hierarchy provider; inheritance comes from the implementation-provider fallback. DocumentSymbol.detail is always "" so members carry names only.',
+      'No type hierarchy provider; inheritance comes from the implementation-provider fallback. DocumentSymbol.detail is always "", so member signatures are read from the hover provider instead (decisions/15) — display text only.',
   },
   {
     id: 'java',
@@ -173,6 +208,21 @@ const ROWS: readonly MatrixLanguage[] = [
         'describe()': 'method',
         'loanPeriodDays()': 'method',
         title: 'field',
+      },
+    },
+    // jdtls fills `detail` itself, so the hover pass never fires for Java —
+    // and these shapes prove it: a return type with no parameters for a method
+    // (the parameters are in the *name*), and a bare `Type name` for a field.
+    detailProbe: {
+      entity: 'MediaItem',
+      source: 'documentSymbol',
+      details: {
+        id: 'String id',
+        title: 'String title',
+        year: 'int year',
+        'MediaItem(String, String, int)': '(String id, String title, int year)',
+        'loanPeriodDays()': ': int',
+        'describe()': ': String',
       },
     },
     // jdtls has to start a JVM, import the Maven project and index it. Card 01
@@ -209,6 +259,19 @@ const ROWS: readonly MatrixLanguage[] = [
         __init__: 'method',
         describe: 'method',
         loan_period_days: 'method',
+      },
+    },
+    // Pylance fills `detail` with its own inference syntax, `Self@MediaItem`
+    // and all. Untouched by the hover pass.
+    detailProbe: {
+      entity: 'MediaItem',
+      source: 'documentSymbol',
+      details: {
+        __init__: '(self: Self@MediaItem, id: str, title: str, year: int) -> None',
+        id: ': str',
+        year: ': int',
+        loan_period_days: '(self: Self@MediaItem) -> int',
+        describe: '(self: Self@MediaItem) -> str',
       },
     },
     readinessMs: 180_000,
@@ -257,6 +320,19 @@ const ROWS: readonly MatrixLanguage[] = [
       // A trait's methods are declared in the trait body, so they do arrive.
       entity: 'MediaItem',
       members: { id: 'method', describe: 'method', loan_period_days: 'method' },
+    },
+    // rust-analyzer writes Rust: `fn(&self) -> String`, receiver included. The
+    // hover pass leaves every one of them alone.
+    detailProbe: {
+      entity: 'MediaItem',
+      source: 'documentSymbol',
+      details: {
+        id: 'fn(&self) -> &str',
+        title: 'fn(&self) -> &str',
+        year: 'fn(&self) -> u16',
+        loan_period_days: 'fn(&self) -> u32',
+        describe: 'fn(&self) -> String',
+      },
     },
     memberGap: {
       entity: 'Book',

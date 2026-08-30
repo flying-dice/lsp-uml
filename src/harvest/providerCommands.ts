@@ -25,6 +25,7 @@ export const PROVIDER_COMMANDS = {
   definition: 'vscode.executeDefinitionProvider',
   typeDefinition: 'vscode.executeTypeDefinitionProvider',
   implementation: 'vscode.executeImplementationProvider',
+  hover: 'vscode.executeHoverProvider',
   references: 'vscode.executeReferenceProvider',
   prepareTypeHierarchy: 'vscode.prepareTypeHierarchy',
   supertypes: 'vscode.provideSupertypes',

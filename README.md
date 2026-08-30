@@ -120,6 +120,7 @@ complete picture.
 | --- | --- | --- | --- |
 | `lsp-uml.refreshOnSave` | boolean | `true` | Re-harvest and re-render an open diagram when a contributing file is saved. Off means the diagram is marked `(stale)` and waits for **Refresh Diagram**. Pinning overrides this for one diagram. |
 | `lsp-uml.defaultRenderer` | `plantuml` \| `canvas` | `plantuml` | Which render target **Class Diagram** and **Sequence Diagram** open. **Open in Canvas** ignores it. On the canvas a sequence diagram is interactive: click a message to jump to the call site, click `＋` on a call the walk stopped at to harvest deeper in place. |
+| `lsp-uml.signatures` | `on` \| `off` | `on` | Fill in member signatures (parameters and return types) from the language server's hover text where the symbol provider reports none — which on TypeScript is every member. Display text only; never parsed for types or relationships. One hover request per bare member, capped at 500 per diagram. |
 | `lsp-uml.export.pngScale` | number 1–8 | `2` | Resolution multiplier for a PNG export. Export SVG instead if you want resolution independence. |
 | `lsp-uml.sequence.maxDepth` | integer 1–10 | `3` | How many levels of outgoing calls a sequence diagram expands. Calls at the limit are still drawn, marked truncated — never silently dropped. |
 | `lsp-uml.sequence.includeExternal` | boolean | `false` | Show calls into code outside the workspace (`lib.es5.d.ts`, `node_modules`, the standard library) as `<<external>>` participants. Off by default, because `Array.push` buries the collaboration you asked about. |
@@ -132,7 +133,7 @@ fixture domain implemented six times. Summary of `docs/10-language-matrix.md`:
 
 | Language | Server | Result |
 | --- | --- | --- |
-| **TypeScript** | tsserver (built in) | **Verified.** All entities and edges, members complete — but no member types (`detail` is always empty). JavaScript rides the same server and is not separately measured. |
+| **TypeScript** | tsserver (built in) | **Verified.** All entities and edges, members complete with full signatures — read from the hover provider, because tsserver's `DocumentSymbol.detail` is always empty. JavaScript rides the same server and is not separately measured. |
 | **Java** | jdtls (`redhat.java`) | **Verified, richest row.** Members carry return types; fields, constructors and enum constants are all distinguished. See the warm-up caveat below. |
 | **Python** | Pylance (`ms-python.python`) | **Verified.** Everything answers — but Python has no `interface` and no `enum` declaration, so a `Protocol` is drawn as a class and realization edges read as inheritance. |
 | **Rust** | rust-analyzer | **Verified, degraded.** Structs come back as fields only: methods live in `impl` blocks the harvest walks past, and trait edges resolve to those `impl` blocks rather than to the type. A Rust class diagram is currently a field list (card 22). |
@@ -152,7 +153,7 @@ Each of these is a measured behaviour, not a bug to report:
 
 | Limitation | Why |
 | --- | --- |
-| **No member types on TypeScript** | tsserver returns an empty `DocumentSymbol.detail`, so TypeScript members render as bare names. jdtls, gopls and the Roslyn server do carry types. |
+| **Member signatures are labels, not resolved types** | A row reading `item : MediaItem` is display text. Nothing has resolved `MediaItem` to a type, so there is no edge to it and no `associations` claim — that is harvest phase 3, and it is unbuilt. On TypeScript the text comes from the *hover* provider, because tsserver's `DocumentSymbol.detail` is always empty; every other server fills `detail` itself and keeps its own wording. Turn it off with `lsp-uml.signatures` if you would rather not spend one hover request per bare member. |
 | **Visibility, `static` and `abstract` are unknown** | No provider command reports modifiers. Members show as `unknown` visibility rather than a guess inferred from a name. |
 | **Inheritance is partial by scope** | There is one route to an edge — ask a supertype for its implementors — so an edge appears only when the *supertype* is inside the harvested scope. Diagram a subclass on its own and you get the class with no arrow, and the diagram says so. Every entity is therefore stamped `inheritance: partial`. |
 | **No association or dependency edges** | Harvest phase 3 (typed associations from semantic tokens and definitions) is unbuilt. Every entity honestly reports `associations: none`. |

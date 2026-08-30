@@ -27,6 +27,10 @@ export async function run(): Promise<void> {
   } else {
     await import('./extension.smoke.test');
     await import('./lspProbe.test');
+    // Before harvest.test: it measures the hover shapes the harvest layer's
+    // signature pass depends on, so a format change is reported as "the shape
+    // moved" rather than as a dozen wrong member strings.
+    await import('./hover.test');
     await import('./harvest.test');
     await import('./preview.test');
     await import('./commands.test');

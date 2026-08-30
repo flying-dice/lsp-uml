@@ -41,6 +41,24 @@ export function defaultRenderer(): RendererChoice {
   return value === 'canvas' ? 'canvas' : 'plantuml';
 }
 
+/**
+ * `lsp-uml.signatures` (decisions/15-hover-display-signatures.md, card 29).
+ *
+ * Default `on`: tsserver reports `DocumentSymbol.detail: ""` for every member
+ * (docs/04 §"Spike corrections" 1), so without the hover pass a TypeScript
+ * diagram shows member *names* and nothing else — no parameters, no return
+ * types. `off` is for a slow server or a scope big enough that one hover per
+ * bare member is not worth it.
+ *
+ * Read here rather than in `src/harvest/`: that package is settings-free by
+ * contract, so it takes the answer as a `HarvestOptions` field
+ * (src/harvest/ports.ts) and never learns that a Settings UI exists.
+ */
+export function signatureLookup(): 'on' | 'off' {
+  const value = vscode.workspace.getConfiguration(CONFIG_SECTION).get<string>('signatures', 'on');
+  return value === 'off' ? 'off' : 'on';
+}
+
 /** Bounds match the `package.json` schema; a hand-edited settings file may not. */
 export const MIN_PNG_SCALE = 1;
 export const MAX_PNG_SCALE = 8;

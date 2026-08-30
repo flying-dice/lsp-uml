@@ -30,6 +30,7 @@ import {
   toEntityKind,
   toMemberKind,
   withCompletenessAxis,
+  withMemberDetails,
 } from './mapSymbols';
 
 const URI = 'file:///work/src/library.ts';
@@ -480,5 +481,79 @@ describe('withCompletenessAxis', () => {
     });
     // The input is untouched — models are values, not mutable state.
     expect(model.entities[0]!.completeness.inheritance).toBe('none');
+  });
+});
+
+describe('member anchors', () => {
+  it('gives one identifier range per member, index-aligned with the sorted members', () => {
+    // Provider order is not source order (card-01 finding 7), so `members` gets
+    // sorted — and the anchors must travel with them or the signature pass would
+    // hover the wrong member.
+    const mapped = mapDocument(URI, [
+      symbol('Book', SymbolKindCode.Class, [0, 20], {
+        children: [
+          symbol('describe', SymbolKindCode.Method, [10, 12]),
+          symbol('title', SymbolKindCode.Property, [2, 2]),
+          symbol('constructor', SymbolKindCode.Constructor, [4, 6]),
+        ],
+      }),
+    ]);
+
+    const id = makeEntityId(URI, 'Book');
+    const entity = mapped.entities[0]!;
+    const anchors = mapped.memberAnchors.get(id)!;
+
+    expect(entity.members.map((each) => each.name)).toEqual(['title', 'constructor', 'describe']);
+    expect(anchors).toHaveLength(3);
+    expect(anchors.map((each) => each.start.line)).toEqual([2, 4, 10]);
+    // The anchor is the *identifier*, not the declaration: hovering
+    // `public readonly title: string` at its first character asks about the
+    // `public` keyword, which no server describes.
+    expect(anchors[0]!.start.character).toBe(6);
+    expect(entity.members[0]!.location.range.start.character).toBe(0);
+  });
+
+  it('records an empty list for a type with no members', () => {
+    const mapped = mapDocument(URI, [symbol('Marker', SymbolKindCode.Interface, [0, 1])]);
+    expect(mapped.memberAnchors.get(makeEntityId(URI, 'Marker'))).toEqual([]);
+  });
+});
+
+describe('withMemberDetails', () => {
+  const book = mapDocument(URI, [
+    symbol('Book', SymbolKindCode.Class, [0, 20], {
+      children: [
+        symbol('title', SymbolKindCode.Property, [2, 2]),
+        symbol('pages', SymbolKindCode.Property, [3, 3], { detail: ': int' }),
+      ],
+    }),
+  ]).entities[0]!;
+
+  it('fills a member the symbol provider left bare', () => {
+    const enriched = withMemberDetails(book, (member) =>
+      member.name === 'title' ? ': string' : undefined,
+    );
+    expect(enriched.members.map((each) => each.detail)).toEqual([': string', ': int']);
+  });
+
+  it('NEVER overwrites a detail the symbol provider supplied', () => {
+    // jdtls and gopls fill `DocumentSymbol.detail` themselves (docs/04
+    // correction 14); their native text wins over anything a hover says.
+    const enriched = withMemberDetails(book, () => ': WRONG');
+    expect(enriched.members[1]!.detail).toBe(': int');
+  });
+
+  it('drops whitespace-only enrichment rather than storing an empty string', () => {
+    const enriched = withMemberDetails(book, () => '   ');
+    expect(enriched.members[0]!.detail).toBeUndefined();
+  });
+
+  it('returns the entity by reference when nothing changed', () => {
+    expect(withMemberDetails(book, () => undefined)).toBe(book);
+  });
+
+  it('does not mutate the entity it was given', () => {
+    withMemberDetails(book, () => ': string');
+    expect(book.members[0]!.detail).toBeUndefined();
   });
 });

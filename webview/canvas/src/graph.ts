@@ -239,11 +239,35 @@ function clamp(value: number, low: number, high: number): number {
   return Math.min(high, Math.max(low, value));
 }
 
-/** The text a member row renders, used for both sizing and the component. */
+/**
+ * The detail as it attaches to the member's name — with a space, or without.
+ *
+ * A signature that opens with its parameter list (`(id: string): Loan`) or its
+ * type parameters (`<U>(f: (t: T) => U): U[]`) is part of the same token run as
+ * the name, so a space there would read as two things. A type annotation
+ * (`: string`) or an initialiser (`= "active"`) is a separate phrase and keeps
+ * its space. Same rule as the PlantUML emitter's `memberBody`
+ * (src/render/plantuml/emit.ts), so a member reads identically in both
+ * renderers; `detail` is display text either way and is never parsed.
+ *
+ * Returns `''` when there is no detail — the bare-name case tsserver produced
+ * for every member before decisions/15.
+ */
+export function memberDetailSuffix(member: CanvasMember | UmlMember): string {
+  const detail = member.detail;
+  if (detail === undefined || detail === '') {
+    return '';
+  }
+  return detail.startsWith('(') || detail.startsWith('<') ? detail : ` ${detail}`;
+}
+
+/**
+ * The text a member row renders, used for sizing, for the row itself and for
+ * its tooltip — one function, so the tooltip can never disagree with the row it
+ * belongs to.
+ */
 export function memberLine(member: CanvasMember | UmlMember): string {
-  return member.detail === undefined || member.detail === ''
-    ? member.name
-    : `${member.name} ${member.detail}`;
+  return `${member.name}${memberDetailSuffix(member)}`;
 }
 
 /**

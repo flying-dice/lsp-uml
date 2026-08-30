@@ -164,6 +164,68 @@ describe('harvesting corpus/typescript through a live language server', function
     }
   });
 
+  it('fills every bare member with a hover-derived signature', () => {
+    const service = entity(
+      model,
+      workspaceUri('src', 'services', 'lendingService.ts'),
+      'LendingService',
+    );
+    const byName = new Map(service.members.map((member) => [member.name, member.detail]));
+
+    // The product-owner request, verbatim: parameters *and* the return type.
+    assert.equal(
+      byName.get('checkout'),
+      '(member: Member, itemId: string, today: Date): Loan | undefined',
+    );
+    assert.equal(byName.get('overdueFine'), '(daysOverdue: number): number');
+    assert.equal(byName.get('catalog'), ': Catalog');
+    assert.equal(byName.get('constructor'), '(catalog: Catalog, notifier: Notifier): LendingService');
+
+    // The type parameters belong to the owner, not to the member.
+    const repository = entity(
+      model,
+      workspaceUri('src', 'services', 'repository.ts'),
+      'Repository',
+    );
+    const get = repository.members.find((member) => member.name === 'get');
+    assert.equal(get?.detail, '(id: string): T | undefined');
+  });
+
+  it('gives enum constants their initialisers', () => {
+    const status = entity(model, workspaceUri('src', 'domain', 'loan.ts'), 'LoanStatus');
+    assert.deepEqual(
+      status.members.map((member) => `${member.name}${member.detail ?? ''}`),
+      ['Active= "active"', 'Overdue= "overdue"', 'Returned= "returned"'],
+    );
+  });
+
+  it('leaves no member of the corpus without a signature', () => {
+    const bare = model.entities.flatMap((harvested) =>
+      harvested.members
+        .filter((member) => member.detail === undefined)
+        .map((member) => `${harvested.name}.${member.name}`),
+    );
+    assert.deepEqual(bare, [], `members still carrying names only: ${bare.join(', ')}`);
+  });
+
+  it('never lets a signature raise a completeness axis or add an edge', () => {
+    // The zero-parser rule as a property of the whole folder harvest, not of one
+    // member: the signature pass may only ever change `detail`.
+    for (const harvested of model.entities) {
+      assert.equal(harvested.completeness.associations, 'none', harvested.qualifiedName);
+    }
+    assert.equal(model.relationships.filter((r) => r.kind === 'association').length, 0);
+    assert.equal(model.relationships.length, 3);
+  });
+
+  it('says nothing about signatures in meta.notes when nothing was capped', () => {
+    // `meta.notes` is the "partial data" footer. A routine provenance line there
+    // would badge every complete diagram as incomplete.
+    for (const note of model.meta.notes ?? []) {
+      assert.ok(!note.includes('Signature lookup capped'), `unexpected cap note: ${note}`);
+    }
+  });
+
   it('stamps scope and phase in the model meta', () => {
     assert.equal(model.meta.phases?.length, 1);
     assert.equal(model.meta.phases?.[0], 'structure');
@@ -176,23 +238,28 @@ describe('harvesting corpus/typescript through a live language server', function
 describe('honest gaps in a phase-1 harvest', function () {
   this.timeout(180_000);
 
-  it('reports no member types at all — tsserver sends empty detail', async () => {
+  it('shows a member type as text, but still draws no association edge for it', async () => {
     const source = new VscodeSymbolSource();
     const uri = workspaceUri('src', 'domain', 'loan.ts');
     const harvested = await source.harvestDocument(uri.toString());
     const loan = entity(harvested, uri, 'Loan');
 
-    // `item: MediaItem` is a field of declared type MediaItem, and nothing in
-    // the phase-1 model says so: no detail text, and no association edge.
-    // That is what a v0.1.0 TypeScript diagram looks like.
+    // Card 29 changed the first half of this: `item: MediaItem` now *reads* as
+    // `: MediaItem`, taken from the hover provider as display text.
     const item = loan.members.find((member) => member.name === 'item');
     assert.ok(item, 'the item member was not harvested at all');
-    assert.equal(item.detail, undefined, 'a detail string appeared — update docs/04 §"detail"');
+    assert.equal(item.detail, ': MediaItem');
+
+    // The second half is unchanged and is the point of the zero-parser rule:
+    // that string is *not* a resolved reference. Nothing connects `Loan` to
+    // `MediaItem` in the model, because nothing parsed the text to find out
+    // that `MediaItem` is a type at all. Associations remain phase 3.
     assert.equal(
       harvested.relationships.filter((r) => r.kind === 'association').length,
       0,
-      'associations are phase 3',
+      'a signature string was turned into an edge — the zero-parser rule is broken',
     );
+    assert.equal(loan.completeness.associations, 'none', 'signatures must not raise an axis');
   });
 
   it('cannot see an edge whose supertype is outside the harvested document', async () => {
@@ -278,6 +345,93 @@ describe('harvest options', function () {
     assert.ok(
       harvested.meta.notes?.some((note) => note.includes('cancelled')),
       `expected a cancellation note, got ${JSON.stringify(harvested.meta.notes)}`,
+    );
+  });
+
+  /**
+   * Counts every `executeHoverProvider` the harvest issues for TypeScript.
+   *
+   * A registered provider that answers `undefined` contributes nothing to the
+   * merged hover — VS Code asks every provider and drops the empty ones — so
+   * this observes the traffic without changing what tsserver returns. It is the
+   * only seam available: `executeCommand` cannot be intercepted, and asserting
+   * "no details appeared" would pass just as well for a pass that issued 50
+   * requests and threw the answers away.
+   */
+  function countHovers(): { readonly calls: () => number; dispose: () => void } {
+    let calls = 0;
+    const registration = vscode.languages.registerHoverProvider(
+      { language: 'typescript', scheme: 'file' },
+      {
+        provideHover() {
+          calls += 1;
+          return undefined;
+        },
+      },
+    );
+    return { calls: () => calls, dispose: () => registration.dispose() };
+  }
+
+  it('issues no hover requests at all when signatures are off', async () => {
+    const spy = countHovers();
+    try {
+      const source = new VscodeSymbolSource();
+      const harvested = await source.harvestScope(
+        { kind: 'folder', uri: workspaceUri('src', 'domain').toString() },
+        { signatures: 'off' },
+      );
+
+      assert.ok(harvested.entities.length > 0, 'nothing was harvested to check');
+      assert.equal(spy.calls(), 0, `${spy.calls()} hover request(s) despite signatures: 'off'`);
+      for (const harvestedEntity of harvested.entities) {
+        for (const member of harvestedEntity.members) {
+          assert.equal(
+            member.detail,
+            undefined,
+            `${harvestedEntity.name}.${member.name} got a detail with signatures off`,
+          );
+        }
+      }
+    } finally {
+      spy.dispose();
+    }
+  });
+
+  it('issues one hover per bare member when signatures are on', async () => {
+    const spy = countHovers();
+    try {
+      const source = new VscodeSymbolSource();
+      const harvested = await source.harvestScope({
+        kind: 'folder',
+        uri: workspaceUri('src', 'domain').toString(),
+      });
+
+      const members = harvested.entities.reduce((total, each) => total + each.members.length, 0);
+      assert.ok(members > 0, 'nothing was harvested to check');
+      assert.equal(
+        spy.calls(),
+        members,
+        `${spy.calls()} hover request(s) for ${members} member(s) — the pass should ask once each`,
+      );
+    } finally {
+      spy.dispose();
+    }
+  });
+
+  it('caps the signature pass and says so, rather than going quiet', async () => {
+    const source = new VscodeSymbolSource();
+    const harvested = await source.harvestScope(
+      { kind: 'folder', uri: workspaceUri('src').toString() },
+      { maxSignatureLookups: 3 },
+    );
+
+    const withDetail = harvested.entities.flatMap((each) =>
+      each.members.filter((member) => member.detail !== undefined),
+    );
+    assert.ok(withDetail.length <= 3, `${withDetail.length} members enriched despite a cap of 3`);
+    assert.ok(
+      harvested.meta.notes?.some((note) => note.startsWith('Signature lookup capped at 3 members')),
+      `expected an honest cap note, got ${JSON.stringify(harvested.meta.notes)}`,
     );
   });
 

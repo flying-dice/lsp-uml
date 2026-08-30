@@ -27,7 +27,7 @@ UmlModel
 
 **`UmlMember`** — one line inside a box: `name`, `kind` (`field` \| `method` \| `property` \| `constructor` \| `enumMember`), `location`, plus optional `detail`, `visibility`, `isStatic`, `isAbstract`.
 
-`detail` carries `DocumentSymbol.detail` — free-form signature text whose format differs per server and changes between releases. **It is display-only: render it, never parse it** (docs/04-research-lsp-capabilities.md §2). Edges come from providers, never from string-scraping `detail` or hover text.
+`detail` carries free-form signature text whose format differs per server and changes between releases. Its source is `DocumentSymbol.detail` where the server fills it, and the **hover provider** where the server does not — on tsserver `detail` is always `""`, so a TypeScript signature comes from a cleaned hover instead (`decisions/15-hover-display-signatures.md`). Both sources are the same kind of thing and carry the same contract: **display-only — render it, never parse it** (docs/04-research-lsp-capabilities.md §2). Edges, kinds and completeness come from providers, never from string-scraping `detail`, whichever provider it came from. In particular a `detail` naming a type does not license an association edge or an `associations` level above `'none'`.
 
 `visibility` uses `public | private | protected | package | unknown`. `package` covers Java's default access and Go's lowercase identifiers. `unknown` means the server reported no modifier and must never be silently rewritten to `public`.
 

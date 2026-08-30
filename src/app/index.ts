@@ -91,6 +91,7 @@ export {
   clampScale,
   defaultRenderer,
   pngExportScale,
+  signatureLookup,
 } from './settings';
 
 export type {

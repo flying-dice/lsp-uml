@@ -72,6 +72,24 @@ export interface HarvestOptions {
    * Default 500.
    */
   readonly maxFiles?: number;
+  /**
+   * Whether to enrich members that have no `DocumentSymbol.detail` with a
+   * display signature taken from the hover provider
+   * (decisions/15-hover-display-signatures.md). Default `'on'`.
+   *
+   * It is an *option*, not a `vscode.workspace.getConfiguration` call, because
+   * this package is settings-free by contract — the app layer reads
+   * `lsp-uml.signatures` and passes the answer in (src/app/settings.ts).
+   * `'off'` issues **no hover requests at all**; it is the escape hatch for a
+   * slow server or a very large scope.
+   */
+  readonly signatures?: 'on' | 'off';
+  /**
+   * Upper bound on hover requests in one harvest. Past it the pass stops and
+   * says so in `meta.notes`, rather than turning a folder harvest into
+   * thousands of round trips. Default 500.
+   */
+  readonly maxSignatureLookups?: number;
 }
 
 /**

@@ -58,6 +58,7 @@ import {
   createDiagramSession,
 } from './diagramSession';
 import { refreshOnSaveEnabled } from './liveUpdate';
+import { signatureLookup } from './settings';
 
 export interface CanvasCommandDeps {
   readonly symbols: SymbolSource;
@@ -228,7 +229,10 @@ export function createCanvasCommand(deps: CanvasCommandDeps): CanvasCommand {
         }
         model = mergeModels(
           model,
-          await deps.symbols.harvestDocument(uri, { cancellation: request.cancellation }),
+          await deps.symbols.harvestDocument(uri, {
+            cancellation: request.cancellation,
+            signatures: signatureLookup(),
+          }),
         );
       }
     } catch (error) {
@@ -267,7 +271,9 @@ export function createCanvasCommand(deps: CanvasCommandDeps): CanvasCommand {
 
     let harvested: UmlModel;
     try {
-      harvested = await deps.symbols.harvestDocument(parsed.uri);
+      harvested = await deps.symbols.harvestDocument(parsed.uri, {
+        signatures: signatureLookup(),
+      });
     } catch (error) {
       deps.log.appendLine(`[error] canvas expand ${parsed.qualifiedName}: ${describeError(error)}`);
       return;
@@ -371,9 +377,12 @@ async function harvestModel(
   target: Target,
   options: HarvestOptions,
 ): Promise<UmlModel> {
+  // Read fresh and passed *in*, exactly as in classDiagramCommand: src/harvest
+  // never reads a setting of its own (decisions/15).
+  const withSettings: HarvestOptions = { ...options, signatures: signatureLookup() };
   return target.scope.kind === 'file' && target.scope.uri !== undefined
-    ? symbols.harvestDocument(target.scope.uri, options)
-    : symbols.harvestScope(target.scope, options);
+    ? symbols.harvestDocument(target.scope.uri, withSettings)
+    : symbols.harvestScope(target.scope, withSettings);
 }
 
 /** The panel title, before a session appends any `(stale)` / `(pinned)` suffix. */

@@ -331,6 +331,78 @@ const CORPUS_MODEL: UmlModel = createModel({
   },
 });
 
+/**
+ * Every member carrying a **hover-derived signature**
+ * (decisions/15-hover-display-signatures.md, card 29).
+ *
+ * Before card 29 a TypeScript member line was a bare name, so nothing here had
+ * ever met the engine with a real signature on it. These `detail` strings are
+ * the actual cleaned output for `corpus/typescript`
+ * (src/harvest/hoverSignature.test.ts) plus the shapes that make a member line
+ * dangerous rather than merely long: a `|` union, `=>` arrows, nested generics,
+ * a quoted string literal in an enum initialiser, `{}` and `[]` in a mapped
+ * type, and a signature far wider than any box.
+ */
+const SIGNATURE_MODEL: UmlModel = createModel({
+  entities: [
+    entity('LendingService', SERVICES, {
+      members: [
+        member('catalog', { kind: 'property', detail: ': Catalog' }),
+        member('notifier', { kind: 'property', detail: ': Notifier' }),
+        member('constructor', {
+          kind: 'constructor',
+          detail: '(catalog: Catalog, notifier: Notifier): LendingService',
+        }),
+        member('checkout', {
+          kind: 'method',
+          detail: '(member: Member, itemId: string, today: Date): Loan | undefined',
+        }),
+        member('overdueFine', { kind: 'method', detail: '(daysOverdue: number): number' }),
+        member('onDone', { kind: 'property', detail: ': (loan: Loan, err?: Error) => Promise<void>' }),
+        member('registerOverdueNotificationHandlerForEveryBranch', {
+          kind: 'method',
+          detail:
+            '(handler: (loan: Loan, member: Member, daysOverdue: number) => Promise<void>, ' +
+            'options?: { retries: number; backoff: number[] }): Disposable',
+        }),
+      ],
+    }),
+    entity('Repository<T>', REPO_URI, {
+      members: [
+        member('items', { kind: 'property', detail: ': Map<string, T>' }),
+        member('add', { kind: 'method', detail: '(id: string, item: T): void' }),
+        member('get', { kind: 'method', detail: '(id: string): T | undefined' }),
+        // A generic method: the cleaned signature starts at `<`, not `(`.
+        member('mapAll', { kind: 'method', detail: '<U>(f: (value: T) => U): U[]' }),
+      ],
+    }),
+    entity('LoanStatus', DOMAIN, {
+      kind: 'enum',
+      members: [
+        member('Active', { kind: 'enumMember', detail: '= "active"' }),
+        member('Overdue', { kind: 'enumMember', detail: '= "overdue"' }),
+        member('Returned', { kind: 'enumMember', detail: '= "returned"' }),
+      ],
+    }),
+    entity('Notifier', DOMAIN, {
+      kind: 'interface',
+      members: [
+        member('notify', { kind: 'method', detail: '(recipient: Member, message: string): void' }),
+      ],
+    }),
+  ],
+  relationships: [
+    relate(makeEntityId(SERVICES, 'LendingService'), makeEntityId(DOMAIN, 'Notifier'), 'dependency'),
+  ],
+  meta: {
+    generatedAt: AT,
+    notes: [
+      'Signature lookup capped at 500 members; 12 more carry names only. ' +
+        'Narrow the scope, or turn `lsp-uml.signatures` off to skip the pass entirely.',
+    ],
+  },
+});
+
 /** Names a language server really can hand back, and every one of them is a trap. */
 const HOSTILE_MODEL: UmlModel = createModel({
   entities: [
@@ -582,6 +654,7 @@ describe('the gate itself', () => {
 describe('emitClassDiagram renders', () => {
   const models: readonly { readonly name: string; readonly model: UmlModel }[] = [
     { name: 'a corpus/typescript-shaped model with caveats', model: CORPUS_MODEL },
+    { name: 'every member carrying a hover-derived signature', model: SIGNATURE_MODEL },
     { name: 'hostile symbol names', model: HOSTILE_MODEL },
     { name: 'an empty model', model: EMPTY_MODEL },
     { name: 'a model that is nothing but caveats', model: NOTES_ONLY_MODEL },
@@ -594,7 +667,7 @@ describe('emitClassDiagram renders', () => {
           label: `emitClassDiagram(${name}, ${describeOptions(options)})`,
           source: emitClassDiagram(model, options),
         })),
-        model === CORPUS_MODEL ? [false, true] : [false],
+        model === CORPUS_MODEL || model === SIGNATURE_MODEL ? [false, true] : [false],
       );
     }, 300_000);
   }

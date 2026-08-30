@@ -145,3 +145,32 @@ The §4 capability matrix above was desk research against trackers and release n
 13. **The workspace root a server is handed decides whether it answers at all.** With `corpus/` opened as one root, Pylance started, indexed the files, logged `Unable to find workspace for given file`, and returned no document symbols for 160 s — indistinguishable from an absent server. Opening `corpus/python/` (where `pyproject.toml` sits) as its own root made it answer in 109 ms. Servers look for their project file *at a workspace root*; §5's "open documents" advice is necessary but not sufficient.
 
 14. **`DocumentSymbol.detail` is genuinely useful on jdtls.** §2 predicts per-server variation and card 01 found tsserver's `detail` to be `""` always. jdtls fills it with the return type (`: Optional<Loan>`, `: String`), and folds the parameter list into the symbol *name* (`add(String, T)`), including type parameters on the class itself (`Repository<T>`). Display text only, as §2 insists — but on Java there is finally something to display.
+
+## Hover measurements (card 29, 2026-08-31)
+
+§3 rates hover parsing **fragile** and rules that hover text may be used "only as display text, never for edge extraction". Card `boards/project-backlog/29-full-member-signatures.md` took that permission and measured what the text actually contains, because correction 1 above means TypeScript members otherwise carry no type information at all. The measurement is a permanent integration test — `src/test/integration/hover.test.ts` — so the shapes below are re-verified on every `npm run test:integration` rather than being a snapshot of one afternoon. The rules built on them are in `decisions/15-hover-display-signatures.md`.
+
+15. **A tsserver hover is a fenced signature plus a JSDoc, and nothing else.** `executeHoverProvider` at a member's `selectionRange.start` returns one `Hover` with two content parts: ` ```typescript ` + one signature line + ` ``` `, then the doc comment — an **empty string** when there is none. There is no second fence, no HTML, no `(+n overloads)` on any corpus member. Verbatim, per member kind:
+
+    | member | fenced code line |
+    |---|---|
+    | method | `(method) MediaItem.describe(): string` |
+    | method with parameters | `(method) LendingService.checkout(member: Member, itemId: string, today: Date): Loan \| undefined` |
+    | method on a generic type | `(method) Repository<T>.get(id: string): T \| undefined` |
+    | property | `(property) Loan.item: MediaItem` |
+    | private field | `(property) Member.loans: Loan[]` |
+    | constructor | `constructor MediaItem(id: string, title: string, year: number): MediaItem` |
+    | enum member | `(enum member) LoanStatus.Active = "active"` |
+    | the type itself | `class MediaItem`, `interface Notifier`, `enum LoanStatus`, `class Repository<T>` |
+
+16. **tsserver labels a private field `(property)`, not `(field)`.** `private readonly loans: Loan[]` hovers as `(property) Member.loans: Loan[]`. Consistent with correction 2's lesson — the server's own vocabulary is not the IR's — and harmless here, because the label is discarded either way. It does mean a hover cannot be used to recover a member kind we failed to map.
+
+17. **The constructor hover names the *type*, not the member.** `DocumentSymbol.name` is the word `constructor`; the hover says `constructor MediaItem(…): MediaItem`. So the "strip the qualifier before the member's name" rule that works for every other kind cannot work here, and the constructor case is anchored on the parameter list instead. This is the one place where the cleanup has to know something about the member it is describing.
+
+18. **The owner qualifier carries the *owner's* type parameters, not the member's.** `Repository<T>.get` is the qualifier for `get`; `<T>` belongs to `Repository`. Cutting at the member name (rather than at the first `(`) is what keeps a generic method's own type parameters — `map<U>(…)` — while dropping the owner's.
+
+19. **Aim at `selectionRange.start`, never at `range.start`.** A parameter property's declaration begins at `public`, and a hover there describes a modifier keyword. Same lesson as corrections 5 and 6 for the hierarchy providers, and the reason `mapDocument` now returns member identifier ranges beside the model.
+
+20. **Cost is linear and small, but it is per member.** A folder harvest of `corpus/typescript/src` (11 types, 47 members) against a warm tsserver: **278 ms** with the pass off, **363 ms** with it on — roughly 1.7 ms per member at concurrency 4. §5's "workspace harvesting is O(files) with several requests per file" gains a second term, O(members); hence the 500-lookup cap and the `lsp-uml.signatures` switch.
+
+21. **A repeat harvest of the same Java folder loses field and constructor details.** Found while trying to prove non-overwrite by diffing two harvests: the second `documentSymbol` answer for `corpus/java` comes back with `detail: ""` on fields and constructors while methods keep `: String`. It reproduces with the signature pass disabled, so it is jdtls staging (correction 12), not this card — but it means "harvest twice and compare" is not a usable test technique on jdtls.

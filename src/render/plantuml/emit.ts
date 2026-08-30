@@ -327,20 +327,48 @@ function memberLine(member: UmlMember): string {
   return [...modifiers, `${visibility}${memberBody(member)}`].join(' ');
 }
 
+/**
+ * How a member's `detail` joins its name.
+ *
+ * Three shapes reach here, and all three are display text a server chose — the
+ * emitter recognises them by their first character rather than parsing them
+ * (docs/07-ir-reference.md, decisions/15-hover-display-signatures.md):
+ *
+ * | detail starts with | example                        | rendered                          |
+ * | ------------------ | ------------------------------ | --------------------------------- |
+ * | `(`                | `(id: string): Loan`           | `checkout(id: string): Loan`      |
+ * | `<`                | `<U>(f: (t: T) => U): U[]`     | `map<U>(f: (t: T) => U): U[]`     |
+ * | `=`                | `= "active"`                   | `Active = "active"`               |
+ * | anything else      | `: Repository<MediaItem>`      | `items : Repository<MediaItem>`   |
+ *
+ * `<` and `=` arrived with the hover-signature pass: a generic method's cleaned
+ * signature begins at its type-parameter list, and an enum constant's at its
+ * initialiser. Without them `map() : <U>(…)` and `Active : = "active"` were
+ * both syntactically fine and both nonsense to read.
+ */
 function memberBody(member: UmlMember): string {
   const name = sanitizeText(member.name);
   const detail = sanitizeDetail(member.detail);
   const isOperation = member.kind === 'method' || member.kind === 'constructor';
 
-  if (isOperation) {
-    if (detail === undefined) {
-      return `${name}()`;
-    }
-    // A server that reports `(a: string): void` already supplies the parens.
-    return detail.startsWith('(') ? `${name}${detail}` : `${name}() : ${detail}`;
+  if (detail === undefined) {
+    return isOperation ? `${name}()` : name;
+  }
+  // An initialiser reads as one phrase with the name; no separator belongs
+  // between `Active` and `= "active"`.
+  if (detail.startsWith('=')) {
+    return `${name} ${detail}`;
   }
 
-  return detail === undefined ? name : `${name} : ${detail.replace(/^:\s*/, '')}`;
+  if (isOperation) {
+    // A server that reports `(a: string): void` already supplies the parens,
+    // and `<T>(a: T): void` supplies them one token later.
+    return detail.startsWith('(') || detail.startsWith('<')
+      ? `${name}${detail}`
+      : `${name}() : ${detail}`;
+  }
+
+  return `${name} : ${detail.replace(/^:\s*/, '')}`;
 }
 
 // ---------------------------------------------------------------------------

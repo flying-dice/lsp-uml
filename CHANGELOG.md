@@ -8,6 +8,39 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- **Full member signatures, return types included.** A class diagram of
+  TypeScript used to show member *names* and nothing else, because tsserver
+  reports `DocumentSymbol.detail` as the empty string for every member. Members
+  the symbol provider leaves bare are now filled in from the language server's
+  **hover** text: `checkout(member: Member, itemId: string, today: Date): Loan |
+  undefined`, `item : MediaItem`, `Active = "active"` — in both renderers, and in
+  the canvas tooltip in full when a row has to truncate.
+
+  The rules are built on hover payloads **measured** from a live tsserver rather
+  than assumed, and `src/test/integration/hover.test.ts` re-measures them on
+  every run so a format change fails loudly instead of quietly degrading every
+  diagram. The server's kind label (`(method)`, `(enum member)`) and the owner
+  qualifier (`MediaItem.`) are stripped; a hover that does not match a shape we
+  recognise leaves the member with its name rather than emitting something
+  plausible-looking. See `decisions/15-hover-display-signatures.md` and
+  `docs/04-research-lsp-capabilities.md` §"Hover measurements".
+
+  **The text is display-only and is never parsed.** A row reading
+  `item : MediaItem` draws no edge, resolves no type, and still reports
+  `associations: none`: resolving member types to boxes is harvest phase 3 and
+  remains unbuilt. Servers that fill `detail` themselves — jdtls, gopls, Pylance,
+  rust-analyzer — keep their own wording untouched and issue no hover requests at
+  all; the language matrix pins their exact strings so that cannot regress.
+
+  Cost is one hover per bare member: about 1.7 ms each against a warm tsserver
+  (a folder harvest of `corpus/typescript/src` went from 278 ms to 363 ms for 47
+  members), bounded by a 500-lookup cap per diagram whose truncation is written
+  into the diagram's note.
+
+- **Setting `lsp-uml.signatures`** (`on` | `off`, default `on`) — turns the
+  hover pass off for a slow server or a very large scope, going back to bare
+  member names and issuing no hover requests.
+
 - **Sequence diagrams on the interactive canvas.** `lsp-uml.defaultRenderer` now
   steers **LSP UML: Sequence Diagram** as well as **Class Diagram**; set it to
   `canvas` and a sequence diagram opens as lifeline columns, numbered message

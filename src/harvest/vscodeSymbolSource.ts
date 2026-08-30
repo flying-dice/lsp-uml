@@ -48,8 +48,15 @@ import type {
   UmlRelationship,
 } from '../ir';
 import { createModel, mergeModels } from '../ir';
+import type { PlainHover } from './hoverSignature';
+import { cleanHoverSignature, hoverMarkdown } from './hoverSignature';
 import type { MappedDocument, PlainDocumentSymbol, PlainLocation } from './mapSymbols';
-import { mapDocument, relationshipsFromImplementations, withCompletenessAxis } from './mapSymbols';
+import {
+  mapDocument,
+  relationshipsFromImplementations,
+  withCompletenessAxis,
+  withMemberDetails,
+} from './mapSymbols';
 import type { CancellationLike, HarvestOptions, HarvestProgress, SymbolSource } from './ports';
 import { PROVIDER_COMMANDS, executeProvider, executeProviderList } from './providerCommands';
 import type { RetryOptions } from './retry';
@@ -80,8 +87,28 @@ const STEADY_RETRY: RetryOptions = {
   timeoutMs: 10_000,
 };
 
+/**
+ * The signature pass runs *after* the structural pass, so the server has
+ * already proven it answers. A hover that is still empty on the second ask is a
+ * member the server has nothing to say about, not a cold start — so the budget
+ * is short, and it is per member: one slow hover must not hold up 500 others.
+ */
+const SIGNATURE_RETRY: RetryOptions = {
+  attempts: 2,
+  initialDelayMs: 150,
+  timeoutMs: 5_000,
+};
+
 const DEFAULT_CONCURRENCY = 4;
 const DEFAULT_MAX_FILES = 500;
+/**
+ * Hover requests one harvest will spend. Roughly ten members per file at the
+ * 500-file cap would be 5 000 round trips; 500 is about 2 s against a warm
+ * tsserver and covers every fixture in `corpus/` many times over. Past it the
+ * remaining members keep their bare names and `meta.notes` says so — the same
+ * "truncate loudly" policy as `maxFiles`.
+ */
+const DEFAULT_MAX_SIGNATURE_LOOKUPS = 500;
 const DEFAULT_INCLUDE = '**/*';
 const DEFAULT_EXCLUDE =
   '**/{node_modules,.git,dist,out,build,target,bin,obj,vendor,.venv,venv,__pycache__,.next,coverage}/**';
@@ -227,13 +254,26 @@ export class VscodeSymbolSource implements SymbolSource {
     }
 
     const mapped = documents.filter((document): document is MappedDocument => document !== undefined);
-    const entities = mapped.flatMap((document) => [...document.entities]);
+    const structural = mapped.flatMap((document) => [...document.entities]);
     const anchors = new Map<string, Range>();
+    const memberAnchors = new Map<string, readonly Range[]>();
     for (const document of mapped) {
       for (const [id, identifier] of document.anchors) {
         anchors.set(id, identifier);
       }
+      for (const [id, identifiers] of document.memberAnchors) {
+        memberAnchors.set(id, identifiers);
+      }
     }
+
+    const entities = await this.enrichSignatures(
+      structural,
+      memberAnchors,
+      options,
+      concurrency,
+      progress,
+      notes,
+    );
 
     if (isCancelled(options.cancellation)) {
       notes.push('Harvest cancelled before hierarchy edges were resolved.');
@@ -316,6 +356,120 @@ export class VscodeSymbolSource implements SymbolSource {
       this.warm = true;
     }
     return outcome.value;
+  }
+
+  /**
+   * The signature pass (decisions/15-hover-display-signatures.md).
+   *
+   * For every member the *structural* pass left without a `detail`, ask the
+   * hover provider at the member's identifier and keep the cleaned signature as
+   * display text. Three rules make this safe to run by default:
+   *
+   *  1. **Never overwrite.** A member that already has a detail — jdtls's
+   *     `: Optional<Loan>`, gopls's field types — is skipped before a request is
+   *     even queued, so those languages issue no hovers at all and their matrix
+   *     rows are untouched.
+   *  2. **Never structural.** The result goes only into `UmlMember.detail`,
+   *     which docs/07-ir-reference.md defines as display-only. No edge, kind or
+   *     completeness level is derived from it, here or anywhere downstream.
+   *  3. **Bounded.** `signatures: 'off'` issues nothing;
+   *     `maxSignatureLookups` caps the rest and the truncation is confessed in
+   *     `meta.notes` rather than left to look like a server that had no answer.
+   */
+  private async enrichSignatures(
+    entities: readonly UmlEntity[],
+    memberAnchors: ReadonlyMap<string, readonly Range[]>,
+    options: HarvestOptions,
+    concurrency: number,
+    progress: ProgressReporter,
+    notes: string[],
+  ): Promise<readonly UmlEntity[]> {
+    if ((options.signatures ?? 'on') === 'off' || isCancelled(options.cancellation)) {
+      return entities;
+    }
+
+    const limit = options.maxSignatureLookups ?? DEFAULT_MAX_SIGNATURE_LOOKUPS;
+    const wanted: { entityId: string; index: number; uri: string; at: Range }[] = [];
+    let skipped = 0;
+
+    for (const entity of entities) {
+      const identifiers = memberAnchors.get(entity.id) ?? [];
+      for (const [index, member] of entity.members.entries()) {
+        const at = identifiers[index];
+        if (at === undefined || (member.detail !== undefined && member.detail !== '')) {
+          continue;
+        }
+        if (wanted.length >= limit) {
+          skipped += 1;
+          continue;
+        }
+        wanted.push({ entityId: entity.id, index, uri: entity.location.uri, at });
+      }
+    }
+
+    if (skipped > 0) {
+      notes.push(
+        `Signature lookup capped at ${limit} members; ${skipped} more carry names only. ` +
+          'Narrow the scope, or turn `lsp-uml.signatures` off to skip the pass entirely.',
+      );
+    }
+    if (wanted.length === 0) {
+      return entities;
+    }
+
+    progress.retotal(progress.total + wanted.length);
+
+    const found = await mapWithConcurrency(wanted, concurrency, async (request) => {
+      if (isCancelled(options.cancellation)) {
+        return undefined;
+      }
+      const outcome = await executeProviderList<PlainHover>(
+        PROVIDER_COMMANDS.hover,
+        [
+          vscode.Uri.parse(request.uri),
+          new vscode.Position(request.at.start.line, request.at.start.character),
+        ],
+        SIGNATURE_RETRY,
+      );
+      progress.step('signatures');
+      return outcome.degraded ? undefined : hoverMarkdown(outcome.value);
+    });
+
+    // entityId → member index → hover markdown, so the rewrite below is a pure
+    // lookup with no second pass over the request list.
+    const byEntity = new Map<string, Map<number, string>>();
+    for (const [position, request] of wanted.entries()) {
+      const markdown = found[position];
+      if (markdown === undefined || markdown === '') {
+        continue;
+      }
+      const forEntity = byEntity.get(request.entityId) ?? new Map<number, string>();
+      forEntity.set(request.index, markdown);
+      byEntity.set(request.entityId, forEntity);
+    }
+
+    /*
+     * Note what was *missed*, never what was found.
+     *
+     * `meta.notes` is the "Partial data — this diagram is not a complete
+     * picture" footer (src/render/plantuml/emit.ts:452-457). A line on every
+     * diagram saying signatures came from hovers would put a caveat banner on
+     * output that has no caveat; the provenance belongs in the docs, and it is
+     * in decisions/15 and docs/10. Only the cap above — a real gap — is
+     * confessed.
+     */
+    return entities.map((entity) => {
+      const hovers = byEntity.get(entity.id);
+      if (hovers === undefined) {
+        return entity;
+      }
+      return withMemberDetails(entity, (member, index) => {
+        const markdown = hovers.get(index);
+        return markdown === undefined
+          ? undefined
+          : cleanHoverSignature({ hover: markdown, name: member.name, kind: member.kind });
+      });
+    });
   }
 
   /**

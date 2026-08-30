@@ -476,6 +476,36 @@ for (const language of SELECTED) {
       });
     }
 
+    if (language.detailProbe !== undefined) {
+      const probe = language.detailProbe;
+      /*
+       * The non-overwrite rule of decisions/15, enforced by *shape*.
+       *
+       * For a `documentSymbol` row these strings are the server's own dialect —
+       * jdtls's `String fromAddress`, Pylance's `Self@MediaItem`,
+       * rust-analyzer's `fn(&self) -> String`. The hover cleaner emits
+       * `(args): Return` or `: Type` and nothing else, so it cannot produce any
+       * of them: if the pass ever started overwriting, this fails immediately.
+       *
+       * The tempting stronger test — harvest twice, once with `signatures: off`,
+       * and diff — is *not* here on purpose. jdtls answers a repeat harvest of
+       * the same folder from its syntax-only server and drops field and
+       * constructor details entirely (docs/04 correction 12); the diff measures
+       * that staging, not this rule. The exact-string pin is deterministic.
+       */
+      it(`shows ${probe.entity}'s signatures, sourced from the ${probe.source} provider`, () => {
+        const model = prepared.model;
+        assert.ok(model);
+        const entity = model.entities.find((candidate) => candidate.name === probe.entity);
+        assert.ok(entity, `${probe.entity} was not harvested`);
+        const byName = new Map(entity.members.map((member) => [member.name, member.detail]));
+        for (const [name, detail] of Object.entries(probe.details)) {
+          assert.equal(byName.get(name), detail, `${probe.entity}.${name}`);
+        }
+      });
+
+    }
+
     if (language.memberGap !== undefined) {
       const gap = language.memberGap;
       it(`still cannot see ${gap.entity}'s ${gap.absent.join('/')} — ${gap.why}`, () => {

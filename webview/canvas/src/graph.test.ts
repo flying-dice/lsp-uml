@@ -29,6 +29,8 @@ import {
   gridLayout,
   gridPosition,
   isPartial,
+  memberDetailSuffix,
+  memberLine,
   partialReasons,
   planLayout,
   positionGraph,
@@ -575,5 +577,37 @@ describe('chooseHandles', () => {
   it('goes vertically as soon as the boxes clear each other', () => {
     expect(chooseHandles(box(0, 300), box(0, 0)).sourceHandle).toBe('s-top');
     expect(chooseHandles(box(0, 0), box(0, 300)).sourceHandle).toBe('s-bottom');
+  });
+});
+
+describe('memberLine', () => {
+  it('joins a signature flush against the name, and an annotation with a space', () => {
+    // The join rule the PlantUML emitter uses too (src/render/plantuml/emit.ts),
+    // so the same member reads identically in both renderers.
+    expect(memberLine(canvasMember('checkout', '(id: string): Loan'))).toBe(
+      'checkout(id: string): Loan',
+    );
+    expect(memberLine(canvasMember('map', '<U>(f: (t: T) => U): U[]'))).toBe(
+      'map<U>(f: (t: T) => U): U[]',
+    );
+    expect(memberLine(canvasMember('item', ': MediaItem'))).toBe('item : MediaItem');
+    expect(memberLine(canvasMember('Active', '= "active"'))).toBe('Active = "active"');
+  });
+
+  it('is the bare name when the server reported no detail', () => {
+    expect(memberLine(canvasMember('describe'))).toBe('describe');
+    expect(memberDetailSuffix(canvasMember('describe'))).toBe('');
+    expect(memberDetailSuffix({ ...canvasMember('describe'), detail: '' })).toBe('');
+  });
+
+  it('sizes a node from the joined line, so a signature widens the box', () => {
+    const base = { name: 'Service', kind: 'class', memberCount: 1, collapsed: false };
+    const bare = estimateNodeSize({ ...base, members: [canvasMember('checkout')] });
+    const signed = estimateNodeSize({
+      ...base,
+      members: [canvasMember('checkout', '(member: Member, itemId: string): Loan | undefined')],
+    });
+    expect(signed.width).toBeGreaterThan(bare.width);
+    expect(signed.width).toBeLessThanOrEqual(NODE_MAX_WIDTH);
   });
 });
