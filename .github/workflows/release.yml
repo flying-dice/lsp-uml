@@ -1,0 +1,68 @@
+name: Release
+
+# Publishes a GitHub Release with the packaged VSIX whenever a `v*` tag
+# reaches this repo. The GitLab remote is the source of truth for tags; this
+# only fires once a tag is mirrored across to github.com/flying-dice/lsp-uml
+# (mirroring configuration is the repo owner's to set up, not this workflow's).
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm install -g npm@11
+      - run: npm ci
+
+      - name: Verify tag matches package.json version
+        run: |
+          set -euo pipefail
+          TAG_VERSION="${GITHUB_REF_NAME#v}"
+          PKG_VERSION="$(node -p "require('./package.json').version")"
+          if [ "$TAG_VERSION" != "$PKG_VERSION" ]; then
+            echo "::error::Tag $GITHUB_REF_NAME (version $TAG_VERSION) does not match package.json version $PKG_VERSION"
+            exit 1
+          fi
+
+      # Mirrors repodoc's release.yml gate-before-package convention: lint,
+      # typecheck and the unit suite all run again here (a tag isn't
+      # guaranteed to be the exact commit CI already validated) before the
+      # VSIX that gets released is built. The xvfb/@vscode/test-electron
+      # integration suite is intentionally NOT repeated here — it already ran
+      # in ci.yml (and in GitLab CI) for this commit; re-downloading VS Code
+      # for every release adds latency without new signal.
+      - run: npm run lint
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm run build
+      - run: npm run package
+
+      - name: Extract CHANGELOG.md section for this version
+        run: |
+          set -euo pipefail
+          VERSION="${GITHUB_REF_NAME#v}"
+          awk -v ver="$VERSION" '
+            $0 ~ "^## \\[" ver "\\]" { found=1; next }
+            found && /^## \[/ { found=0 }
+            found { print }
+          ' CHANGELOG.md > release-notes.md
+          if [ ! -s release-notes.md ]; then
+            echo "::error::No CHANGELOG.md section found for version $VERSION"
+            exit 1
+          fi
+          cat release-notes.md
+
+      - uses: softprops/action-gh-release@v2
+        with:
+          body_path: release-notes.md
+          files: lsp-uml-*.vsix

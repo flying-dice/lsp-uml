@@ -1,0 +1,61 @@
+name: CI
+
+# GitHub Actions runs against the public mirror (github.com/flying-dice/lsp-uml)
+# for fast, visible signal there. It is NOT the CI of record: GitLab CI
+# (.gitlab-ci.yml, see docs/12-ci.md) is authoritative, runs the full
+# six-language conformance matrix and the containerized extension-host suite,
+# and gates merges on the GitLab side. This workflow deliberately stays to the
+# fast gates plus the (already lightweight, single-VS-Code-instance)
+# integration suite — see boards/project-backlog/13-ci-pipeline.md for the
+# reasoning.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  build:
+    name: Lint, typecheck, unit tests, build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      # package-lock.json is written by npm 11; Node 22's bundled npm (10.x)
+      # cannot install it ("Missing: picomatch@4.0.7 from lock file"). Same
+      # fix as .gitlab-ci.yml's node:22-bookworm jobs.
+      - run: npm install -g npm@11
+      - run: npm ci
+      - run: npm run lint
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm run build
+
+  integration:
+    name: Extension-host integration tests (xvfb)
+    runs-on: ubuntu-latest
+    needs: build
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm install -g npm@11
+      - run: npm ci
+      # `npm run test:integration` builds the extension itself before
+      # launching @vscode/test-electron, so no separate build step is needed
+      # here. ubuntu-latest ships Xvfb/xauth already, so unlike the minimal
+      # node:22-bookworm container GitLab CI falls back to, no apt-get step
+      # is required (see docs/12-ci.md "xvfb-run needs xauth").
+      - run: xvfb-run -a npm run test:integration
+      # The six-language conformance matrix (npm run test:matrix /
+      # npm run conformance) is intentionally NOT run here: it needs
+      # per-language toolchains/containers and is already covered by
+      # GitLab CI's matrix:<lang> jobs and locally via `npm run
+      # conformance`. See docs/12-ci.md and
+      # decisions/11-containerized-conformance.md.
