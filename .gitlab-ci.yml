@@ -601,8 +601,16 @@ package:vsix:
     # manifest problems no test touches.
     - npm run package
     - ls -l ./*.vsix
-  artifacts:
-    name: "lsp-uml-$CI_COMMIT_REF_SLUG"
-    paths:
-      - ./*.vsix
-    expire_in: 1 month
+  # Artifact upload is disabled for now: the reverse proxy in front of this
+  # GitLab instance rejects the ~3 MB vsix with 413 Request Entity Too Large
+  # (the instance's max_artifacts_size is 100 MB, so the cap is the proxy's
+  # client_max_body_size, not GitLab's). The job still builds the vsix as a
+  # packaging smoke check; releases attach the vsix via `glab release create`,
+  # which has been verified to work against this instance. Restore the block
+  # below once the proxy allows larger request bodies.
+  #
+  # artifacts:
+  #   name: "lsp-uml-$CI_COMMIT_REF_SLUG"
+  #   paths:
+  #     - ./*.vsix
+  #   expire_in: 1 month
