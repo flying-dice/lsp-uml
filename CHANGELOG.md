@@ -4,6 +4,11 @@ All notable changes to this extension are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project
 adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.4.6] - 2026-08-30
+
+### Added
+- GitHub Actions workflows on the public mirror to run CI on every push and automatically package and attach the .vsix to a GitHub Release on version tags.
+
 ## [0.4.5] - 2026-08-30
 
 ### Changed

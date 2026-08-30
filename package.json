@@ -2,7 +2,7 @@
   "name": "lsp-uml",
   "displayName": "LSP UML",
   "description": "Generate UML diagrams from whatever language server is already running.",
-  "version": "0.4.5",
+  "version": "0.4.6",
   "publisher": "flying-dice",
   "repository": {
     "type": "git",
