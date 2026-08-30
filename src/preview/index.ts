@@ -9,7 +9,12 @@
  */
 
 export type { PlantumlPreview, PreviewHtmlParams, PreviewSubscription } from './types';
-export type { PreviewInbound, PreviewOutbound } from './protocol';
-export { isPreviewOutbound } from './protocol';
+export type { PreviewExportFormat, PreviewInbound, PreviewOutbound } from './protocol';
+export {
+  isPreviewInbound,
+  isPreviewOutbound,
+  renderMessage,
+  requestExportMessage,
+} from './protocol';
 export { escapeHtml, renderPreviewHtml } from './html';
 export { createPlantumlPreview } from './plantumlPreview';

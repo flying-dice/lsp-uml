@@ -78,6 +78,12 @@ export interface GeneratedSequenceDiagram {
   /** The exact PlantUML source passed to `preview.show`. */
   readonly source: string;
   readonly graph: CallGraph;
+  /**
+   * The document the walk started in, as a URI string. Carried for the same
+   * reason the class diagram carries one — see
+   * src/app/classDiagramCommand.ts's `GeneratedDiagram`.
+   */
+  readonly sourceUri: string | undefined;
 }
 
 export interface SequenceDiagramCommand {
@@ -185,7 +191,7 @@ export function createSequenceDiagramCommand(
 
     const source = emitSequenceDiagram(graph, { title });
     deps.preview.show(source, sequenceTitle(title));
-    lastSequenceDiagram = { title, source, graph };
+    lastSequenceDiagram = { title, source, graph, sourceUri: uri };
     startSession(title, uri, position, graph);
 
     if (graph.calls.length === 0) {
@@ -269,7 +275,7 @@ export function createSequenceDiagramCommand(
     const { callable, graph } = outcome;
     logRun(deps.log, callable, graph);
     const source = emitSequenceDiagram(graph, { title: callable.qualifiedName });
-    lastSequenceDiagram = { title: callable.qualifiedName, source, graph };
+    lastSequenceDiagram = { title: callable.qualifiedName, source, graph, sourceUri: uri };
     return {
       status: 'ok',
       payload: { kind: 'plantuml', source },

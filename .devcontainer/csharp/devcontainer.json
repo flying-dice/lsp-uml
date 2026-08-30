@@ -1,0 +1,29 @@
+{
+  "$comment": "lsp-uml conformance devcontainer — C#. decisions/11-containerized-conformance.md. the .NET 8 SDK + the Roslyn server, baked into the image. The image is the SAME one CI runs the csharp row in and that `npm run conformance csharp` runs locally, so \"works in my devcontainer\" and \"passes CI\" cannot drift apart. Build it first: npm run conformance csharp -- --rebuild (or docker build -f ci/docker/csharp/Dockerfile -t lsp-uml/ci-csharp:local .)",
+  "name": "lsp-uml conformance — C#",
+  "image": "lsp-uml/ci-csharp:local",
+  "workspaceMount": "source=${localWorkspaceFolder},target=/workspace,type=bind",
+  "workspaceFolder": "/workspace",
+  "remoteUser": "node",
+  "mounts": [
+    "source=lsp-uml-conformance-modules,target=/workspace/node_modules,type=volume",
+    "source=lsp-uml-conformance-out,target=/workspace/out,type=volume",
+    "source=lsp-uml-conformance-state-csharp,target=/opt/vscode-test/state,type=volume"
+  ],
+  "containerEnv": {
+    "LSP_UML_MATRIX_LANG": "csharp",
+    "HOME": "/home/node"
+  },
+  "postCreateCommand": "npm ci --prefer-offline --no-audit --no-fund",
+  "customizations": {
+    "vscode": {
+      "extensions": [
+        "dbaeumer.vscode-eslint",
+        "ms-dotnettools.csharp"
+      ],
+      "settings": {
+        "terminal.integrated.defaultProfile.linux": "bash"
+      }
+    }
+  }
+}

@@ -1,0 +1,29 @@
+{
+  "$comment": "lsp-uml conformance devcontainer — Go. decisions/11-containerized-conformance.md. Go toolchain + a pre-built gopls, baked into the image. The image is the SAME one CI runs the go row in and that `npm run conformance go` runs locally, so \"works in my devcontainer\" and \"passes CI\" cannot drift apart. Build it first: npm run conformance go -- --rebuild (or docker build -f ci/docker/go/Dockerfile -t lsp-uml/ci-go:local .)",
+  "name": "lsp-uml conformance — Go",
+  "image": "lsp-uml/ci-go:local",
+  "workspaceMount": "source=${localWorkspaceFolder},target=/workspace,type=bind",
+  "workspaceFolder": "/workspace",
+  "remoteUser": "node",
+  "mounts": [
+    "source=lsp-uml-conformance-modules,target=/workspace/node_modules,type=volume",
+    "source=lsp-uml-conformance-out,target=/workspace/out,type=volume",
+    "source=lsp-uml-conformance-state-go,target=/opt/vscode-test/state,type=volume"
+  ],
+  "containerEnv": {
+    "LSP_UML_MATRIX_LANG": "go",
+    "HOME": "/home/node"
+  },
+  "postCreateCommand": "npm ci --prefer-offline --no-audit --no-fund",
+  "customizations": {
+    "vscode": {
+      "extensions": [
+        "dbaeumer.vscode-eslint",
+        "golang.go"
+      ],
+      "settings": {
+        "terminal.integrated.defaultProfile.linux": "bash"
+      }
+    }
+  }
+}

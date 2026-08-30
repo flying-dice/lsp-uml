@@ -8,6 +8,11 @@
  * speaks lives in `src/canvasBridge/`, shared verbatim with the webview app.
  */
 
-export type { CanvasHtmlParams, CanvasPanel, CanvasPanelHandlers } from './types';
+export type {
+  CanvasHtmlParams,
+  CanvasPanel,
+  CanvasPanelHandlers,
+  CanvasSubscription,
+} from './types';
 export { escapeHtml, renderCanvasHtml } from './html';
 export { createCanvasPanel } from './canvasPanel';

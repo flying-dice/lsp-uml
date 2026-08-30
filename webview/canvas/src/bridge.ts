@@ -15,11 +15,14 @@
  */
 
 import type {
+  CanvasExportFormat,
   CanvasInbound,
   CanvasPersistedState,
 } from '../../../src/canvasBridge/protocol';
 import {
   expandEntityMessage,
+  exportFailedMessage,
+  exportResultMessage,
   isCanvasInbound,
   readyMessage,
   revealLocationMessage,
@@ -55,6 +58,14 @@ export interface CanvasBridge {
    */
   expandEntity(entityId: string): void;
   /**
+   * Answer a `requestExport` with the picture
+   * (boards/project-backlog/11). `data` is SVG markup or base64 PNG; the host
+   * turns it into bytes and runs the save dialog.
+   */
+  exportResult(requestId: string, format: CanvasExportFormat, data: string): void;
+  /** Answer a `requestExport` that could not be served. Exactly one or the other. */
+  exportFailed(requestId: string, message: string): void;
+  /**
    * Persist a state patch through `setState` and mirror it to the host. The
    * merge is shallow and drops `undefined` values, so
    * `persist({ selectedEntityId: undefined })` clears the selection.
@@ -84,6 +95,14 @@ export function createBridge(api: VsCodeApi): CanvasBridge {
 
     expandEntity(entityId: string): void {
       api.postMessage(expandEntityMessage(entityId));
+    },
+
+    exportResult(requestId: string, format: CanvasExportFormat, data: string): void {
+      api.postMessage(exportResultMessage(requestId, format, data));
+    },
+
+    exportFailed(requestId: string, message: string): void {
+      api.postMessage(exportFailedMessage(requestId, message));
     },
 
     persist(patch: Partial<CanvasPersistedState>): CanvasPersistedState {

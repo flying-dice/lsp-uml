@@ -6,12 +6,16 @@
  */
 
 export type {
+  CanvasExpandEntityMessage,
+  CanvasExportFailedMessage,
+  CanvasExportFormat,
+  CanvasExportResultMessage,
   CanvasInbound,
   CanvasModelMessage,
-  CanvasExpandEntityMessage,
   CanvasOutbound,
   CanvasPersistedState,
   CanvasReadyMessage,
+  CanvasRequestExportMessage,
   CanvasRevealLocationMessage,
   CanvasStateChangedMessage,
   CanvasThemeKind,
@@ -22,10 +26,13 @@ export type {
 export {
   CANVAS_PROTOCOL_VERSION,
   expandEntityMessage,
+  exportFailedMessage,
+  exportResultMessage,
   isCanvasInbound,
   isCanvasOutbound,
   modelMessage,
   readyMessage,
+  requestExportMessage,
   revealLocationMessage,
   stateChangedMessage,
   themeMessage,

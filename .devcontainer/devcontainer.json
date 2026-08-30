@@ -1,0 +1,28 @@
+{
+  "$comment": "DEFAULT devcontainer — identical to .devcontainer/typescript/devcontainer.json. lsp-uml conformance devcontainer — TypeScript. decisions/11-containerized-conformance.md. tsserver ships inside VS Code — nothing extra to install. The image is the SAME one CI runs the typescript row in and that `npm run conformance typescript` runs locally, so \"works in my devcontainer\" and \"passes CI\" cannot drift apart. Build it first: npm run conformance typescript -- --rebuild (or docker build -f ci/docker/typescript/Dockerfile -t lsp-uml/ci-typescript:local .)",
+  "name": "lsp-uml conformance — TypeScript",
+  "image": "lsp-uml/ci-typescript:local",
+  "workspaceMount": "source=${localWorkspaceFolder},target=/workspace,type=bind",
+  "workspaceFolder": "/workspace",
+  "remoteUser": "node",
+  "mounts": [
+    "source=lsp-uml-conformance-modules,target=/workspace/node_modules,type=volume",
+    "source=lsp-uml-conformance-out,target=/workspace/out,type=volume",
+    "source=lsp-uml-conformance-state-typescript,target=/opt/vscode-test/state,type=volume"
+  ],
+  "containerEnv": {
+    "LSP_UML_MATRIX_LANG": "typescript",
+    "HOME": "/home/node"
+  },
+  "postCreateCommand": "npm ci --prefer-offline --no-audit --no-fund",
+  "customizations": {
+    "vscode": {
+      "extensions": [
+        "dbaeumer.vscode-eslint"
+      ],
+      "settings": {
+        "terminal.integrated.defaultProfile.linux": "bash"
+      }
+    }
+  }
+}

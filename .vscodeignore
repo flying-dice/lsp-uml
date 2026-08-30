@@ -19,4 +19,9 @@ eslint.config.mjs
 vitest.config.ts
 tsconfig.json
 .gitignore
+.gitlab-ci.yml
+.dockerignore
+ci/**
+scripts/**
+.devcontainer/**
 CLAUDE.md

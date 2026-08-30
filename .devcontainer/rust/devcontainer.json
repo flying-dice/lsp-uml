@@ -1,0 +1,29 @@
+{
+  "$comment": "lsp-uml conformance devcontainer — Rust. decisions/11-containerized-conformance.md. rustup toolchain + rust-analyzer, baked into the image. The image is the SAME one CI runs the rust row in and that `npm run conformance rust` runs locally, so \"works in my devcontainer\" and \"passes CI\" cannot drift apart. Build it first: npm run conformance rust -- --rebuild (or docker build -f ci/docker/rust/Dockerfile -t lsp-uml/ci-rust:local .)",
+  "name": "lsp-uml conformance — Rust",
+  "image": "lsp-uml/ci-rust:local",
+  "workspaceMount": "source=${localWorkspaceFolder},target=/workspace,type=bind",
+  "workspaceFolder": "/workspace",
+  "remoteUser": "node",
+  "mounts": [
+    "source=lsp-uml-conformance-modules,target=/workspace/node_modules,type=volume",
+    "source=lsp-uml-conformance-out,target=/workspace/out,type=volume",
+    "source=lsp-uml-conformance-state-rust,target=/opt/vscode-test/state,type=volume"
+  ],
+  "containerEnv": {
+    "LSP_UML_MATRIX_LANG": "rust",
+    "HOME": "/home/node"
+  },
+  "postCreateCommand": "npm ci --prefer-offline --no-audit --no-fund",
+  "customizations": {
+    "vscode": {
+      "extensions": [
+        "dbaeumer.vscode-eslint",
+        "rust-lang.rust-analyzer"
+      ],
+      "settings": {
+        "terminal.integrated.defaultProfile.linux": "bash"
+      }
+    }
+  }
+}

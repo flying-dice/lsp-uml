@@ -98,7 +98,13 @@ So both rows carry a machine-level reason instead of a result. Their expectation
 - **Go** — twelve entities, not eleven: `ItemDetails` is the embedded struct standing in for the base class. Inheritance is interface satisfaction plus embedding, so `Book ──▷ MediaItem` should surface as *realization*, and `LoanStatus` (a named `int`) is expected as `class`, not `enum`.
 - **C#** — the interface is `INotifier`; otherwise identical to the Java row.
 
-Both light up with no new test code on a machine that has the toolchain: install the toolchain, add the extension id to that row's `extensionId`, and run `npm run test:matrix`.
+Both light up with no new test code, and now with no code change at all, on a machine that has the toolchain. Install it, then say so:
+
+```bash
+LSP_UML_MATRIX_TOOLCHAINS=go,csharp npm run test:matrix
+```
+
+Each listed language id promotes that row's `toolchainExtensionId` to a real `extensionId` and clears its `blocked` reason (`src/test/integration/matrixLanguages.ts:361-383`), so the runner installs the extension and the suite asserts the row. Unlisted rows keep their reason and skip, which is why a bare laptop run is unchanged. CI's `matrix:languages` job sets exactly this variable after provisioning Go and the .NET SDK — see `docs/12-ci.md`.
 
 ## What would move a row up
 
@@ -126,10 +132,43 @@ The runner installs the language extensions into `.vscode-test/matrix-extensions
 | Java | a JDK 17+ on `PATH` (`actions/setup-java`) |
 | Python | a Python 3 on `PATH` (`actions/setup-python`); the runner writes `python.defaultInterpreterPath` from `which python3` |
 | Rust | `cargo`/`rustc` on `PATH` (`dtolnay/rust-toolchain`) |
-| Go | `go` on `PATH` (`actions/setup-go`), then set `extensionId: 'golang.go'` on the Go row |
-| C# | the .NET 8 SDK (`actions/setup-dotnet`), then set `extensionId: 'ms-dotnettools.csharp'` on the C# row |
+| Go | `go` on `PATH`, then `LSP_UML_MATRIX_TOOLCHAINS=go` |
+| C# | the .NET 8 SDK, then `LSP_UML_MATRIX_TOOLCHAINS=csharp` |
 
-All rows also need a display for the Electron host (`xvfb-run` on Linux) and network access on the first run, for the marketplace downloads. First runs are slow — jdtls imports the Maven project and rust-analyzer runs `cargo metadata` — so cache `.vscode-test/` between builds; a warm run of the whole matrix is about five seconds. Card `boards/project-backlog/13-ci-pipeline.md` owns the wiring; `test:matrix` is deliberately not part of `test:integration`.
+All rows also need a display for the Electron host (`xvfb-run` on Linux) and network access on the first run, for the marketplace downloads. First runs are slow — jdtls imports the Maven project and rust-analyzer runs `cargo metadata` — so cache `.vscode-test/` between builds; a warm run of the whole matrix is about five seconds. `test:matrix` is deliberately not part of `test:integration`.
+
+### First containerized measurement of Go — pending reconciliation
+
+On 2026-08-30 the Go row ran for real for the first time, inside
+`ci/docker/go/` (Go 1.23.4 + gopls 0.17.1 + golang.go 0.56.1, linux/arm64) via
+`npm run conformance go`. **Six of the row's seven assertions passed**: all
+twelve entities including `ItemDetails`, every kind exactly as this page
+predicted (`LoanStatus` as `class`, `MediaItem`/`Notifier` as `interface`), the
+locations, and the honest-completeness check. gopls also carries member types in
+`detail` (`Notify: func(recipient *Member, message string)`, `loans: []Loan`),
+which puts it alongside jdtls rather than tsserver.
+
+The edge assertion failed, and the reason is a finding rather than a mistake in
+the image. The harvest produced **six** edges where the row expects three:
+
+```
+Book  --implementation--> MediaItem      Dvd --implementation--> MediaItem
+EmailNotifier --implementation--> Notifier
+MediaItem --inheritance--> Book          MediaItem --inheritance--> Dvd
+Notifier  --inheritance--> EmailNotifier
+```
+
+The three expected edges are all there; the extra three are the same
+relationships *reversed*. gopls answers `executeImplementationProvider` in both
+directions for Go's structural interfaces — ask the struct and it names the
+interface, ask the interface and it names the structs — and the harvest records
+both hits without noticing they are one relationship seen twice.
+
+That is card 12's row to reconcile (and possibly harvest's to de-duplicate), not
+CI's to relax, so the `matrix:go` job is honestly red until it is. Nothing above
+this section has been changed on the strength of one run.
+
+**This is now wired up, and the toolchains live in images rather than on a runner** (`decisions/11-containerized-conformance.md`). `ci/docker/<lang>/` builds one image per language — one toolchain, one pre-installed extension, a baked VS Code — and `.gitlab-ci.yml` runs six parallel `matrix:<lang>` jobs on them in **strict** mode, where a server that never answers fails instead of pending. The same images run locally through `npm run conformance [lang…]`, so nobody needs a JDK, Go or .NET installed. Card `boards/project-backlog/13-ci-pipeline.md`; details in `docs/12-ci.md`.
 
 ## Graceful degradation for everything else
 

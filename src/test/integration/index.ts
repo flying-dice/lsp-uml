@@ -33,7 +33,12 @@ export async function run(): Promise<void> {
     await import('./sequenceCommand.test');
     await import('./canvas.test');
     await import('./canvasRender.test');
+    await import('./export.test');
     await import('./liveupdate.test');
+    // After liveupdate.test: both work on temp copies and both drive the
+    // session registry, and this one leaves `lsp-uml.defaultRenderer` set for
+    // part of its run.
+    await import('./canvasSession.test');
     // Last on purpose: it closes every editor and asserts on a host with no
     // active one, which would pull the rug from under the suites above.
     await import('./degradation.test');

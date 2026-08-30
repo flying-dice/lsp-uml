@@ -1,7 +1,12 @@
 import { describe, expect, it } from 'vitest';
 
 import { escapeHtml, renderPreviewHtml } from './html';
-import { isPreviewOutbound } from './protocol';
+import {
+  isPreviewInbound,
+  isPreviewOutbound,
+  renderMessage,
+  requestExportMessage,
+} from './protocol';
 import type { PreviewHtmlParams } from './types';
 
 const PARAMS: PreviewHtmlParams = {
@@ -136,5 +141,75 @@ describe('isPreviewOutbound', () => {
     expect(isPreviewOutbound({ type: 'render', source: 'x' })).toBe(false);
     expect(isPreviewOutbound({ type: 'renderFailed' })).toBe(false);
     expect(isPreviewOutbound({ type: 'renderFailed', message: 7 })).toBe(false);
+  });
+});
+
+/**
+ * The export round trip (boards/project-backlog/11, features/export.feature).
+ * The SVG only exists inside the webview, so the host has to ask for it and
+ * wait — which makes these the first request/response messages on this bridge.
+ */
+describe('the preview export protocol', () => {
+  it('round-trips a render and an export request through the inbound guard', () => {
+    expect(isPreviewInbound(renderMessage('@startuml\n@enduml'))).toBe(true);
+    for (const format of ['svg', 'png'] as const) {
+      expect(isPreviewInbound(requestExportMessage('req-1', format, 2))).toBe(true);
+    }
+  });
+
+  it('rejects an export request with no id, an unknown format, or a nonsense scale', () => {
+    const good = requestExportMessage('req-1', 'png', 2);
+    expect(isPreviewInbound({ ...good, requestId: '' })).toBe(false);
+    expect(isPreviewInbound({ ...good, format: 'pdf' })).toBe(false);
+    expect(isPreviewInbound({ ...good, scale: 0 })).toBe(false);
+    // NaN and Infinity survive a JSON round trip as null, which is not finite.
+    expect(isPreviewInbound({ ...good, scale: null })).toBe(false);
+    expect(isPreviewInbound({ type: 'render' })).toBe(false);
+  });
+
+  it('accepts an export result and a failure, and refuses an empty payload', () => {
+    expect(
+      isPreviewOutbound({ type: 'exportResult', requestId: 'r', format: 'svg', data: '<svg/>' }),
+    ).toBe(true);
+    expect(isPreviewOutbound({ type: 'exportFailed', requestId: 'r', message: 'not yet' })).toBe(
+      true,
+    );
+    // A zero-byte "success" would be written to disk and look like an export.
+    expect(
+      isPreviewOutbound({ type: 'exportResult', requestId: 'r', format: 'svg', data: '' }),
+    ).toBe(false);
+    expect(
+      isPreviewOutbound({ type: 'exportResult', requestId: '', format: 'svg', data: '<svg/>' }),
+    ).toBe(false);
+    expect(
+      isPreviewOutbound({ type: 'exportResult', requestId: 'r', format: 'pdf', data: '<svg/>' }),
+    ).toBe(false);
+    expect(isPreviewOutbound({ type: 'exportFailed', requestId: 'r' })).toBe(false);
+  });
+
+  it('serialises the rendered SVG and answers exactly one message per request', () => {
+    const document = html();
+    // The page must hand back the *engine's own* SVG element, not a re-render:
+    // that is what makes "the export reflects exactly what is rendered" true.
+    expect(document).toContain("diagram.querySelector('svg')");
+    expect(document).toContain('new XMLSerializer().serializeToString(clone)');
+    expect(document).toContain("vscode.postMessage({ type: 'exportResult'");
+    expect(document).toContain("type: 'exportFailed'");
+  });
+
+  it('rasterises PNG through a data: URI so the canvas stays untainted', () => {
+    const document = html();
+    expect(document).toContain("'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(text)");
+    expect(document).toContain("canvas.toDataURL('image/png')");
+    // img-src in the CSP is what makes that data: URI loadable at all.
+    expect(document).toContain('img-src vscode-resource://abc data:');
+  });
+
+  it('queues an export that arrives before the engine has rendered anything', () => {
+    // Otherwise "Export" pressed a second after the panel opened would fail on
+    // a diagram that is about to appear. The host's timeout is the real bound.
+    const document = html();
+    expect(document).toContain('queuedExports.push(');
+    expect(document).toContain('flushExports()');
   });
 });

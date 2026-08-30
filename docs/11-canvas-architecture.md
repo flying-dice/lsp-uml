@@ -355,6 +355,7 @@ counts both.
 | chevron | collapse/expand the members compartment; persisted |
 | `＋` on a node or a ghost | `expandEntity` → host harvests + merges → new model |
 | hover/select an edge | shows the relationship word |
+| drag a node | svelte-flow moves it; the position becomes the layout of record |
 
 Node components reach these through a Svelte context (`actions.ts`) rather than
 through `node.data`: svelte-flow instantiates node components itself, and
@@ -362,21 +363,79 @@ keeping callbacks out of `data` is what keeps `data` the plain, serialisable
 record `graph.ts` tests against. Every handler calls `stopPropagation`, or
 clicking "collapse" would also fire "go to source".
 
+### Sessions, and keeping a layout across a refresh (card 23)
+
+The canvas is session-backed on the same terms as the preview.
+`src/app/canvasTarget.ts` is the `DiagramTarget` adapter — the mirror of
+`previewTarget.ts`, taking `{ kind: 'model' }` payloads and ignoring
+`{ kind: 'plantuml' }` ones — and `createCanvasCommand` adopts a session with
+id `CANVAS_SESSION_ID` (`'canvas'`). Sessions are keyed by *target*, so a canvas
+and a preview stay live side by side and the registry fans every save out to
+both. `CanvasPanel` grew the same three members the preview gained in card 08:
+`setTitle`, `onDidDispose`, `isOpen`.
+
+A refresh sends the **whole model** at revision + 1, never a delta: the host has
+never been told where any node is, so it could not compute one. Keeping the
+user's arrangement is therefore entirely the webview's job, in two halves:
+
+1. **The positions on screen are the truth.** svelte-flow mutates `node.position`
+   in place when the user drags, and that array — not `state.graph` — is what
+   `App.svelte`'s `livePositions()` reads. They are folded into the state
+   *immediately before* the reducer sees a new model (`withPositions`), and read
+   again when a layout or an export is about to run.
+2. **The reducer keeps what survived and drops what did not.** `prunePositions`
+   narrows the map to the ids the new graph actually has, `positionGraph` draws
+   them there at once, and `planLayout` then pins them and gives elk only the
+   newcomers — the same `'incremental'` path an expansion already used.
+
+One sharp edge, found by the headless check and worth not re-introducing: the
+`$effect` that seeds svelte-flow's node array re-runs on **every** change to
+`view`, re-seeding from `view.graph`. Assigning `view` in response to a drag —
+or for a message the reducer dropped — therefore snaps the dragged node back to
+where the layout left it. `App.svelte` assigns `view` only when the reducer
+produced something new, and folds live positions in as part of that same
+assignment.
+
+### The export (card 11)
+
+The canvas exports itself as SVG or PNG through the bridge's `requestExport` /
+`exportResult` pair (protocol v3). It has to be a round trip: the node
+positions the user dragged live in the webview and were never sent to the host.
+
+`webview/canvas/src/exportSvg.ts` **re-draws** the diagram from the graph data
+rather than capturing the DOM. svelte-flow's nodes are HTML, so a
+`<foreignObject>` capture would need every computed style inlined and would
+still render as a blank rectangle in Inkscape, librsvg and most documentation
+pipelines. Re-drawing from `EntityNodeData` — which is already fully computed,
+never measured — makes the export a pure function, unit-testable, and portable
+to anything that reads plain SVG. The cost, journalled honestly on card 11: it
+is a second implementation of how a UML box looks, and it will drift from
+`EntityNode.svelte` if someone restyles the node and forgets it. PNG rasterises
+that same SVG (`exportRaster.ts`), so the two formats cannot disagree.
+
+Colours are resolved to literals — an exported file has no `--vscode-*`
+variables — by reading the live `@theme` tokens and falling back to a built-in
+light/dark pair (`resolvePalette`). The completeness caveats are drawn into the
+file as a footer block plus a per-node `partial` badge, because the canvas's own
+caveat display is chrome and chrome does not get exported.
+
 ### Still open
 
-- **`lsp-uml.defaultRenderer`.** `features/render-targets.feature`'s "Default
-  render target is a user setting" scenario is still `@proposed`, and
-  `lsp-uml.generateClassDiagram` still opens the PlantUML preview
-  unconditionally. Card 10 removes the *reason* it was blocked — the canvas is
-  now a peer of the preview rather than a scaffold — but wiring the setting is
-  its own piece of work.
 - **Entity-level `isAbstract`** in the IR (see above).
 - **Removing a node from the canvas** — `features/canvas-interaction.feature`'s
   last scenario, still `@proposed`.
-- **Canvas-backed live-update sessions.** The canvas is not session-backed:
-  card 08's target adapter (`src/app/diagramSession.ts`) covers the PlantUML
-  preview only. `CanvasPanel.update(model)` is the seam a canvas target would
-  drive, and `expandEntity` already exercises it.
+- **"Copy PlantUML Source" from the canvas.**
+  `features/render-targets.feature`'s last `@phase2` scenario. *Saving* `.puml`
+  from the canvas works (card 11 emits it from the model on screen); the
+  clipboard gesture has no button on the canvas top bar yet.
+- **Switching render target without re-harvesting.** `lsp-uml.openInCanvas`
+  still runs its own harvest rather than reusing the preview's model, so that
+  scenario stays `@phase2`.
+- **No sequence renderer.** The canvas draws entity boxes and relationship edges
+  from a `UmlModel`; a `CallGraph` is neither
+  (`decisions/08-sequence-call-model.md`). `lsp-uml.defaultRenderer` therefore
+  steers class diagrams only, and `lsp-uml.generateSequenceDiagram` is always
+  PlantUML.
 
 ## Testing
 
@@ -391,10 +450,13 @@ asserted properly.
 | CSP + document shell, including `worker-src` | `src/canvas/html.test.ts` (vitest) |
 | webview bridge and persistence | `webview/canvas/src/bridge.test.ts` (vitest) |
 | IR → nodes/edges, ghost nodes, sizing, layout planning | `webview/canvas/src/graph.test.ts` (vitest) |
-| layout phase, collapse, position pinning | `webview/canvas/src/state.test.ts` (vitest) |
+| layout phase, collapse, position pinning, position survival across a refresh | `webview/canvas/src/state.test.ts` (vitest) |
+| the exported SVG — boxes, members, arrowheads, caveats, palette | `webview/canvas/src/exportSvg.test.ts` (vitest) |
+| the target adapter and a canvas-backed session | `src/app/diagramSession.test.ts` (vitest) |
 | command wiring, panel opens, assets ship | `src/test/integration/canvas.test.ts` (test-electron) |
 | elk worker ships, host-side expand + merge | `src/test/integration/canvasRender.test.ts` (test-electron, `canvasrender` prefix) |
-| rendered compartments, arrowheads, member clicks, elk in a real worker | a headless-Chromium harness (below) |
+| refresh-on-save, pin, `lsp-uml.defaultRenderer` | `src/test/integration/canvasSession.test.ts` (test-electron, `canvassession` prefix) |
+| rendered compartments, arrowheads, member clicks, elk in a real worker, the export round trip, a dragged node surviving a refresh | a headless-Chromium harness (below) |
 
 **The headless harness is a scratch tool, not a committed suite.** It needs
 Playwright and a browser download — a heavy dependency for a repo whose CI story
@@ -402,8 +464,9 @@ is `npm test` plus `@vscode/test-electron`. It serves the real
 `out/media/canvas/*` over HTTP behind the real CSP from `src/canvas/html.ts`,
 stubs `acquireVsCodeApi`, posts a corpus-shaped `UmlModel`, and drives the
 resulting DOM. It is the only layer that could have caught either of the two
-marker traps described above, so build one when touching edges, markers, or the
-worker.
+marker traps described above — or the drag snap-back described under *Sessions*
+— so build one when touching edges, markers, the worker, dragging, or the
+export.
 
 Svelte **components are not unit-tested**. Every behaviour worth asserting was
 deliberately pushed out of the components into `bridge.ts`, `state.ts` and

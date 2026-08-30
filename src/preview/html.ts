@@ -225,13 +225,30 @@ function isDark() {
   return cls.contains('vscode-dark') || cls.contains('vscode-high-contrast');
 }
 
+// Export requests that arrived before there was anything to export. The host
+// gives us 30 seconds; a cold engine load plus a first render fits inside that,
+// so a request made a moment after the panel opened is *queued* rather than
+// refused. Flushed by the next successful render, or failed by fail().
+let queuedExports = [];
+let engineFailed = false;
+
+function flushExports() {
+  const queued = queuedExports;
+  queuedExports = [];
+  for (let i = 0; i < queued.length; i += 1) {
+    handleExport(queued[i].requestId, queued[i].format, queued[i].scale);
+  }
+}
+
 function fail(message) {
   setStatus(message, true);
   diagram.innerHTML = '';
   showSource = true;
   applySourceVisibility();
   saveState();
+  engineFailed = true;
   vscode.postMessage({ type: 'renderFailed', message: message });
+  flushExports();
 }
 
 function renderNow() {
@@ -245,6 +262,8 @@ function renderNow() {
     function (svg) {
       diagram.innerHTML = svg;
       setStatus('', false);
+      engineFailed = false;
+      flushExports();
     },
     function (error) {
       fail('PlantUML could not render this diagram: ' + String(error));
@@ -265,11 +284,117 @@ document.getElementById('copy-source').addEventListener('click', function () {
   vscode.postMessage({ type: 'copySource' });
 });
 
+// -------------------------------------------------------------------------
+// Export (boards/project-backlog/11, features/export.feature)
+//
+// The rendered SVG only exists here, so the host asks for it and this answers.
+// Exactly one exportResult or exportFailed per requestId, always.
+// -------------------------------------------------------------------------
+
+function serializeSvg(svg) {
+  const clone = svg.cloneNode(true);
+  if (!clone.getAttribute('xmlns')) {
+    clone.setAttribute('xmlns', 'http://www.w3.org/2000/svg');
+  }
+  if (!clone.getAttribute('xmlns:xlink')) {
+    clone.setAttribute('xmlns:xlink', 'http://www.w3.org/1999/xlink');
+  }
+  return '<?xml version="1.0" encoding="UTF-8" standalone="no"?>\\n' +
+    new XMLSerializer().serializeToString(clone);
+}
+
+// The zoom control scales the wrapper, so a bounding rect is the wrong answer;
+// the SVG's own coordinate system is the picture's real size.
+function svgSize(svg) {
+  const box = svg.viewBox && svg.viewBox.baseVal;
+  if (box && box.width > 0 && box.height > 0) {
+    return { width: box.width, height: box.height };
+  }
+  const w = parseFloat(svg.getAttribute('width') || '0');
+  const h = parseFloat(svg.getAttribute('height') || '0');
+  if (w > 0 && h > 0) {
+    return { width: w, height: h };
+  }
+  const rect = svg.getBoundingClientRect();
+  return { width: rect.width / zoom, height: rect.height / zoom };
+}
+
+function rasterize(text, svg, scale) {
+  return new Promise(function (resolve, reject) {
+    const size = svgSize(svg);
+    const factor = Math.max(1, Math.min(8, scale || 1));
+    const image = new Image();
+    image.onload = function () {
+      try {
+        const canvas = document.createElement('canvas');
+        canvas.width = Math.max(1, Math.round(size.width * factor));
+        canvas.height = Math.max(1, Math.round(size.height * factor));
+        const context = canvas.getContext('2d');
+        // PlantUML's SVG has no background of its own, and a transparent PNG
+        // pasted into a light document is unreadable in a dark theme (and vice
+        // versa). Paint the editor background the user is actually looking at.
+        context.fillStyle = getComputedStyle(document.body).backgroundColor || '#ffffff';
+        context.fillRect(0, 0, canvas.width, canvas.height);
+        context.drawImage(image, 0, 0, canvas.width, canvas.height);
+        const url = canvas.toDataURL('image/png');
+        resolve(url.slice(url.indexOf(',') + 1));
+      } catch (error) {
+        reject(error);
+      }
+    };
+    image.onerror = function () {
+      reject(new Error('the rendered SVG could not be rasterised'));
+    };
+    // A data: URI keeps the canvas untainted, which is what makes toDataURL
+    // legal; img-src in the CSP allows data: for exactly this.
+    image.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(text);
+  });
+}
+
+function handleExport(requestId, format, scale) {
+  function failed(message) {
+    vscode.postMessage({ type: 'exportFailed', requestId: requestId, message: String(message) });
+  }
+  const svg = diagram.querySelector('svg');
+  if (svg === null) {
+    if (engineFailed) {
+      failed('the PlantUML engine could not render this diagram');
+    } else {
+      queuedExports.push({ requestId: requestId, format: format, scale: scale });
+    }
+    return;
+  }
+  let text;
+  try {
+    text = serializeSvg(svg);
+  } catch (error) {
+    failed(error);
+    return;
+  }
+  if (format === 'svg') {
+    vscode.postMessage({ type: 'exportResult', requestId: requestId, format: 'svg', data: text });
+    return;
+  }
+  rasterize(text, svg, scale).then(
+    function (data) {
+      vscode.postMessage({ type: 'exportResult', requestId: requestId, format: 'png', data: data });
+    },
+    function (error) { failed(error); }
+  );
+}
+
 window.addEventListener('message', function (event) {
   const message = event.data;
-  if (message && message.type === 'render' && typeof message.source === 'string') {
+  if (!message) {
+    return;
+  }
+  if (message.type === 'render' && typeof message.source === 'string') {
     source = message.source;
     renderNow();
+    return;
+  }
+  if (message.type === 'requestExport' && typeof message.requestId === 'string') {
+    handleExport(message.requestId, message.format, message.scale);
   }
 });
 

@@ -4,7 +4,7 @@ import * as path from 'node:path';
 
 import { runTests, runVSCodeCommand } from '@vscode/test-electron';
 
-import { MATRIX_LANGUAGES, matrixExtensionIds } from './matrixLanguages';
+import { matrixExtensionIds, selectedMatrixLanguages } from './matrixLanguages';
 
 /**
  * Downloads (and caches) a VS Code build, then launches it with this repo as
@@ -33,6 +33,30 @@ import { MATRIX_LANGUAGES, matrixExtensionIds } from './matrixLanguages';
  */
 
 const MATRIX = process.env.LSP_UML_MATRIX === '1';
+
+/**
+ * ## Running inside a pre-baked conformance image (decisions/11)
+ *
+ * A per-language container ships the VS Code build and that language's
+ * extension already installed, so a test run must download **nothing**. Three
+ * environment variables, all set by `ci/docker/base/Dockerfile`, redirect the
+ * three things this runner would otherwise fetch or write:
+ *
+ *  - `LSP_UML_VSCODE_EXECUTABLE` — the baked VS Code binary. Passing it to
+ *    `runTests` as `vscodeExecutablePath` is what skips the download entirely.
+ *  - `LSP_UML_MATRIX_EXTENSIONS_DIR` — the baked extensions directory. Every id
+ *    is already present, so the install loop below no-ops.
+ *  - `LSP_UML_VSCODE_TEST_ROOT` — where the *writable* state goes (user-data and
+ *    the generated workspace file). It lives outside the repo in a container, so
+ *    that a bind-mounted working copy is never written to and warm
+ *    language-server state survives in a Docker volume instead.
+ *
+ * All three unset is the bare-host path, unchanged: download into
+ * `<repo>/.vscode-test`, install extensions from the marketplace on first run.
+ */
+const BAKED_EXECUTABLE = process.env.LSP_UML_VSCODE_EXECUTABLE;
+const BAKED_EXTENSIONS_DIR = process.env.LSP_UML_MATRIX_EXTENSIONS_DIR;
+const TEST_ROOT_OVERRIDE = process.env.LSP_UML_VSCODE_TEST_ROOT;
 
 /**
  * Install the matrix language extensions, skipping any already present.
@@ -67,7 +91,7 @@ async function installMatrixExtensions(extensionsDir: string, userDataDir: strin
     }
   }
 
-  for (const language of MATRIX_LANGUAGES) {
+  for (const language of selectedMatrixLanguages()) {
     if (language.blocked !== undefined) {
       console.log(`[matrix] ${language.label}: not installed — ${language.blocked}`);
     }
@@ -137,7 +161,10 @@ function writeMatrixWorkspace(testRoot: string, corpus: string): string {
     workspaceFile,
     `${JSON.stringify(
       {
-        folders: MATRIX_LANGUAGES.map((language) => ({
+        // Only the *selected* rows: a conformance container runs one language,
+        // and opening five more roots there would start nothing (their servers
+        // are not in the image) while still costing file watchers and time.
+        folders: selectedMatrixLanguages().map((language) => ({
           name: language.folder,
           path: path.join(corpus, language.folder),
         })),
@@ -188,11 +215,21 @@ async function main(): Promise<void> {
     if (process.env.LSP_UML_MATRIX_ONLY !== undefined) {
       console.log(`[matrix] restricted to: ${process.env.LSP_UML_MATRIX_ONLY}`);
     }
-    const testRoot = path.resolve(extensionDevelopmentPath, '.vscode-test');
-    const extensionsDir = path.join(testRoot, 'matrix-extensions');
+    if (process.env.LSP_UML_MATRIX_TOOLCHAINS !== undefined) {
+      console.log(`[matrix] toolchains declared present: ${process.env.LSP_UML_MATRIX_TOOLCHAINS}`);
+    }
+    console.log(`[matrix] rows: ${selectedMatrixLanguages().map((l) => l.id).join(', ')}`);
+    if (process.env.LSP_UML_MATRIX_STRICT === '1') {
+      console.log('[matrix] strict mode — an unavailable language fails instead of skipping');
+    }
+    const testRoot = TEST_ROOT_OVERRIDE ?? path.resolve(extensionDevelopmentPath, '.vscode-test');
+    const extensionsDir = BAKED_EXTENSIONS_DIR ?? path.join(testRoot, 'matrix-extensions');
     const userDataDir = path.join(testRoot, 'matrix-user-data');
     fs.mkdirSync(extensionsDir, { recursive: true });
     fs.mkdirSync(userDataDir, { recursive: true });
+    if (BAKED_EXTENSIONS_DIR !== undefined) {
+      console.log(`[matrix] baked extensions dir: ${BAKED_EXTENSIONS_DIR}`);
+    }
 
     await installMatrixExtensions(extensionsDir, userDataDir);
     writeMatrixSettings(userDataDir);
@@ -203,13 +240,28 @@ async function main(): Promise<void> {
     launchArgs.unshift(path.join(corpus, 'typescript'));
   }
 
+  if (BAKED_EXECUTABLE !== undefined) {
+    console.log(`[vscode] using the baked build at ${BAKED_EXECUTABLE} — no download`);
+  }
+
   await runTests({
     extensionDevelopmentPath,
     extensionTestsPath,
     launchArgs,
+    // Undefined means "download (or reuse) a VS Code build" — the bare-host
+    // path. Set, it is the conformance image's baked binary.
+    vscodeExecutablePath: BAKED_EXECUTABLE,
     extensionTestsEnv: {
       LSP_UML_MATRIX: MATRIX ? '1' : undefined,
       LSP_UML_MATRIX_ONLY: process.env.LSP_UML_MATRIX_ONLY,
+      // The host process gets its own environment, so a claim made to
+      // `npm run test:matrix` has to be handed across explicitly — otherwise
+      // this runner would install golang.go while the suite inside the host
+      // still read the row as blocked (matrixLanguages.ts TOOLCHAINS_PROVIDED),
+      // or would run every row while the runner installed one extension.
+      LSP_UML_MATRIX_TOOLCHAINS: process.env.LSP_UML_MATRIX_TOOLCHAINS,
+      LSP_UML_MATRIX_LANG: process.env.LSP_UML_MATRIX_LANG,
+      LSP_UML_MATRIX_STRICT: process.env.LSP_UML_MATRIX_STRICT,
     },
   });
 }

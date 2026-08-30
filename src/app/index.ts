@@ -32,6 +32,7 @@ export type {
   TimerHandle,
 } from './diagramSession';
 export {
+  CANVAS_SESSION_ID,
   DEFAULT_DEBOUNCE_MS,
   PREVIEW_SESSION_ID,
   contributingUrisOfGraph,
@@ -46,9 +47,51 @@ export type { LiveUpdate, LiveUpdateDeps } from './liveUpdate';
 export { createLiveUpdate, refreshOnSaveEnabled } from './liveUpdate';
 
 export { createPreviewTarget } from './previewTarget';
+export { createCanvasTarget } from './canvasTarget';
 
 export type { CanvasCommand, CanvasCommandDeps, OpenedCanvas } from './canvasCommand';
 export { createCanvasCommand } from './canvasCommand';
+
+/** Export (boards/project-backlog/11, features/export.feature). */
+export type {
+  CanvasDiagram,
+  ExportArtifact,
+  ExportCommand,
+  ExportDeps,
+  ExportFormat,
+  ExportMemento,
+  ExportRenderer,
+  ImageFormat,
+  PlantumlDiagram,
+  ResolveSavePath,
+  SaveRequest,
+} from './exportCommand';
+export {
+  EXPORT_FORMATS,
+  LAST_DIRECTORY_KEY,
+  activeRenderer,
+  createExportCommand,
+  isExportFormat,
+} from './exportCommand';
+export {
+  basenameOfPath,
+  exportBaseName,
+  pathOfUri,
+  slugify,
+  sourceFolderOf,
+  stripExtension,
+} from './exportNaming';
+
+/** Settings read fresh at the point of use (boards/project-backlog/11, 23). */
+export type { RendererChoice } from './settings';
+export {
+  DEFAULT_PNG_SCALE,
+  MAX_PNG_SCALE,
+  MIN_PNG_SCALE,
+  clampScale,
+  defaultRenderer,
+  pngExportScale,
+} from './settings';
 
 export type {
   GeneratedSequenceDiagram,

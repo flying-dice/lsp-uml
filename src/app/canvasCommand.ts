@@ -50,12 +50,26 @@ import type { CanvasPanel } from '../canvas';
 import type { HarvestOptions, SymbolSource } from '../harvest';
 import type { HarvestScope, UmlModel } from '../ir';
 import { mergeModels, parseEntityId } from '../ir';
+import { createCanvasTarget } from './canvasTarget';
+import type { DiagramSessionRegistry, RefreshOutcome, RefreshRequest } from './diagramSession';
+import {
+  CANVAS_SESSION_ID,
+  contributingUrisOfModel,
+  createDiagramSession,
+} from './diagramSession';
+import { refreshOnSaveEnabled } from './liveUpdate';
 
 export interface CanvasCommandDeps {
   readonly symbols: SymbolSource;
   readonly canvas: CanvasPanel;
   /** The `LSP UML` output channel; owned and disposed by the composition root. */
   readonly log: vscode.OutputChannel;
+  /**
+   * Where the canvas's diagram session is registered
+   * (boards/project-backlog/23). Sessions are keyed by *target*, so a canvas
+   * session and a preview session coexist and both hear every save.
+   */
+  readonly sessions: DiagramSessionRegistry;
 }
 
 /** What the last successful run handed to the canvas. */
@@ -63,6 +77,8 @@ export interface OpenedCanvas {
   /** The panel title — the basename of the file or folder. */
   readonly title: string;
   readonly model: UmlModel;
+  /** The file or folder it was harvested from, as a URI string. */
+  readonly sourceUri: string | undefined;
 }
 
 export interface CanvasCommand {
@@ -99,6 +115,15 @@ interface Target {
 
 export function createCanvasCommand(deps: CanvasCommandDeps): CanvasCommand {
   let lastCanvas: OpenedCanvas | undefined;
+  /**
+   * Files the user pulled in with "Expand Related Types", so a refresh
+   * re-harvests them too.
+   *
+   * Without this, the first save after an expansion would quietly shrink the
+   * diagram back to its original scope — the user's exploration undone by a
+   * `Cmd+S`. Reset on every fresh `run`, because that *is* a new diagram.
+   */
+  let expandedUris = new Set<string>();
 
   async function run(resource?: vscode.Uri): Promise<void> {
     const target = await resolveTarget(resource);
@@ -147,8 +172,86 @@ export function createCanvasCommand(deps: CanvasCommandDeps): CanvasCommand {
       return;
     }
 
-    deps.canvas.show(model, `Canvas — ${target.title}`);
-    lastCanvas = { title: target.title, model };
+    expandedUris = new Set();
+    deps.canvas.show(model, canvasTitle(target));
+    lastCanvas = { title: target.title, model, sourceUri: target.scope.uri };
+    startSession(target, model);
+  }
+
+  /**
+   * Tie the canvas to the files it came from (boards/project-backlog/23).
+   *
+   * Everything about staleness, debouncing, pinning and the status bar is
+   * already in `createDiagramSession`; this only supplies the two things it
+   * cannot know — how to run this harvest again, and where to push the answer.
+   * The session's id is `CANVAS_SESSION_ID`, so it lives *alongside* a preview
+   * session rather than replacing it: one panel, one session.
+   */
+  function startSession(target: Target, model: UmlModel): void {
+    deps.sessions.adopt(
+      createDiagramSession({
+        id: CANVAS_SESSION_ID,
+        kind: 'class',
+        title: canvasTitle(target),
+        target: createCanvasTarget(deps.canvas),
+        contributingUris: contributingUrisOfModel(model),
+        scope: target.scope,
+        refreshOnSave: refreshOnSaveEnabled,
+        regenerate: (request) => regenerateFor(target, request),
+        log: (line) => {
+          deps.log.appendLine(line);
+        },
+      }),
+    );
+  }
+
+  /**
+   * A refresh is the same harvest as the original run, plus whatever the user
+   * expanded since — re-derived from the same `Target`, so a live canvas can
+   * never drift into being a *different* diagram.
+   *
+   * No progress notification: a save every few seconds must not throw a dialog.
+   * The status-bar item spins instead (src/app/liveUpdate.ts:85-97).
+   *
+   * The payload is the whole `UmlModel`. The session never diffs it and the
+   * host never sends positions — keeping the user's layout across the refresh
+   * is entirely the canvas's job, and it does it by pinning every id that
+   * survived (webview/canvas/src/state.ts, `prunePositions` + `planLayout`).
+   */
+  async function regenerateFor(target: Target, request: RefreshRequest): Promise<RefreshOutcome> {
+    let model: UmlModel;
+    try {
+      model = await harvestModel(deps.symbols, target, { cancellation: request.cancellation });
+      for (const uri of expandedUris) {
+        if (request.cancellation.isCancellationRequested) {
+          return { status: 'cancelled' };
+        }
+        model = mergeModels(
+          model,
+          await deps.symbols.harvestDocument(uri, { cancellation: request.cancellation }),
+        );
+      }
+    } catch (error) {
+      deps.log.appendLine(`[error] canvas refresh ${target.title}: ${describeError(error)}`);
+      return { status: 'failed', detail: `could not re-harvest ${target.title}` };
+    }
+
+    if (request.cancellation.isCancellationRequested) {
+      return { status: 'cancelled' };
+    }
+
+    logRun(deps.log, target, model, false);
+
+    if (model.entities.length === 0) {
+      return { status: 'empty', detail: `no types found in ${target.title}` };
+    }
+
+    lastCanvas = { title: target.title, model, sourceUri: target.scope.uri };
+    return {
+      status: 'ok',
+      payload: { kind: 'model', model },
+      contributingUris: contributingUrisOfModel(model),
+    };
   }
 
   async function expand(entityId: string): Promise<void> {
@@ -181,7 +284,9 @@ export function createCanvasCommand(deps: CanvasCommandDeps): CanvasCommand {
         `+${added} entities, ${merged.relationships.length} relationships total`,
     );
 
-    lastCanvas = { title: opened.title, model: merged };
+    // Remembered so the next refresh re-harvests it: see `expandedUris`.
+    expandedUris.add(parsed.uri);
+    lastCanvas = { title: opened.title, model: merged, sourceUri: opened.sourceUri };
     deps.canvas.update(merged);
   }
 
@@ -248,14 +353,32 @@ async function harvest(
         },
       };
 
-      const model =
-        target.scope.kind === 'file' && target.scope.uri !== undefined
-          ? await symbols.harvestDocument(target.scope.uri, options)
-          : await symbols.harvestScope(target.scope, options);
+      const model = await harvestModel(symbols, target, options);
 
       return { model, cancelled: token.isCancellationRequested };
     },
   );
+}
+
+/**
+ * The harvest itself, with no UX attached — shared by the user-facing run
+ * (wrapped in progress above) and by a session's silent refresh, so the two can
+ * never disagree about *what* is harvested. The mirror of
+ * src/app/classDiagramCommand.ts:341-349.
+ */
+async function harvestModel(
+  symbols: SymbolSource,
+  target: Target,
+  options: HarvestOptions,
+): Promise<UmlModel> {
+  return target.scope.kind === 'file' && target.scope.uri !== undefined
+    ? symbols.harvestDocument(target.scope.uri, options)
+    : symbols.harvestScope(target.scope, options);
+}
+
+/** The panel title, before a session appends any `(stale)` / `(pinned)` suffix. */
+function canvasTitle(target: Target): string {
+  return `Canvas — ${target.title}`;
 }
 
 function logRun(

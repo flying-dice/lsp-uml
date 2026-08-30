@@ -53,6 +53,28 @@ export interface PlantumlPreview {
   onDidDispose(listener: () => void): PreviewSubscription;
   /** True while a panel exists. */
   readonly isOpen: boolean;
+  /**
+   * The PlantUML text the panel is currently showing — the exact string the
+   * last `show`/`update` was given, or `''` before anything has been shown.
+   *
+   * Exists for "Save PlantUML Source" (boards/project-backlog/11): the preview
+   * is one panel shared by the class- and sequence-diagram commands, and this
+   * is how the export use case tells which of the two produced what is on
+   * screen without either command having to announce itself.
+   */
+  readonly source: string;
+  /**
+   * Ask the webview for the picture it is showing
+   * (boards/project-backlog/11, features/export.feature).
+   *
+   * `undefined` when there is nothing to hand back: no panel, a hidden one (a
+   * hidden webview has been torn down), an engine that has not rendered yet, or
+   * a rasterisation that failed. Never rejects — the caller shows a message.
+   *
+   * The round trip is the only way this can work: the SVG exists only inside
+   * the webview, because that is where `@plantuml/core` runs.
+   */
+  exportImage(format: 'svg' | 'png', scale: number): Promise<string | undefined>;
   /** Close the panel, if any. Registered as a disposable by the factory. */
   dispose(): void;
 }

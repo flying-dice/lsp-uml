@@ -44,11 +44,17 @@
 
 import * as vscode from 'vscode';
 
-import type { CanvasThemeKind } from '../canvasBridge';
-import { isCanvasOutbound, modelMessage, themeMessage } from '../canvasBridge';
+import type { CanvasExportFormat, CanvasThemeKind } from '../canvasBridge';
+import {
+  isCanvasOutbound,
+  modelMessage,
+  requestExportMessage,
+  themeMessage,
+} from '../canvasBridge';
 import type { SourceLocation, UmlModel } from '../ir';
+import { createPendingRequests } from '../webviewRpc';
 import { renderCanvasHtml } from './html';
-import type { CanvasPanel, CanvasPanelHandlers } from './types';
+import type { CanvasPanel, CanvasPanelHandlers, CanvasSubscription } from './types';
 
 const VIEW_TYPE = 'lsp-uml.canvas';
 
@@ -76,11 +82,57 @@ class CanvasWebviewPanel implements CanvasPanel, vscode.Disposable {
    * out-of-order delivery (a `ready` reply racing an `update`) harmless.
    */
   private revision = 0;
+  /**
+   * Panel-close listeners. Held here rather than on the panel because they
+   * outlive it: a diagram session subscribes once and must still hear about the
+   * *next* panel this canvas opens (same reasoning as
+   * src/preview/plantumlPreview.ts:68-73).
+   */
+  private readonly closeListeners = new Set<() => void>();
+  /** Export round trips in flight — see {@link CanvasPanel.exportImage}. */
+  private readonly exports = createPendingRequests<string>();
 
   constructor(
     private readonly extensionUri: vscode.Uri,
     private readonly handlers: CanvasPanelHandlers,
   ) {}
+
+  get isOpen(): boolean {
+    return this.panel !== undefined;
+  }
+
+  setTitle(title: string): void {
+    if (this.panel !== undefined) {
+      this.panel.title = title;
+    }
+  }
+
+  onDidDispose(listener: () => void): CanvasSubscription {
+    this.closeListeners.add(listener);
+    return {
+      dispose: () => {
+        this.closeListeners.delete(listener);
+      },
+    };
+  }
+
+  async exportImage(format: CanvasExportFormat, scale: number): Promise<string | undefined> {
+    const panel = this.panel;
+    // A hidden webview has been torn down: there is no laid-out graph in it to
+    // serialise, and nothing listening to answer.
+    if (panel === undefined || !panel.visible || this.model === undefined) {
+      return undefined;
+    }
+    const { requestId, answer } = this.exports.open();
+    const delivered = await panel.webview.postMessage(
+      requestExportMessage(requestId, format, scale),
+    );
+    if (!delivered) {
+      this.exports.abandon(requestId);
+      return undefined;
+    }
+    return answer;
+  }
 
   show(model: UmlModel, title: string): void {
     this.setModel(model);
@@ -107,11 +159,16 @@ class CanvasWebviewPanel implements CanvasPanel, vscode.Disposable {
   }
 
   dispose(): void {
+    this.exports.abandonAll();
+    // Disposing the panel fires `onDidDispose`, which is what notifies the
+    // close listeners; they are cleared afterwards because this instance is
+    // gone for good.
     this.panel?.dispose();
     this.panel = undefined;
     for (const disposable of this.disposables.splice(0)) {
       disposable.dispose();
     }
+    this.closeListeners.clear();
   }
 
   private setModel(model: UmlModel): void {
@@ -157,6 +214,14 @@ class CanvasWebviewPanel implements CanvasPanel, vscode.Disposable {
     this.disposables.push(
       panel.onDidDispose(() => {
         this.panel = undefined;
+        // Nobody is left to answer an export; resolve the waiters now rather
+        // than making the command sit out its 30-second timeout.
+        this.exports.abandonAll();
+        // A copy: a listener that unsubscribes itself (a diagram session does)
+        // would otherwise mutate the set mid-iteration.
+        for (const listener of [...this.closeListeners]) {
+          listener();
+        }
       }),
       panel.webview.onDidReceiveMessage((message: unknown) => {
         this.handleMessage(message);
@@ -195,6 +260,14 @@ class CanvasWebviewPanel implements CanvasPanel, vscode.Disposable {
         // case's job and the port is the use case's dependency (src/canvas/types.ts).
         // The answer arrives back here as an ordinary `update`.
         this.handlers.onExpandEntity?.(message.entityId);
+        return;
+      case 'exportResult':
+        // An unknown id is a late answer to a request that already timed out;
+        // `settle` says so and there is nothing else to do about it.
+        this.exports.settle(message.requestId, message.data);
+        return;
+      case 'exportFailed':
+        this.exports.fail(message.requestId);
         return;
     }
   }

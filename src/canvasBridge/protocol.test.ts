@@ -5,10 +5,13 @@ import type { SourceLocation, UmlModel } from '../ir';
 import {
   CANVAS_PROTOCOL_VERSION,
   expandEntityMessage,
+  exportFailedMessage,
+  exportResultMessage,
   isCanvasInbound,
   isCanvasOutbound,
   modelMessage,
   readyMessage,
+  requestExportMessage,
   revealLocationMessage,
   stateChangedMessage,
   themeMessage,
@@ -73,11 +76,57 @@ describe('canvas protocol — constructors round-trip through their own guard', 
     expect(expandEntityMessage('x#Y').protocolVersion).toBe(CANVAS_PROTOCOL_VERSION);
   });
 
-  it('is at version 2 — card 10 added expandEntity and collapsedEntityIds', () => {
+  it('is at version 3 — card 11 added the export round trip', () => {
     // Pinned deliberately: both guards reject a mismatch, so this constant is
     // the contract between a shipped webview and a shipped host. Changing it
     // without changing a message shape would drop messages for no reason.
-    expect(CANVAS_PROTOCOL_VERSION).toBe(2);
+    expect(CANVAS_PROTOCOL_VERSION).toBe(3);
+  });
+});
+
+/**
+ * The export round trip (boards/project-backlog/11, features/export.feature).
+ *
+ * These are the first request/response messages on the bridge, so the guards
+ * carry more than a type check: a `requestId` the host can correlate on, a
+ * format it knows how to turn into bytes, and — for a result — a payload that
+ * is not empty, because an empty one would be written to disk as a zero-byte
+ * file that looks like a successful export.
+ */
+describe('canvas protocol — export', () => {
+  it('round-trips a request through the inbound guard', () => {
+    for (const format of ['svg', 'png'] as const) {
+      const message = requestExportMessage('req-1', format, 2);
+      expect(isCanvasInbound(JSON.parse(JSON.stringify(message)))).toBe(true);
+      expect(isCanvasOutbound(message)).toBe(false);
+    }
+  });
+
+  it('round-trips a result and a failure through the outbound guard', () => {
+    const result = exportResultMessage('req-1', 'svg', '<svg></svg>');
+    const failure = exportFailedMessage('req-1', 'nothing to export');
+    for (const message of [result, failure]) {
+      expect(isCanvasOutbound(JSON.parse(JSON.stringify(message)))).toBe(true);
+      expect(isCanvasInbound(message)).toBe(false);
+    }
+  });
+
+  it('rejects a request with no id, an unknown format, or a nonsense scale', () => {
+    const good = requestExportMessage('req-1', 'png', 2);
+    expect(isCanvasInbound({ ...good, requestId: '' })).toBe(false);
+    expect(isCanvasInbound({ ...good, format: 'pdf' })).toBe(false);
+    expect(isCanvasInbound({ ...good, scale: 0 })).toBe(false);
+    expect(isCanvasInbound({ ...good, scale: -1 })).toBe(false);
+    // NaN and Infinity survive a JSON round trip as null, which is not finite.
+    expect(isCanvasInbound({ ...good, scale: null })).toBe(false);
+  });
+
+  it('rejects an empty export payload — a zero-byte file is not a successful export', () => {
+    const good = exportResultMessage('req-1', 'svg', '<svg></svg>');
+    expect(isCanvasOutbound({ ...good, data: '' })).toBe(false);
+    expect(isCanvasOutbound({ ...good, requestId: '' })).toBe(false);
+    expect(isCanvasOutbound({ ...good, format: 'pdf' })).toBe(false);
+    expect(isCanvasOutbound({ ...exportFailedMessage('r', 'x'), message: 7 })).toBe(false);
   });
 });
 

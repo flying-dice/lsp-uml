@@ -42,6 +42,17 @@
         "title": "Pin / Unpin Diagram",
         "category": "LSP UML",
         "icon": "$(pin)"
+      },
+      {
+        "command": "lsp-uml.exportDiagram",
+        "title": "Export Diagram",
+        "category": "LSP UML",
+        "icon": "$(desktop-download)"
+      },
+      {
+        "command": "lsp-uml.savePlantumlSource",
+        "title": "Save PlantUML Source (.puml)",
+        "category": "LSP UML"
       }
     ],
     "menus": {
@@ -73,12 +84,22 @@
         {
           "command": "lsp-uml.refreshDiagram",
           "group": "navigation@1",
-          "when": "activeWebviewPanelId == 'lsp-uml.plantumlPreview'"
+          "when": "activeWebviewPanelId == 'lsp-uml.plantumlPreview' || activeWebviewPanelId == 'lsp-uml.canvas'"
         },
         {
           "command": "lsp-uml.togglePinDiagram",
           "group": "navigation@2",
-          "when": "activeWebviewPanelId == 'lsp-uml.plantumlPreview'"
+          "when": "activeWebviewPanelId == 'lsp-uml.plantumlPreview' || activeWebviewPanelId == 'lsp-uml.canvas'"
+        },
+        {
+          "command": "lsp-uml.exportDiagram",
+          "group": "navigation@3",
+          "when": "activeWebviewPanelId == 'lsp-uml.plantumlPreview' || activeWebviewPanelId == 'lsp-uml.canvas'"
+        },
+        {
+          "command": "lsp-uml.savePlantumlSource",
+          "group": "1_lsp-uml@1",
+          "when": "activeWebviewPanelId == 'lsp-uml.plantumlPreview' || activeWebviewPanelId == 'lsp-uml.canvas'"
         }
       ]
     },
@@ -89,6 +110,26 @@
           "type": "boolean",
           "default": true,
           "markdownDescription": "Re-harvest and re-render an open diagram when a file it was generated from is saved. Off means the diagram is marked `(stale)` instead, and waits for **LSP UML: Refresh Diagram**. Pinning one diagram (**LSP UML: Pin / Unpin Diagram**) overrides this setting for that diagram only."
+        },
+        "lsp-uml.defaultRenderer": {
+          "type": "string",
+          "enum": [
+            "plantuml",
+            "canvas"
+          ],
+          "enumDescriptions": [
+            "Render class diagrams as PlantUML in the preview panel.",
+            "Render class diagrams on the interactive canvas."
+          ],
+          "default": "plantuml",
+          "markdownDescription": "Which render target **LSP UML: Class Diagram** opens. **LSP UML: Open in Canvas** always opens the canvas whatever this says. Sequence diagrams are always PlantUML — the canvas draws class models, not call graphs."
+        },
+        "lsp-uml.export.pngScale": {
+          "type": "number",
+          "default": 2,
+          "minimum": 1,
+          "maximum": 8,
+          "markdownDescription": "Resolution multiplier for **LSP UML: Export Diagram** → PNG. `2` is legible on a high-DPI display; export SVG instead if you want resolution independence."
         },
         "lsp-uml.sequence.maxDepth": {
           "type": "integer",
@@ -116,6 +157,9 @@
     "test": "vitest run",
     "test:integration": "npm run build && node out/test/integration/runTests.js",
     "test:matrix": "npm run build && LSP_UML_MATRIX=1 node out/test/integration/runTests.js",
+    "conformance": "node scripts/conformance.mjs",
+    "conformance:run": "npm run build && LSP_UML_MATRIX=1 LSP_UML_MATRIX_STRICT=1 xvfb-run -a node out/test/integration/runTests.js",
+    "package": "npx --yes @vscode/vsce package --no-dependencies",
     "vscode:prepublish": "npm run build -- --production"
   },
   "devDependencies": {

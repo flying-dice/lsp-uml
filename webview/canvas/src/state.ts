@@ -87,22 +87,74 @@ export function reduce(state: CanvasState, message: CanvasInbound): CanvasState 
   switch (message.type) {
     case 'theme':
       return message.kind === state.theme ? state : { ...state, theme: message.kind };
+    case 'requestExport':
+      // Export is a question, not a state change: `App.svelte` answers it out
+      // of the graph and the live node positions. Nothing here moves.
+      return state;
     case 'model': {
       if (message.revision <= state.revision) {
         return state;
       }
       const graph = buildGraph(message.model, { collapsed: new Set(state.collapsed) });
+      // Positions survive a whole-model refresh for every id that survived it
+      // — features/live-update.feature's "nodes that still exist keep my
+      // positions" (boards/project-backlog/23). Ids that vanished are dropped
+      // rather than kept: a `positions` map that only ever grows would pin a
+      // deleted class's coordinates for the rest of the session and, worse,
+      // hold that space empty in every later `planLayout`.
+      const positions = prunePositions(state.positions, graph);
       return {
         ...state,
         revision: message.revision,
         model: message.model,
         // Draw on last known positions immediately; elk refines them next.
-        graph: positionGraph(graph, state.positions),
+        graph: positionGraph(graph, positions),
+        positions,
         layout: 'laying-out',
         layoutNote: undefined,
       };
     }
   }
+}
+
+/** Keep only the positions of nodes `graph` still has. */
+export function prunePositions(
+  positions: Readonly<Record<string, XY>>,
+  graph: CanvasGraph,
+): Readonly<Record<string, XY>> {
+  const alive: Record<string, XY> = {};
+  let dropped = false;
+  for (const node of graph.nodes) {
+    const at = positions[node.id];
+    if (at !== undefined) {
+      alive[node.id] = at;
+    }
+  }
+  for (const id of Object.keys(positions)) {
+    if (alive[id] === undefined) {
+      dropped = true;
+      break;
+    }
+  }
+  return dropped ? alive : positions;
+}
+
+/**
+ * Record where the nodes actually are, after the user dragged them.
+ *
+ * This is the other half of "the canvas keeps my layout": svelte-flow owns the
+ * node array and mutates a node's `position` in place on a drag, so without
+ * this the session's next refresh would pin every node to where *elk* last put
+ * it and quietly undo the user's arrangement. `graph` is deliberately left
+ * alone — the nodes are already where they are on screen, and re-seeding
+ * svelte-flow's array from a rebuilt graph mid-interaction would fight the
+ * user's cursor.
+ */
+export function withPositions(
+  state: CanvasState,
+  positions: Readonly<Record<string, XY>>,
+): CanvasState {
+  return { ...state, positions };
 }
 
 /** Apply a finished layout. `positions` is the whole picture, pinned included. */

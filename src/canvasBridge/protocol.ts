@@ -47,12 +47,29 @@
  *   expand/collapse survives a hide. Both are additive, but a v1 webview
  *   restored into a v2 host would persist a state the host's guard rejects, so
  *   the version moves.
+ * - **3** — card 11: the export round trip (features/export.feature) —
+ *   `requestExport` in, `exportResult`/`exportFailed` out. This is the first
+ *   *request/response* pair on a channel that was one-way until now, which is
+ *   why it carries a `requestId`: the host may have a slow PNG and a fast SVG
+ *   in flight at once, and correlating on the id is cheaper than serialising
+ *   them. A v2 webview would silently ignore `requestExport` and the host would
+ *   sit out its timeout, so the version moves.
  */
 
 import type { SourceLocation, UmlModel } from '../ir';
 
 /** Bumped when a message shape below changes incompatibly. */
-export const CANVAS_PROTOCOL_VERSION = 2;
+export const CANVAS_PROTOCOL_VERSION = 3;
+
+/**
+ * What the canvas can hand back (boards/project-backlog/11).
+ *
+ * Both are produced *in the webview*, and for the canvas that is not an
+ * implementation detail but the whole point: node positions live in
+ * svelte-flow's node array after the user has dragged them, and the host has
+ * never been told about them. Only the webview knows what is on screen.
+ */
+export type CanvasExportFormat = 'svg' | 'png';
 
 /**
  * The active VS Code colour theme, mapped from `vscode.ColorThemeKind`. The
@@ -104,7 +121,24 @@ export interface CanvasThemeMessage {
   readonly kind: CanvasThemeKind;
 }
 
-export type CanvasInbound = CanvasModelMessage | CanvasThemeMessage;
+/**
+ * "Hand me the picture you are showing, at the layout it is showing it in."
+ * Answered with exactly one {@link CanvasExportResultMessage} or
+ * {@link CanvasExportFailedMessage} carrying the same `requestId`.
+ */
+export interface CanvasRequestExportMessage {
+  readonly protocolVersion: number;
+  readonly type: 'requestExport';
+  readonly requestId: string;
+  readonly format: CanvasExportFormat;
+  /** Raster multiplier for `png`; ignored for `svg`. */
+  readonly scale: number;
+}
+
+export type CanvasInbound =
+  | CanvasModelMessage
+  | CanvasThemeMessage
+  | CanvasRequestExportMessage;
 
 // ---------------------------------------------------------------------------
 // Webview → host
@@ -147,11 +181,34 @@ export interface CanvasExpandEntityMessage {
   readonly entityId: string;
 }
 
+/**
+ * The picture, as text: SVG markup for `svg`, base64 (no data-URI prefix) for
+ * `png`. Base64 rather than bytes because host↔webview `postMessage` is a JSON
+ * channel — a `Uint8Array` arrives as an object with numeric keys.
+ */
+export interface CanvasExportResultMessage {
+  readonly protocolVersion: number;
+  readonly type: 'exportResult';
+  readonly requestId: string;
+  readonly format: CanvasExportFormat;
+  readonly data: string;
+}
+
+/** Nothing to export (no model yet), or rasterising failed. */
+export interface CanvasExportFailedMessage {
+  readonly protocolVersion: number;
+  readonly type: 'exportFailed';
+  readonly requestId: string;
+  readonly message: string;
+}
+
 export type CanvasOutbound =
   | CanvasReadyMessage
   | CanvasRevealLocationMessage
   | CanvasStateChangedMessage
-  | CanvasExpandEntityMessage;
+  | CanvasExpandEntityMessage
+  | CanvasExportResultMessage
+  | CanvasExportFailedMessage;
 
 // ---------------------------------------------------------------------------
 // Guards
@@ -219,15 +276,36 @@ function isPersistedStateLike(value: unknown): value is CanvasPersistedState {
 
 const THEME_KINDS: readonly string[] = ['light', 'dark', 'high-contrast', 'high-contrast-light'];
 
+const EXPORT_FORMATS: readonly string[] = ['svg', 'png'];
+
+function isRequestId(value: unknown): value is string {
+  return typeof value === 'string' && value.length > 0;
+}
+
+function isExportFormat(value: unknown): value is CanvasExportFormat {
+  return typeof value === 'string' && EXPORT_FORMATS.includes(value);
+}
+
 /** Host → webview. Anything that fails this is dropped by the canvas. */
 export function isCanvasInbound(value: unknown): value is CanvasInbound {
   if (!isVersioned(value)) {
     return false;
   }
-  if (value.type === 'model') {
-    return isUmlModelLike(value.model) && isFiniteNumber(value.revision);
+  switch (value.type) {
+    case 'model':
+      return isUmlModelLike(value.model) && isFiniteNumber(value.revision);
+    case 'theme':
+      return typeof value.kind === 'string' && THEME_KINDS.includes(value.kind);
+    case 'requestExport':
+      return (
+        isRequestId(value.requestId) &&
+        isExportFormat(value.format) &&
+        isFiniteNumber(value.scale) &&
+        value.scale > 0
+      );
+    default:
+      return false;
   }
-  return value.type === 'theme' && typeof value.kind === 'string' && THEME_KINDS.includes(value.kind);
 }
 
 /** Webview → host. Anything that fails this is ignored by the panel. */
@@ -246,6 +324,17 @@ export function isCanvasOutbound(value: unknown): value is CanvasOutbound {
       // Non-empty because the host splits it into a URI it will open
       // (`parseEntityId`); an empty string could only ever be a bug.
       return typeof value.entityId === 'string' && value.entityId.length > 0;
+    case 'exportResult':
+      return (
+        isRequestId(value.requestId) &&
+        isExportFormat(value.format) &&
+        typeof value.data === 'string' &&
+        // An empty payload is a failure wearing a success's clothes: the host
+        // would happily write a zero-byte `.svg`.
+        value.data.length > 0
+      );
+    case 'exportFailed':
+      return isRequestId(value.requestId) && typeof value.message === 'string';
     default:
       return false;
   }
@@ -280,4 +369,39 @@ export function stateChangedMessage(state: CanvasPersistedState): CanvasStateCha
 
 export function expandEntityMessage(entityId: string): CanvasExpandEntityMessage {
   return { protocolVersion: CANVAS_PROTOCOL_VERSION, type: 'expandEntity', entityId };
+}
+
+export function requestExportMessage(
+  requestId: string,
+  format: CanvasExportFormat,
+  scale: number,
+): CanvasRequestExportMessage {
+  return {
+    protocolVersion: CANVAS_PROTOCOL_VERSION,
+    type: 'requestExport',
+    requestId,
+    format,
+    scale,
+  };
+}
+
+export function exportResultMessage(
+  requestId: string,
+  format: CanvasExportFormat,
+  data: string,
+): CanvasExportResultMessage {
+  return {
+    protocolVersion: CANVAS_PROTOCOL_VERSION,
+    type: 'exportResult',
+    requestId,
+    format,
+    data,
+  };
+}
+
+export function exportFailedMessage(
+  requestId: string,
+  message: string,
+): CanvasExportFailedMessage {
+  return { protocolVersion: CANVAS_PROTOCOL_VERSION, type: 'exportFailed', requestId, message };
 }

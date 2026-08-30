@@ -1,6 +1,10 @@
 import { describe, expect, it } from 'vitest';
 
-import { modelMessage, themeMessage } from '../../../src/canvasBridge/protocol';
+import {
+  modelMessage,
+  requestExportMessage,
+  themeMessage,
+} from '../../../src/canvasBridge/protocol';
 import { COMPLETENESS_FULL, createModel, makeEntityId } from '../../../src/ir';
 import type { UmlModel } from '../../../src/ir';
 import { gridLayout, planLayout } from './graph';
@@ -9,9 +13,11 @@ import {
   initialState,
   isCollapsed,
   isEmpty,
+  prunePositions,
   reduce,
   withCollapsedToggled,
   withLayout,
+  withPositions,
 } from './state';
 
 const URI = 'file:///work/src/library.ts';
@@ -211,5 +217,71 @@ describe('initialState', () => {
   it('seeds the collapsed set from what the webview persisted', () => {
     expect(initialState([BOOK]).collapsed).toEqual([BOOK]);
     expect(INITIAL_STATE.collapsed).toEqual([]);
+  });
+});
+
+/**
+ * features/live-update.feature's `@canvas` scenario, and the half of it that is
+ * decidable without a browser (boards/project-backlog/23).
+ *
+ * A session refresh is an *ordinary whole model* at revision + 1 — the host has
+ * never been told where any node is, so it cannot send a delta. Keeping the
+ * user's arrangement is therefore entirely this module's job.
+ */
+describe('canvas layout survives a session refresh', () => {
+  const SHELF = makeEntityId(URI, 'Shelf');
+
+  /** A canvas the user has laid out and then dragged. */
+  function arranged() {
+    const first = reduce(INITIAL_STATE, modelMessage(modelWith(['Book', 'Shelf']), 1));
+    const laid = withLayout(first, { [BOOK]: { x: 0, y: 0 }, [SHELF]: { x: 300, y: 0 } }, 'ready');
+    // The user drags Book far away. svelte-flow mutates its own node array, so
+    // App.svelte hands the new positions back through `withPositions`.
+    return withPositions(laid, { [BOOK]: { x: -400, y: 900 }, [SHELF]: { x: 300, y: 0 } });
+  }
+
+  it('keeps the positions of nodes that survive a refresh, dragged ones included', () => {
+    const refreshed = reduce(arranged(), modelMessage(modelWith(['Book', 'Shelf']), 2));
+
+    const book = refreshed.graph.nodes.find((node) => node.id === BOOK);
+    expect(book?.position).toEqual({ x: -400, y: 900 });
+    // And the layout pass has nothing left to do — every id was already placed.
+    expect(planLayout(refreshed.graph, refreshed.positions).mode).toBe('none');
+  });
+
+  it('lays out only the entities the refresh added', () => {
+    const refreshed = reduce(arranged(), modelMessage(modelWith(['Book', 'Shelf', 'Loan']), 2));
+
+    const plan = planLayout(refreshed.graph, refreshed.positions);
+    expect(plan.mode).toBe('incremental');
+    expect(plan.nodes.map((node) => node.id)).toEqual([makeEntityId(URI, 'Loan')]);
+    expect(Object.keys(plan.pinned).sort()).toEqual([BOOK, SHELF].sort());
+  });
+
+  it('drops the positions of entities the refresh deleted', () => {
+    // A `positions` map that only grows would hold a deleted class's space
+    // empty for the rest of the session, and pin coordinates nothing occupies.
+    const refreshed = reduce(arranged(), modelMessage(modelWith(['Book']), 2));
+
+    expect(Object.keys(refreshed.positions)).toEqual([BOOK]);
+    expect(refreshed.positions[BOOK]).toEqual({ x: -400, y: 900 });
+  });
+
+  it('leaves the identity of `positions` alone when nothing was dropped', () => {
+    const before = arranged();
+    const after = reduce(before, modelMessage(modelWith(['Book', 'Shelf']), 2));
+    expect(after.positions).toBe(before.positions);
+  });
+
+  it('prunePositions keeps only what the graph still has', () => {
+    const graph = reduce(INITIAL_STATE, modelMessage(modelWith(['Book']), 1)).graph;
+    expect(prunePositions({ [BOOK]: { x: 1, y: 2 }, gone: { x: 9, y: 9 } }, graph)).toEqual({
+      [BOOK]: { x: 1, y: 2 },
+    });
+  });
+
+  it('treats an export request as a question, not a state change', () => {
+    const shown = reduce(INITIAL_STATE, modelMessage(modelWith(['Book']), 1));
+    expect(reduce(shown, requestExportMessage('req-1', 'svg', 2))).toBe(shown);
   });
 });

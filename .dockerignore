@@ -1,0 +1,12 @@
+# The conformance images (ci/docker/**, decisions/11) are built with the repo
+# root as context, but they copy only ci/docker/base/install-extension.sh into
+# the image — everything the tests need arrives at run time as a bind mount
+# (scripts/conformance.mjs) or as the CI checkout. So the context can be tiny.
+node_modules/
+out/
+.vscode-test/
+.git/
+*.vsix
+coverage/
+webview/canvas/node_modules/
+corpus/*/target/

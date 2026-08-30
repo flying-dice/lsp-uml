@@ -238,6 +238,15 @@ export interface DiagramSession {
 /** Every PlantUML preview session shares one panel, so they share one id. */
 export const PREVIEW_SESSION_ID = 'preview';
 
+/**
+ * The canvas is a second single panel, so it is a second id
+ * (boards/project-backlog/23). Keying by *target* is what lets a preview and a
+ * canvas be live at the same time: the registry fans every save out to both,
+ * and adopting a new canvas diagram only disposes the previous *canvas*
+ * session.
+ */
+export const CANVAS_SESSION_ID = 'canvas';
+
 export function createDiagramSession(spec: DiagramSessionSpec): DiagramSession {
   const scheduler = spec.scheduler ?? globalScheduler;
   const debounceMs = spec.debounceMs ?? DEFAULT_DEBOUNCE_MS;

@@ -50,6 +50,13 @@ export interface MatrixLanguage {
    * the toolchain lights the row up without a code change.
    */
   readonly blocked?: string;
+  /**
+   * The extension this row *would* install if the machine had the toolchain
+   * {@link blocked} names. It is promoted to {@link extensionId} — and the
+   * block lifted — when this row's {@link id} is listed in
+   * `LSP_UML_MATRIX_TOOLCHAINS` (see {@link MATRIX_LANGUAGES}).
+   */
+  readonly toolchainExtensionId?: string;
   /** File whose symbols prove the server is up, relative to `corpus/<folder>`. */
   readonly probeFile: readonly string[];
   /** A symbol that file must contain once the server is ready. */
@@ -115,7 +122,7 @@ const CLASSIC_EDGES: readonly MatrixEdge[] = [
   { from: 'EmailNotifier', to: 'Notifier', kind: 'implementation' },
 ];
 
-export const MATRIX_LANGUAGES: readonly MatrixLanguage[] = [
+const ROWS: readonly MatrixLanguage[] = [
   {
     id: 'typescript',
     label: 'TypeScript',
@@ -269,10 +276,13 @@ export const MATRIX_LANGUAGES: readonly MatrixLanguage[] = [
     sourceRoot: '.',
     include: '**/*.go',
     server: 'gopls (golang.go)',
-    // Deliberately no extensionId: golang.go without a Go toolchain installs
-    // fine and then fails to start gopls, which would look like a server bug
-    // rather than a missing toolchain. Installing Go is out of scope for card 12.
+    // Deliberately no extensionId by default: golang.go without a Go toolchain
+    // installs fine and then fails to start gopls, which would look like a
+    // server bug rather than a missing toolchain. Installing Go is out of scope
+    // for a developer machine — CI declares the toolchain it provisioned with
+    // `LSP_UML_MATRIX_TOOLCHAINS=go`, which promotes the id below.
     blocked: 'no `go` toolchain on this machine; golang.go builds gopls from source on first run',
+    toolchainExtensionId: 'golang.go',
     probeFile: ['domain', 'media.go'],
     probeSymbol: 'MediaItem',
     expectedEntities: [...CLASSIC_ENTITIES, 'ItemDetails'].sort(),
@@ -308,6 +318,7 @@ export const MATRIX_LANGUAGES: readonly MatrixLanguage[] = [
     server: 'Roslyn LSP (ms-dotnettools.csharp)',
     blocked:
       'no `dotnet` SDK on this machine; ms-dotnettools.csharp acquires a .NET runtime on activation',
+    toolchainExtensionId: 'ms-dotnettools.csharp',
     probeFile: ['Domain', 'MediaItem.cs'],
     probeSymbol: 'MediaItem',
     expectedEntities: [...CLASSIC_ENTITIES.filter((name) => name !== 'Notifier'), 'INotifier'].sort(),
@@ -334,9 +345,101 @@ export const MATRIX_LANGUAGES: readonly MatrixLanguage[] = [
   },
 ];
 
-/** Extensions the matrix run installs into its own profile, in priority order. */
+/**
+ * Toolchains the *machine* claims to provide, as language ids:
+ * `LSP_UML_MATRIX_TOOLCHAINS=go,csharp npm run test:matrix`.
+ *
+ * The rows above are written for a bare developer laptop, where installing
+ * `golang.go` without a `go` on PATH (or `ms-dotnettools.csharp` without a
+ * .NET SDK) would report "the server never answered" for what is really a
+ * missing toolchain — a lie the matrix must not publish (docs/10 §Go and C#).
+ * CI *does* provision those toolchains, so it says so with this variable
+ * instead of the repo carrying a second, CI-only copy of the table. Anything
+ * unlisted keeps its `blocked` reason and skips, so the default local run is
+ * unchanged.
+ */
+const TOOLCHAINS_PROVIDED = new Set(
+  (process.env.LSP_UML_MATRIX_TOOLCHAINS ?? '')
+    .split(',')
+    .map((entry) => entry.trim().toLowerCase())
+    .filter((entry) => entry.length > 0),
+);
+
+function withProvidedToolchain(language: MatrixLanguage): MatrixLanguage {
+  if (language.toolchainExtensionId === undefined || !TOOLCHAINS_PROVIDED.has(language.id)) {
+    return language;
+  }
+  // `blocked` is cleared, not kept: it is a machine-level claim ("no go here")
+  // that this machine has just falsified, and `prepare()` folds it into every
+  // skip reason (matrix.test.ts:320-327) — a Go row that skipped for a real
+  // reason must not still blame a missing toolchain.
+  return { ...language, extensionId: language.toolchainExtensionId, blocked: undefined };
+}
+
+/**
+ * The matrix, resolved for *this* machine. Identical to {@link ROWS} unless
+ * `LSP_UML_MATRIX_TOOLCHAINS` promotes a toolchain-gated row.
+ */
+export const MATRIX_LANGUAGES: readonly MatrixLanguage[] = ROWS.map(withProvidedToolchain);
+
+/**
+ * Which rows this run is about.
+ *
+ * Three levels, narrowest first:
+ *
+ *  - `LSP_UML_MATRIX_LANG=go` — **one** row. This is the conformance mode
+ *    (decisions/11): a per-language container holds exactly one toolchain and
+ *    one baked extension, so it must run exactly one row and must not so much
+ *    as *try* to install the other five extensions.
+ *  - `LSP_UML_MATRIX_ONLY=java,python` — a subset, for iterating on a laptop.
+ *  - neither — every row, which is what a bare-host `npm run test:matrix` does.
+ *
+ * An id nobody recognises is a hard error rather than an empty run: a typo in a
+ * container's `LSP_UML_MATRIX_LANG` would otherwise pass CI by testing nothing.
+ */
+export function selectedMatrixLanguages(): readonly MatrixLanguage[] {
+  const single = (process.env.LSP_UML_MATRIX_LANG ?? '').trim().toLowerCase();
+  const list = (process.env.LSP_UML_MATRIX_ONLY ?? '')
+    .split(',')
+    .map((entry) => entry.trim().toLowerCase())
+    .filter((entry) => entry.length > 0);
+
+  const wanted = single.length > 0 ? [single] : list;
+  if (wanted.length === 0) {
+    return MATRIX_LANGUAGES;
+  }
+
+  const known = new Set(MATRIX_LANGUAGES.map((language) => language.id));
+  const unknown = wanted.filter((id) => !known.has(id));
+  if (unknown.length > 0) {
+    throw new Error(
+      `unknown matrix language id(s): ${unknown.join(', ')} — known ids are ${[...known].join(', ')}`,
+    );
+  }
+  return MATRIX_LANGUAGES.filter((language) => wanted.includes(language.id));
+}
+
+/**
+ * Strict mode: an unavailable language **fails** instead of skipping.
+ *
+ * The default is deliberately forgiving — a laptop without a Go toolchain must
+ * still get an honest partial answer, so a missing server prints
+ * `[matrix] SKIP …` and the row stays pending (docs/10). That forgiveness is
+ * exactly wrong inside a container built *around* one language: there, a skip
+ * means the image is broken, and a broken image that reports "pending" is a
+ * green pipeline claiming a row it never measured. `LSP_UML_MATRIX_STRICT=1`
+ * turns every skip into a failure.
+ */
+export function matrixStrictMode(): boolean {
+  return process.env.LSP_UML_MATRIX_STRICT === '1';
+}
+
+/**
+ * Extensions the matrix run installs into its own profile, in priority order —
+ * for the *selected* rows only, so a Go container never reaches for jdtls.
+ */
 export function matrixExtensionIds(): readonly string[] {
-  return MATRIX_LANGUAGES.flatMap((language) =>
+  return selectedMatrixLanguages().flatMap((language) =>
     language.extensionId === undefined ? [] : [language.extensionId],
   );
 }

@@ -74,6 +74,12 @@ export interface GeneratedDiagram {
   /** The exact PlantUML source passed to `preview.show`. */
   readonly source: string;
   readonly model: UmlModel;
+  /**
+   * The file or folder it was harvested from, as a URI string — the harvest
+   * scope's own uri. Carried so "Save PlantUML Source" can propose the file
+   * *next to the code* (features/export.feature, boards/project-backlog/11).
+   */
+  readonly sourceUri: string | undefined;
 }
 
 export interface ClassDiagramCommand {
@@ -162,7 +168,7 @@ export function createClassDiagramCommand(deps: ClassDiagramDeps): ClassDiagramC
 
     const source = render(target, model);
     deps.preview.show(source, previewTitle(target));
-    lastDiagram = { title: target.title, source, model };
+    lastDiagram = { title: target.title, source, model, sourceUri: target.scope.uri };
     startSession(target, model);
 
     const notes = model.meta.notes ?? [];
@@ -228,7 +234,7 @@ export function createClassDiagramCommand(deps: ClassDiagramDeps): ClassDiagramC
     }
 
     const source = render(target, model);
-    lastDiagram = { title: target.title, source, model };
+    lastDiagram = { title: target.title, source, model, sourceUri: target.scope.uri };
     return {
       status: 'ok',
       payload: { kind: 'plantuml', source },

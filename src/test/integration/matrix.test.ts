@@ -38,7 +38,7 @@ import { PROVIDER_COMMANDS, executeProvider, executeProviderList } from '../../h
 import { withTimeout } from '../../harvest/retry';
 import type { UmlModel } from '../../ir';
 import type { MatrixLanguage } from './matrixLanguages';
-import { MATRIX_LANGUAGES } from './matrixLanguages';
+import { matrixStrictMode, selectedMatrixLanguages } from './matrixLanguages';
 
 /** How long a language extension gets to finish `activate()` before it skips. */
 const ACTIVATION_TIMEOUT_MS = 120_000;
@@ -344,16 +344,17 @@ function edgeKey(from: string, to: string, kind: string): string {
 }
 
 /**
- * `LSP_UML_MATRIX_ONLY=java,python` runs a subset. A full matrix run is minutes
- * of language-server warm-up; iterating on one row should not cost all of them.
- * Unset means every row, which is what CI does.
+ * Which rows run, and how hard they land — both decided in `matrixLanguages.ts`
+ * so that the *runner* (a plain Node process, which installs extensions before
+ * the host even starts) and this suite can never disagree about them.
+ *
+ * `LSP_UML_MATRIX_LANG=go` is one row, `LSP_UML_MATRIX_ONLY=java,python` a
+ * subset, neither is everything. `LSP_UML_MATRIX_STRICT=1` turns a skip into a
+ * failure — what a per-language conformance container wants, because there a
+ * skip means the image is broken (decisions/11).
  */
-const ONLY = (process.env.LSP_UML_MATRIX_ONLY ?? '')
-  .split(',')
-  .map((entry) => entry.trim())
-  .filter((entry) => entry.length > 0);
-
-const SELECTED = ONLY.length === 0 ? MATRIX_LANGUAGES : MATRIX_LANGUAGES.filter((language) => ONLY.includes(language.id));
+const SELECTED = selectedMatrixLanguages();
+const STRICT = matrixStrictMode();
 
 for (const language of SELECTED) {
   describe(`language matrix: ${language.label} (${language.server})`, function () {
@@ -368,6 +369,16 @@ for (const language of SELECTED) {
       prepared = await prepare(language);
       if (prepared.skip !== undefined) {
         console.log(`[matrix] SKIP ${language.label}: ${prepared.skip}`);
+        if (STRICT) {
+          // Thrown from `before`, so every assertion in the suite is reported as
+          // failing rather than pending — the point of strict mode is that a
+          // conformance image which cannot answer for its own language is a
+          // build failure, not a shrug.
+          throw new Error(
+            `[matrix] STRICT ${language.label}: ${prepared.skip} — this image is expected to ` +
+              'provide that toolchain and extension (decisions/11-containerized-conformance.md)',
+          );
+        }
       }
     });
 

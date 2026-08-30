@@ -32,6 +32,27 @@ The diagram opens in a PlantUML preview beside your editor. One panel is reused,
 so re-running the command retitles and re-renders in place. The panel offers
 zoom, fit-to-view, a toggleable PlantUML source pane, and copy-to-clipboard.
 
+Set **`lsp-uml.defaultRenderer`** to `canvas` to have the same command open the
+interactive canvas instead. `LSP UML: Open in Canvas` always opens the canvas
+whatever the setting says, and sequence diagrams are always PlantUML — the
+canvas draws class models, not call graphs.
+
+### Taking a diagram with you
+
+`LSP UML: Export Diagram` (also a button on the diagram tab) writes what is on
+screen, from either renderer, through a normal save dialog:
+
+| Format | What you get |
+| --- | --- |
+| **SVG** | The rendered diagram as vector art. From the canvas it preserves your layout, dragged nodes included. |
+| **PNG** | The same picture rasterised, at `lsp-uml.export.pngScale` (default 2×). |
+| **PlantUML source (.puml)** | The diagram as portable text. Also on its own command, `LSP UML: Save PlantUML Source (.puml)`, which proposes the file *next to* the code it came from. |
+
+Whatever the harvest could not see travels with the export: the `Partial data`
+note is inside the PlantUML, and the canvas's SVG draws its own caveat block and
+badges the incomplete types — so an exported diagram is never mistaken for a
+complete picture.
+
 ### When a diagram is incomplete
 
 It usually is, and the extension is loud about it in three places:
@@ -66,17 +87,19 @@ It usually is, and the extension is loud about it in three places:
 | No visibility / `static` / `abstract` | No provider command reports modifiers. Members show as `unknown` visibility rather than a guess. |
 | Inheritance is partial by scope | tsserver has no type-hierarchy provider, so edges come from asking a supertype for its implementors — an edge appears only when the supertype is in scope. |
 | No association or dependency edges | Harvest phases 2 and 3 (call hierarchy, typed associations) are not implemented. |
-| Class diagrams only, PlantUML only | Sequence/component diagrams, the interactive canvas renderer, and file export are roadmap. |
+| No component diagrams | Component diagrams are roadmap (card 18). Class and sequence diagrams ship, in the PlantUML preview and — for class diagrams — on the interactive canvas. |
+| The canvas has no sequence renderer | It draws entity boxes and relationship edges from the UML IR; a call graph is a different model (`decisions/08`), so sequence diagrams stay PlantUML. |
 | Folder harvests stop at 500 files | A hard cap so a big workspace cannot hang the editor; the truncation is recorded in the diagram note. |
 
 `CHANGELOG.md` carries the same list with the release notes.
 
 ## Roadmap
 
-The backlog is in the repository, as cards: `boards/project-backlog/`. The next
-items are the interactive svelte-flow canvas (cards 09–10), incremental
-regeneration (card 08), diagram export (card 11), and the multi-language test
-matrix (card 12). Architectural choices are recorded in `decisions/`.
+The backlog is in the repository, as cards: `boards/project-backlog/`. The
+interactive svelte-flow canvas (cards 09–10, 23), incremental regeneration
+(card 08) and diagram export (card 11) have landed; the multi-language test
+matrix (card 12) and component diagrams (card 18) are next. Architectural
+choices are recorded in `decisions/`.
 
 ## Development
 

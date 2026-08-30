@@ -5,13 +5,18 @@ import type {
   GeneratedDiagram,
   GeneratedSequenceDiagram,
   OpenedCanvas,
+  PlantumlDiagram,
+  ResolveSavePath,
 } from './app';
 import {
   createCanvasCommand,
   createClassDiagramCommand,
   createDiagramSessionRegistry,
+  createExportCommand,
   createLiveUpdate,
   createSequenceDiagramCommand,
+  defaultRenderer,
+  pngExportScale,
 } from './app';
 import { createCanvasPanel } from './canvas';
 import { VscodeCallGraphSource, VscodeSymbolSource } from './harvest';
@@ -52,6 +57,14 @@ export interface LspUmlApi {
    * instead of through a webview that is not there.
    */
   expandCanvasEntity(entityId: string): Promise<void>;
+  /**
+   * The export seam (boards/project-backlog/11,
+   * src/test/integration/export.test.ts). `showSaveDialog` is a modal an
+   * extension-host test cannot answer, so the file-choosing step is swappable;
+   * everything either side of it — producing the bytes, naming the file,
+   * writing it — is the same code the user's gesture runs.
+   */
+  useResolveSavePath(resolve: ResolveSavePath): () => void;
 }
 
 /**
@@ -94,18 +107,59 @@ export function activate(context: vscode.ExtensionContext): LspUmlApi {
 
   const classDiagram = createClassDiagramCommand({ symbols, preview, log, sessions });
   const sequenceDiagram = createSequenceDiagramCommand({ calls, preview, log, sessions });
-  // The canvas is not session-backed yet: card 08 is scoped to the PlantUML
-  // preview, and the canvas target adapter is the parallel card's to write
-  // (src/app/diagramSession.ts, "The target seam").
-  const canvas = createCanvasCommand({ symbols, canvas: canvasPanel, log });
+  // Session-backed on the same terms as the preview (boards/project-backlog/23):
+  // its own session id, so a canvas and a preview stay live side by side.
+  const canvas = createCanvasCommand({ symbols, canvas: canvasPanel, log, sessions });
+
+  /**
+   * Which diagram the preview is showing.
+   *
+   * One panel is shared by the class- and sequence-diagram commands, and
+   * neither announces itself — so the *text on screen* is the discriminator.
+   * Comparing against `preview.source` is exact, survives a session refresh
+   * (which updates the same `lastDiagram`), and needs no extra bookkeeping in
+   * either command.
+   */
+  const plantumlOnScreen = (): PlantumlDiagram | undefined => {
+    const shown = preview.source;
+    const candidates: (PlantumlDiagram | undefined)[] = [
+      describeClassDiagram(classDiagram.lastDiagram),
+      describeSequenceDiagram(sequenceDiagram.lastSequenceDiagram),
+    ];
+    return (
+      candidates.find((candidate) => candidate !== undefined && candidate.source === shown) ??
+      candidates.find((candidate) => candidate !== undefined)
+    );
+  };
+
+  const exports = createExportCommand({
+    preview,
+    canvas: canvasPanel,
+    plantuml: plantumlOnScreen,
+    canvasDiagram: () => {
+      const opened = canvas.lastCanvas;
+      return opened === undefined
+        ? undefined
+        : { title: opened.title, model: opened.model, sourceUri: opened.sourceUri };
+    },
+    pngScale: pngExportScale,
+    log,
+    memento: context.workspaceState,
+  });
 
   context.subscriptions.push(
     // The explorer and editor context menus pass the clicked resource; the
     // command palette passes nothing, and the use case falls back to the
     // active editor. Returning the promise lets callers (and tests) await the
     // whole harvest-render-show sequence.
+    //
+    // `lsp-uml.defaultRenderer` is honoured *here*, in the composition root,
+    // rather than inside either use case: choosing which use case a gesture
+    // runs is precisely what a composition root is for, and it keeps both
+    // commands ignorant of the other's existence
+    // (features/render-targets.feature, boards/project-backlog/23).
     vscode.commands.registerCommand('lsp-uml.generateClassDiagram', (resource?: vscode.Uri) =>
-      classDiagram.run(resource),
+      defaultRenderer() === 'canvas' ? canvas.run(resource) : classDiagram.run(resource),
     ),
     // Editor-only: a sequence diagram is about the callable under the *cursor*,
     // and the explorer has no cursor. The resource, when present, only says
@@ -114,9 +168,20 @@ export function activate(context: vscode.ExtensionContext): LspUmlApi {
       sequenceDiagram.run(resource),
     ),
     // Same harvest as the class diagram, delivered to the interactive canvas
-    // instead of the PlantUML preview (boards/project-backlog/09).
+    // instead of the PlantUML preview (boards/project-backlog/09). Explicit by
+    // design: this one ignores `lsp-uml.defaultRenderer`, because the user has
+    // just named the target.
     vscode.commands.registerCommand('lsp-uml.openInCanvas', (resource?: vscode.Uri) =>
       canvas.run(resource),
+    ),
+    // Export (boards/project-backlog/11). `format` is optional — the palette
+    // passes nothing and gets a quick pick; a keybinding or a test can pass
+    // 'svg' | 'png' | 'puml' and skip it.
+    vscode.commands.registerCommand('lsp-uml.exportDiagram', (format?: unknown) =>
+      exports.run(format),
+    ),
+    vscode.commands.registerCommand('lsp-uml.savePlantumlSource', () =>
+      exports.savePlantumlSource(),
     ),
     // Live update: both act on the diagram currently in the preview panel, so
     // neither takes a resource argument.
@@ -137,10 +202,36 @@ export function activate(context: vscode.ExtensionContext): LspUmlApi {
       return canvas.lastCanvas;
     },
     expandCanvasEntity: (entityId: string) => canvas.expand(entityId),
+    useResolveSavePath: (resolve: ResolveSavePath) => exports.useResolveSavePath(resolve),
     get activeSession() {
       return sessions.active?.snapshot();
     },
   };
+}
+
+/** `GeneratedDiagram` → the export use case's vocabulary. */
+function describeClassDiagram(diagram: GeneratedDiagram | undefined): PlantumlDiagram | undefined {
+  return diagram === undefined
+    ? undefined
+    : {
+        kind: 'class',
+        title: diagram.title,
+        source: diagram.source,
+        sourceUri: diagram.sourceUri,
+      };
+}
+
+function describeSequenceDiagram(
+  diagram: GeneratedSequenceDiagram | undefined,
+): PlantumlDiagram | undefined {
+  return diagram === undefined
+    ? undefined
+    : {
+        kind: 'sequence',
+        title: diagram.title,
+        source: diagram.source,
+        sourceUri: diagram.sourceUri,
+      };
 }
 
 export function deactivate(): void {

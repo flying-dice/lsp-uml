@@ -44,6 +44,11 @@ export interface CanvasPanelHandlers {
   readonly onExpandEntity?: (entityId: string) => void;
 }
 
+/** The unsubscribe handle returned by {@link CanvasPanel.onDidDispose}. */
+export interface CanvasSubscription {
+  dispose(): void;
+}
+
 export interface CanvasPanel {
   /**
    * Create the panel if needed, reveal it beside the editor, retitle it and
@@ -55,6 +60,36 @@ export interface CanvasPanel {
    * open — unlike `show`, this never opens one.
    */
   update(model: UmlModel): void;
+  /**
+   * Retitle an open panel without touching its content. No-op when closed.
+   *
+   * This trio — `setTitle`, `onDidDispose`, `isOpen` — is what a diagram
+   * session needs from a panel and nothing more
+   * (boards/project-backlog/23; `PlantumlPreview` grew the same three in card
+   * 08, src/preview/types.ts:46-55). They are on the port rather than on the
+   * panel class so the session's target adapter (src/app/canvasTarget.ts)
+   * stays `vscode`-free.
+   */
+  setTitle(title: string): void;
+  /**
+   * Fires when the panel closes — whether the user closed the tab or
+   * {@link CanvasPanel.dispose} did. Listeners survive a later `show`, which
+   * opens a fresh panel.
+   */
+  onDidDispose(listener: () => void): CanvasSubscription;
+  /** True while a panel exists. */
+  readonly isOpen: boolean;
+  /**
+   * Ask the webview for the picture it is showing, at the layout it is showing
+   * it in (boards/project-backlog/11, features/export.feature).
+   *
+   * The round trip is not an implementation detail: after the user drags a
+   * node, its position lives in svelte-flow's node array inside the webview and
+   * the host has never been told. Only the webview can answer "what is on
+   * screen". `undefined` when there is nothing to hand back — no panel, a
+   * hidden one, no model yet, or a rasterisation that failed. Never rejects.
+   */
+  exportImage(format: 'svg' | 'png', scale: number): Promise<string | undefined>;
   /** Close the panel, if any. Registered as a disposable by the factory. */
   dispose(): void;
 }

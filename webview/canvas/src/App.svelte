@@ -38,8 +38,18 @@
   import UmlEdge from './components/UmlEdge.svelte';
   import UmlMarkers from './components/UmlMarkers.svelte';
   import { createLayoutEngine } from './elkClient';
-  import { gridLayout, planLayout } from './graph';
-  import { initialState, isEmpty, reduce, withCollapsedToggled, withLayout } from './state';
+  import { rasterizeSvg } from './exportRaster';
+  import { renderGraphSvg, resolvePalette } from './exportSvg';
+  import { gridLayout, planLayout, positionGraph } from './graph';
+  import type { XY } from './graph';
+  import {
+    initialState,
+    isEmpty,
+    reduce,
+    withCollapsedToggled,
+    withLayout,
+    withPositions,
+  } from './state';
 
   let { bridge }: { bridge: CanvasBridge } = $props();
 
@@ -79,7 +89,10 @@
     reveal: (location) => bridge.revealLocation(location),
     select: (entityId) => bridge.persist({ selectedEntityId: entityId }),
     toggleCollapsed: (entityId) => {
-      view = withCollapsedToggled(view, entityId);
+      // `withCollapsedToggled` rebuilds the graph and re-positions it from
+      // `view.positions`, so the live positions have to go in first or every
+      // node the user has dragged jumps back to where the layout left it.
+      view = withCollapsedToggled(withPositions(view, livePositions()), entityId);
       bridge.persist({ collapsedEntityIds: view.collapsed });
     },
     expandEntity: (entityId) => bridge.expandEntity(entityId),
@@ -100,7 +113,8 @@
   async function runLayout(): Promise<void> {
     const token = (layoutToken += 1);
     const graph = view.graph;
-    const plan = planLayout(graph, view.positions);
+    // `view.positions` plus anything the user has dragged since it was written.
+    const plan = planLayout(graph, { ...view.positions, ...livePositions() });
     const outcome = await engine.run(plan, () => gridLayout(graph.nodes));
     if (token !== layoutToken) {
       return;
@@ -112,14 +126,75 @@
     fitToken += 1;
   }
 
+  /**
+   * Where every node *actually* is right now.
+   *
+   * svelte-flow mutates `node.position` in place while the user drags, so this
+   * array — not `view.graph` — is the truth about the layout on screen. Both
+   * export and the "keep my positions across a refresh" path read it from here.
+   */
+  function livePositions(): Record<string, XY> {
+    const positions: Record<string, XY> = {};
+    for (const node of nodes) {
+      positions[node.id] = { x: node.position.x, y: node.position.y };
+    }
+    return positions;
+  }
+
+  /**
+   * Export (boards/project-backlog/11, features/export.feature).
+   *
+   * The picture is rebuilt from the graph and the live positions rather than
+   * captured from the DOM — see the header of `exportSvg.ts` for why a
+   * `foreignObject` capture of svelte-flow's HTML nodes is not a portable SVG.
+   * PNG rasterises that same SVG, so the two formats can never disagree.
+   */
+  async function handleExport(requestId: string, format: 'svg' | 'png', scale: number): Promise<void> {
+    if (view.model === undefined) {
+      bridge.exportFailed(requestId, 'there is no diagram on the canvas yet');
+      return;
+    }
+    try {
+      const style = getComputedStyle(document.documentElement);
+      const palette = resolvePalette(view.theme, (token) => style.getPropertyValue(token));
+      const svg = renderGraphSvg(positionGraph(view.graph, livePositions()), {
+        title: document.title,
+        palette,
+      });
+      if (format === 'svg') {
+        bridge.exportResult(requestId, 'svg', svg);
+        return;
+      }
+      bridge.exportResult(requestId, 'png', await rasterizeSvg(svg, scale, palette.background));
+    } catch (error) {
+      bridge.exportFailed(requestId, error instanceof Error ? error.message : String(error));
+    }
+  }
+
   function onMessage(event: MessageEvent<unknown>): void {
     const message = bridge.accept(event.data);
     if (message === undefined) {
       return;
     }
-    const before = view;
-    view = reduce(view, message);
-    if (view !== before && view.layout === 'laying-out') {
+    if (message.type === 'requestExport') {
+      void handleExport(message.requestId, message.format, message.scale);
+      return;
+    }
+    // svelte-flow owns node positions once the user has dragged one, and never
+    // tells the host — so the live array is folded in *before* the reducer
+    // decides what survives the new model
+    // (features/live-update.feature, "nodes that still exist keep my positions").
+    const base = message.type === 'model' ? withPositions(view, livePositions()) : view;
+    const next = reduce(base, message);
+    if (next === base) {
+      // Nothing changed — a stale revision, or a theme that was already set.
+      // Deliberately *not* assigned: the effect below re-seeds svelte-flow's
+      // node array from `view.graph` on every change to `view`, so assigning
+      // here would snap a just-dragged node back to its laid-out position.
+      return;
+    }
+    view = next;
+    if (view.layout === 'laying-out') {
       void runLayout();
     }
   }

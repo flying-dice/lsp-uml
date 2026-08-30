@@ -146,3 +146,47 @@ describe('createBridge — accept', () => {
     expect(bridge.accept({ protocolVersion: CANVAS_PROTOCOL_VERSION, type: 'ready' })).toBeUndefined();
   });
 });
+
+/**
+ * The export answer (boards/project-backlog/11). The bridge is the only place
+ * in the canvas app allowed to speak to the host, so the export handler in
+ * `App.svelte` posts through here and nowhere else.
+ */
+describe('createBridge — export answers', () => {
+  it('sends a result the host will accept, for both formats', () => {
+    const api = fakeApi();
+    const bridge = createBridge(api);
+
+    bridge.exportResult('req-1', 'svg', '<svg></svg>');
+    bridge.exportResult('req-2', 'png', 'iVBORw0KGgo=');
+
+    expect(api.sent).toHaveLength(2);
+    for (const message of api.sent) {
+      expect(isCanvasOutbound(message)).toBe(true);
+      expect((message as { protocolVersion: number }).protocolVersion).toBe(
+        CANVAS_PROTOCOL_VERSION,
+      );
+    }
+  });
+
+  it('sends a failure the host will accept', () => {
+    const api = fakeApi();
+    createBridge(api).exportFailed('req-1', 'there is no diagram on the canvas yet');
+    expect(isCanvasOutbound(api.sent[0])).toBe(true);
+  });
+
+  it('accepts an export request from the host', () => {
+    const api = fakeApi();
+    const bridge = createBridge(api);
+    const request = {
+      protocolVersion: CANVAS_PROTOCOL_VERSION,
+      type: 'requestExport',
+      requestId: 'req-1',
+      format: 'png',
+      scale: 2,
+    };
+    expect(bridge.accept(request)).toEqual(request);
+    // A request from an older host is dropped rather than half-answered.
+    expect(bridge.accept({ ...request, protocolVersion: 1 })).toBeUndefined();
+  });
+});

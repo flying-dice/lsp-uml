@@ -24,6 +24,7 @@ import type {
   TimerHandle,
 } from './diagramSession';
 import {
+  CANVAS_SESSION_ID,
   PREVIEW_SESSION_ID,
   contributingUrisOfGraph,
   contributingUrisOfModel,
@@ -31,6 +32,7 @@ import {
   createDiagramSessionRegistry,
   scopeContains,
 } from './diagramSession';
+import { createCanvasTarget } from './canvasTarget';
 import { createPreviewTarget } from './previewTarget';
 
 // ---------------------------------------------------------------------------
@@ -643,6 +645,8 @@ describe('the preview target adapter', () => {
       get isOpen() {
         return open;
       },
+      source: '',
+      exportImage: () => Promise.resolve(undefined),
       dispose: () => undefined,
     });
 
@@ -665,5 +669,92 @@ describe('the preview target adapter', () => {
     off();
     open = false;
     expect(target.isOpen).toBe(false);
+  });
+});
+
+/**
+ * The canvas target adapter (boards/project-backlog/23) — the mirror image of
+ * the preview's, and the reason a session never had to learn what a canvas is.
+ */
+describe('the canvas target adapter', () => {
+  it('forwards model payloads and titles, and ignores plantuml payloads', () => {
+    const updates: UmlModel[] = [];
+    const titles: string[] = [];
+    let closed: (() => void) | undefined;
+    let open = true;
+
+    const target = createCanvasTarget({
+      show: () => undefined,
+      update: (model: UmlModel) => updates.push(model),
+      setTitle: (title: string) => titles.push(title),
+      onDidDispose: (listener: () => void) => {
+        closed = listener;
+        return { dispose: () => (closed = undefined) };
+      },
+      get isOpen() {
+        return open;
+      },
+      exportImage: () => Promise.resolve(undefined),
+      dispose: () => undefined,
+    });
+
+    const model = createModel({ entities: [entity(FILE_A, 'Book')] });
+    target.update({ kind: 'model', model });
+    // PlantUML text means nothing to the canvas; it must not throw.
+    target.update({ kind: 'plantuml', source: '@startuml\n@enduml\n' });
+    target.setTitle('Canvas — media.ts (stale)');
+
+    expect(updates).toEqual([model]);
+    expect(titles).toEqual(['Canvas — media.ts (stale)']);
+    expect(target.isOpen).toBe(true);
+
+    let notified = false;
+    const off = target.onDispose(() => {
+      notified = true;
+    });
+    closed?.();
+    expect(notified).toBe(true);
+
+    off();
+    open = false;
+    expect(target.isOpen).toBe(false);
+  });
+
+  it('drives a session that pushes whole models — the canvas keeps its own layout', async () => {
+    const target = fakeTarget();
+    const model = createModel({ entities: [entity(FILE_A, 'Book')] });
+    const session = createDiagramSession({
+      id: CANVAS_SESSION_ID,
+      kind: 'class',
+      title: 'Canvas — media.ts',
+      target,
+      contributingUris: [FILE_A],
+      regenerate: () =>
+        Promise.resolve({ status: 'ok', payload: { kind: 'model', model }, contributingUris: [FILE_A] }),
+      refreshOnSave: () => true,
+    });
+
+    await session.refresh('manual');
+
+    // A whole model at a new revision, never a delta: the host does not know
+    // where the nodes are, so it cannot diff a layout it has never seen.
+    expect(target.payloads).toEqual([{ kind: 'model', model }]);
+    expect(session.id).toBe(CANVAS_SESSION_ID);
+  });
+
+  it('lives alongside a preview session rather than replacing it', () => {
+    const registry = createDiagramSessionRegistry();
+    const previewSession = harness().session;
+    const canvasSession = harness({ id: CANVAS_SESSION_ID, title: 'Canvas — media.ts' }).session;
+
+    registry.adopt(previewSession);
+    registry.adopt(canvasSession);
+
+    // Two panels, two ids, two live sessions — and one save event reaching both.
+    expect(registry.all.map((session) => session.id).sort()).toEqual(
+      [CANVAS_SESSION_ID, PREVIEW_SESSION_ID].sort(),
+    );
+    expect(previewSession.disposed).toBe(false);
+    expect(canvasSession.disposed).toBe(false);
   });
 });

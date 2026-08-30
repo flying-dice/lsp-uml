@@ -1,0 +1,29 @@
+{
+  "$comment": "lsp-uml conformance devcontainer — Java. decisions/11-containerized-conformance.md. JDK 17 + jdtls, baked into the image. The image is the SAME one CI runs the java row in and that `npm run conformance java` runs locally, so \"works in my devcontainer\" and \"passes CI\" cannot drift apart. Build it first: npm run conformance java -- --rebuild (or docker build -f ci/docker/java/Dockerfile -t lsp-uml/ci-java:local .)",
+  "name": "lsp-uml conformance — Java",
+  "image": "lsp-uml/ci-java:local",
+  "workspaceMount": "source=${localWorkspaceFolder},target=/workspace,type=bind",
+  "workspaceFolder": "/workspace",
+  "remoteUser": "node",
+  "mounts": [
+    "source=lsp-uml-conformance-modules,target=/workspace/node_modules,type=volume",
+    "source=lsp-uml-conformance-out,target=/workspace/out,type=volume",
+    "source=lsp-uml-conformance-state-java,target=/opt/vscode-test/state,type=volume"
+  ],
+  "containerEnv": {
+    "LSP_UML_MATRIX_LANG": "java",
+    "HOME": "/home/node"
+  },
+  "postCreateCommand": "npm ci --prefer-offline --no-audit --no-fund",
+  "customizations": {
+    "vscode": {
+      "extensions": [
+        "dbaeumer.vscode-eslint",
+        "redhat.java"
+      ],
+      "settings": {
+        "terminal.integrated.defaultProfile.linux": "bash"
+      }
+    }
+  }
+}

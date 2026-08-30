@@ -1,0 +1,372 @@
+# GitLab CI for lsp-uml — the human-readable version is docs/12-ci.md.
+#
+# The remote is a self-hosted GitLab (gitlab.beluga-sirius.ts.net:flying-dice/lsp-uml),
+# so this file, not a GitHub workflow, is the pipeline.
+#
+# ## Two rules this file obeys
+#
+# 1. **Every job's real work is `npm run <script>`.** Everything around it is
+#    environment setup. If a step cannot be expressed as an npm script it belongs
+#    in package.json first, so any red job is reproducible locally with one
+#    command (docs/12-ci.md lists the command per job).
+# 2. **Language servers are measured inside per-language images, never on the
+#    runner** (decisions/11-containerized-conformance.md). No job installs a JDK,
+#    a Go toolchain or a .NET SDK: `ci/docker/<lang>/Dockerfile` did that once, at
+#    image build time, along with pre-installing that language's extension into a
+#    baked extensions dir. A conformance run therefore downloads nothing.
+#
+# ## Stages
+#
+#   images       build + push the conformance images, when ci/docker/** changes
+#   verify       lint + typecheck in one job, unit tests in another — fast, parallel
+#   build        the real bundles (extension host + canvas), artifacted as out/
+#   integration  the extension-host suite, on the TypeScript conformance image
+#   matrix       six parallel per-language conformance jobs, strict
+#   package      the .vsix, on the default branch and on tags
+
+stages:
+  - images
+  - verify
+  - build
+  - integration
+  - matrix
+  - package
+
+# Branch pipelines, tag pipelines and merge-request pipelines — but never a
+# branch pipeline duplicating the pipeline of an open merge request.
+workflow:
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    - if: $CI_COMMIT_TAG
+    - if: $CI_COMMIT_BRANCH && $CI_OPEN_MERGE_REQUESTS
+      when: never
+    - if: $CI_COMMIT_BRANCH
+
+default:
+  # A public image on a generic Docker runner: nothing about the *non-container*
+  # jobs depends on a preinstalled toolchain.
+  image: node:22-bookworm
+  interruptible: true
+
+variables:
+  # npm's tarball cache, inside the workspace so it can travel in the same cache
+  # entry as node_modules — GitLab only caches paths under the project directory.
+  npm_config_cache: "$CI_PROJECT_DIR/.npm"
+  npm_config_fund: "false"
+  npm_config_audit: "false"
+  GIT_DEPTH: "20"
+  # Which conformance images the integration and matrix jobs consume. `latest` is
+  # what the default branch publishes. To exercise images built by *this* branch
+  # before merging, re-run the pipeline with CONFORMANCE_TAG=$CI_COMMIT_REF_SLUG
+  # (the image jobs always push that tag too) — see docs/12-ci.md.
+  CONFORMANCE_TAG: "latest"
+
+# ---------------------------------------------------------------------------
+# Caches
+# ---------------------------------------------------------------------------
+
+# Keyed on package-lock.json: a restored node_modules/ is by construction the
+# tree this lockfile describes, so a cache hit can skip `npm ci` outright. Change
+# the lockfile and the key changes with it — there is no stale-dependency window.
+.node-modules-cache: &node-modules-cache
+  key:
+    prefix: npm
+    files:
+      - package-lock.json
+  paths:
+    - node_modules/
+    - .npm/
+  policy: pull
+
+.npm-install:
+  script:
+    # package-lock.json is written by npm 11, and node:22-bookworm ships npm 10.9,
+    # which rejects that lock outright ("Missing: picomatch@4.0.7 from lock
+    # file"). The conformance images pin npm 11 at build time; the plain node
+    # jobs pin it here. Without this the very first `npm ci` of the pipeline
+    # fails — found by running a conformance container, not by reading the yaml.
+    - |
+      if [ "$(npm --version | cut -d. -f1)" -lt 11 ]; then
+        npm install -g npm@11
+      fi
+    - |
+      if [ -f node_modules/.package-lock.json ]; then
+        echo "node_modules restored from the lockfile-keyed cache — skipping npm ci"
+      else
+        npm ci --prefer-offline
+      fi
+
+# Every job that only needs dependencies.
+.node-job:
+  cache:
+    - *node-modules-cache
+  before_script:
+    - !reference [.npm-install, script]
+
+# ---------------------------------------------------------------------------
+# images — the conformance images (decisions/11)
+# ---------------------------------------------------------------------------
+#
+# Runner assumptions, both documented in docs/12-ci.md §Runner requirements:
+#   * a runner able to run Docker-in-Docker (privileged, or a socket-binding
+#     runner with the equivalent capability);
+#   * the project's own container registry enabled — $CI_REGISTRY_IMAGE and the
+#     job token's registry credentials are what these jobs push with.
+#
+# They run only when ci/docker/** changes, and can always be started by hand
+# (which is how the very first pipeline bootstraps the registry: nothing can pull
+# ci-typescript until this stage has run once on the default branch).
+.docker-build:
+  stage: images
+  image: docker:27-cli
+  services:
+    - docker:27-dind
+  variables:
+    DOCKER_HOST: tcp://docker:2376
+    DOCKER_TLS_CERTDIR: "/certs"
+    DOCKER_TLS_VERIFY: "1"
+    DOCKER_CERT_PATH: "/certs/client"
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+      changes:
+        - ci/docker/**/*
+    - if: $CI_COMMIT_BRANCH
+      changes:
+        - ci/docker/**/*
+    - when: manual
+      allow_failure: true
+  timeout: 1h
+  before_script:
+    - docker login -u "$CI_REGISTRY_USER" -p "$CI_REGISTRY_PASSWORD" "$CI_REGISTRY"
+
+images:base:
+  extends: .docker-build
+  script:
+    # node:22-bookworm + the Electron/xvfb apt set + a baked VS Code build.
+    - docker build -f ci/docker/base/Dockerfile -t "$CI_REGISTRY_IMAGE/ci-base:$CI_COMMIT_REF_SLUG" .
+    - docker push "$CI_REGISTRY_IMAGE/ci-base:$CI_COMMIT_REF_SLUG"
+    - |
+      if [ "$CI_COMMIT_BRANCH" = "$CI_DEFAULT_BRANCH" ]; then
+        docker tag "$CI_REGISTRY_IMAGE/ci-base:$CI_COMMIT_REF_SLUG" "$CI_REGISTRY_IMAGE/ci-base:latest"
+        docker push "$CI_REGISTRY_IMAGE/ci-base:latest"
+      fi
+
+images:languages:
+  extends: .docker-build
+  needs:
+    - images:base
+  parallel:
+    matrix:
+      # `MATRIX_LANG`, not `LANG`: `LANG` is the POSIX locale variable, and
+      # setting it to "java" would break every tool in the container.
+      - MATRIX_LANG: [typescript, java, python, go, rust, csharp]
+  script:
+    # Each language image is FROM the base and adds exactly one toolchain plus
+    # its pre-installed extension.
+    - >-
+      docker build -f "ci/docker/$MATRIX_LANG/Dockerfile"
+      --build-arg "BASE_IMAGE=$CI_REGISTRY_IMAGE/ci-base:$CI_COMMIT_REF_SLUG"
+      -t "$CI_REGISTRY_IMAGE/ci-$MATRIX_LANG:$CI_COMMIT_REF_SLUG" .
+    - docker push "$CI_REGISTRY_IMAGE/ci-$MATRIX_LANG:$CI_COMMIT_REF_SLUG"
+    - |
+      if [ "$CI_COMMIT_BRANCH" = "$CI_DEFAULT_BRANCH" ]; then
+        docker tag "$CI_REGISTRY_IMAGE/ci-$MATRIX_LANG:$CI_COMMIT_REF_SLUG" "$CI_REGISTRY_IMAGE/ci-$MATRIX_LANG:latest"
+        docker push "$CI_REGISTRY_IMAGE/ci-$MATRIX_LANG:latest"
+      fi
+
+# ---------------------------------------------------------------------------
+# .pre — populate the dependency cache exactly once per pipeline
+# ---------------------------------------------------------------------------
+
+install:deps:
+  extends: .node-job
+  stage: .pre
+  # The one job allowed to write the dependency cache, so the verify jobs never
+  # race each other to install the same tree.
+  cache:
+    - <<: *node-modules-cache
+      policy: pull-push
+  script:
+    - node --version
+    - npm --version
+    - npm ls --depth=0 || true
+
+# ---------------------------------------------------------------------------
+# verify — fast feedback: nothing built, nothing downloaded
+# ---------------------------------------------------------------------------
+
+verify:lint-typecheck:
+  extends: .node-job
+  stage: verify
+  script:
+    # eslint, including the import-boundary rules (eslint.config.mjs).
+    - npm run lint
+    # tsc --noEmit over src/, then svelte-check over webview/canvas.
+    - npm run typecheck
+
+verify:unit:
+  extends: .node-job
+  stage: verify
+  script:
+    # vitest run — the pure-domain suite; no VS Code, no display.
+    - npm run test
+
+# ---------------------------------------------------------------------------
+# build — the bundles everything downstream is really about
+# ---------------------------------------------------------------------------
+
+build:bundles:
+  extends: .node-job
+  stage: build
+  script:
+    # esbuild.mjs builds the extension-host bundle, both integration bundles and
+    # — via webview/canvas/build.mjs — the canvas app and its Tailwind
+    # stylesheet. A bundling error fails here instead of inside a test host.
+    - npm run build
+    - find out -maxdepth 2 -type f | sort
+  artifacts:
+    name: "lsp-uml-out-$CI_COMMIT_SHORT_SHA"
+    paths:
+      - out/
+    expire_in: 1 week
+
+# ---------------------------------------------------------------------------
+# integration — the extension-host suite, on the TypeScript image
+# ---------------------------------------------------------------------------
+
+integration:vscode:
+  stage: integration
+  # The same image the TypeScript conformance row runs in: VS Code is baked in
+  # (so nothing is downloaded), xvfb is present, and the image's default user is
+  # the unprivileged `node` — which is what lets Chromium keep its sandbox
+  # without the chown/runuser dance this job needed before decisions/11.
+  image: $CI_REGISTRY_IMAGE/ci-typescript:$CONFORMANCE_TAG
+  cache:
+    - *node-modules-cache
+  timeout: 30m
+  before_script:
+    - !reference [.npm-install, script]
+  script:
+    - xvfb-run -a npm run test:integration
+  artifacts:
+    when: always
+    paths:
+      - .vscode-test/user-data/logs/
+    expire_in: 3 days
+
+# ---------------------------------------------------------------------------
+# matrix — six languages, six images, six jobs (decisions/11)
+# ---------------------------------------------------------------------------
+#
+# Each job runs ONE row, in an image built around that row's toolchain, in
+# STRICT mode: an unavailable server fails the job instead of pending. On a bare
+# host `npm run test:matrix` still skips-with-a-reason — that is the degraded
+# path, and it stays honest precisely because these jobs are not allowed to skip.
+.conformance:
+  stage: matrix
+  cache:
+    - *node-modules-cache
+    # Warm language-server state, keyed per language. jdtls importing the Maven
+    # project and rust-analyzer running `cargo metadata` are the slow parts of a
+    # cold row; the image cannot carry that state (it depends on the corpus), so
+    # the cache does.
+    - key: conformance-state-$LSP_UML_MATRIX_LANG
+      paths:
+        - .vscode-test/state/
+      policy: pull-push
+  variables:
+    # Overrides the image's baked location so the warm state lands somewhere
+    # GitLab can cache — caches must live under the project directory.
+    LSP_UML_VSCODE_TEST_ROOT: "$CI_PROJECT_DIR/.vscode-test/state"
+  # Manual on a push, automatic on a schedule: a cold row is minutes, and this
+  # must never stand between a change and a merge. A nightly schedule is what
+  # keeps docs/10-language-matrix.md honest.
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "schedule"
+      when: always
+    - when: manual
+      allow_failure: true
+  before_script:
+    - !reference [.npm-install, script]
+  script:
+    # Character for character what `npm run conformance` runs in the same image
+    # on a developer's machine (scripts/conformance.mjs). The npm script is the
+    # single definition of "run the conformance suite"; nothing about it is
+    # CI-only, including the strict flag.
+    - npm run conformance:run
+  artifacts:
+    when: always
+    paths:
+      - .vscode-test/state/matrix-user-data/logs/
+    expire_in: 1 week
+
+matrix:typescript:
+  extends: .conformance
+  image: $CI_REGISTRY_IMAGE/ci-typescript:$CONFORMANCE_TAG
+  variables:
+    LSP_UML_MATRIX_LANG: typescript
+    LSP_UML_VSCODE_TEST_ROOT: "$CI_PROJECT_DIR/.vscode-test/state"
+  timeout: 30m
+
+matrix:java:
+  extends: .conformance
+  image: $CI_REGISTRY_IMAGE/ci-java:$CONFORMANCE_TAG
+  variables:
+    LSP_UML_MATRIX_LANG: java
+    LSP_UML_VSCODE_TEST_ROOT: "$CI_PROJECT_DIR/.vscode-test/state"
+  # jdtls imports the Maven project before it answers anything.
+  timeout: 1h
+
+matrix:python:
+  extends: .conformance
+  image: $CI_REGISTRY_IMAGE/ci-python:$CONFORMANCE_TAG
+  variables:
+    LSP_UML_MATRIX_LANG: python
+    LSP_UML_VSCODE_TEST_ROOT: "$CI_PROJECT_DIR/.vscode-test/state"
+  timeout: 45m
+
+matrix:go:
+  extends: .conformance
+  image: $CI_REGISTRY_IMAGE/ci-go:$CONFORMANCE_TAG
+  variables:
+    LSP_UML_MATRIX_LANG: go
+    LSP_UML_VSCODE_TEST_ROOT: "$CI_PROJECT_DIR/.vscode-test/state"
+  timeout: 45m
+
+matrix:rust:
+  extends: .conformance
+  image: $CI_REGISTRY_IMAGE/ci-rust:$CONFORMANCE_TAG
+  variables:
+    LSP_UML_MATRIX_LANG: rust
+    LSP_UML_VSCODE_TEST_ROOT: "$CI_PROJECT_DIR/.vscode-test/state"
+  timeout: 45m
+
+matrix:csharp:
+  extends: .conformance
+  image: $CI_REGISTRY_IMAGE/ci-csharp:$CONFORMANCE_TAG
+  variables:
+    LSP_UML_MATRIX_LANG: csharp
+    LSP_UML_VSCODE_TEST_ROOT: "$CI_PROJECT_DIR/.vscode-test/state"
+  timeout: 1h
+
+# ---------------------------------------------------------------------------
+# package — the .vsix
+# ---------------------------------------------------------------------------
+
+package:vsix:
+  extends: .node-job
+  stage: package
+  rules:
+    - if: $CI_COMMIT_TAG
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+  script:
+    # `npm run package` is vsce, which runs `vscode:prepublish` (a production
+    # build) itself. It is a smoke check as much as a deliverable: vsce fails on
+    # manifest problems no test touches.
+    - npm run package
+    - ls -l ./*.vsix
+  artifacts:
+    name: "lsp-uml-$CI_COMMIT_REF_SLUG"
+    paths:
+      - ./*.vsix
+    expire_in: 1 month

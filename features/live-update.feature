@@ -41,7 +41,7 @@ Feature: Live diagrams that track the code
     When I unpin the diagram
     Then live updating resumes and staleness is re-evaluated
 
-  @canvas @phase2
+  @canvas @phase2 @implemented
   Scenario: Canvas layout survives a refresh
     Given the diagram is open on the interactive canvas and I have repositioned nodes
     When the diagram refreshes on save

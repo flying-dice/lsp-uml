@@ -40,8 +40,10 @@
 
 import * as vscode from 'vscode';
 
+import { createPendingRequests } from '../webviewRpc';
 import { renderPreviewHtml } from './html';
-import { isPreviewOutbound } from './protocol';
+import { isPreviewOutbound, renderMessage, requestExportMessage } from './protocol';
+import type { PreviewExportFormat } from './protocol';
 import type { PlantumlPreview, PreviewSubscription } from './types';
 
 const VIEW_TYPE = 'lsp-uml.plantumlPreview';
@@ -60,7 +62,7 @@ export function createPlantumlPreview(context: vscode.ExtensionContext): Plantum
 class PlantumlPreviewPanel implements PlantumlPreview, vscode.Disposable {
   private panel: vscode.WebviewPanel | undefined;
   private readonly disposables: vscode.Disposable[] = [];
-  private source = '';
+  private currentSource = '';
   /** The source currently baked into `webview.html`, to spot a stale reload. */
   private renderedSource: string | undefined;
   /**
@@ -69,6 +71,12 @@ class PlantumlPreviewPanel implements PlantumlPreview, vscode.Disposable {
    * *next* panel this preview opens.
    */
   private readonly closeListeners = new Set<() => void>();
+  /**
+   * Export round trips in flight (boards/project-backlog/11). The SVG lives
+   * only inside the webview — `@plantuml/core` renders there — so exporting is
+   * ask-and-wait, and this is the waiting.
+   */
+  private readonly exports = createPendingRequests<string>();
 
   constructor(private readonly extensionUri: vscode.Uri) {}
 
@@ -76,8 +84,31 @@ class PlantumlPreviewPanel implements PlantumlPreview, vscode.Disposable {
     return this.panel !== undefined;
   }
 
+  get source(): string {
+    return this.currentSource;
+  }
+
+  async exportImage(format: PreviewExportFormat, scale: number): Promise<string | undefined> {
+    const panel = this.panel;
+    // A hidden webview has been torn down, so there is no SVG in it to ask for
+    // and no listener to answer. The command reveals the panel first, which is
+    // the honest fix rather than silently exporting a stale picture.
+    if (panel === undefined || !panel.visible) {
+      return undefined;
+    }
+    const { requestId, answer } = this.exports.open();
+    const delivered = await panel.webview.postMessage(
+      requestExportMessage(requestId, format, scale),
+    );
+    if (!delivered) {
+      this.exports.abandon(requestId);
+      return undefined;
+    }
+    return answer;
+  }
+
   show(source: string, title: string): void {
-    this.source = source;
+    this.currentSource = source;
 
     if (this.panel === undefined) {
       this.panel = this.createPanel(title);
@@ -103,7 +134,7 @@ class PlantumlPreviewPanel implements PlantumlPreview, vscode.Disposable {
     if (this.panel === undefined) {
       return;
     }
-    this.source = source;
+    this.currentSource = source;
     this.deliver();
   }
 
@@ -132,18 +163,19 @@ class PlantumlPreviewPanel implements PlantumlPreview, vscode.Disposable {
     if (panel === undefined || !panel.visible) {
       return;
     }
-    const source = this.source;
-    void panel.webview.postMessage({ type: 'render', source }).then((delivered) => {
+    const source = this.currentSource;
+    void panel.webview.postMessage(renderMessage(source)).then((delivered) => {
       if (!delivered) {
         // The webview was not listening after all; fall back to a full write.
         this.writeHtml(panel.title);
-      } else if (this.source === source) {
+      } else if (this.currentSource === source) {
         this.renderedSource = source;
       }
     });
   }
 
   dispose(): void {
+    this.exports.abandonAll();
     // Disposing the panel fires `onDidDispose`, which is what notifies the
     // close listeners; they are cleared afterwards because this instance is
     // gone for good.
@@ -173,6 +205,9 @@ class PlantumlPreviewPanel implements PlantumlPreview, vscode.Disposable {
       panel.onDidDispose(() => {
         this.panel = undefined;
         this.renderedSource = undefined;
+        // Nobody is left to answer an export; resolve the waiters now rather
+        // than making the command sit out its 30-second timeout.
+        this.exports.abandonAll();
         // A copy: a listener that unsubscribes itself (a diagram session does)
         // would otherwise mutate the set mid-iteration.
         for (const listener of [...this.closeListeners]) {
@@ -185,7 +220,7 @@ class PlantumlPreviewPanel implements PlantumlPreview, vscode.Disposable {
       panel.onDidChangeViewState(() => {
         // A hidden webview is torn down; when it returns it re-evaluates the
         // stored HTML, which may predate the latest update().
-        if (panel.visible && this.renderedSource !== this.source) {
+        if (panel.visible && this.renderedSource !== this.currentSource) {
           this.writeHtml(panel.title);
         }
       }),
@@ -198,14 +233,27 @@ class PlantumlPreviewPanel implements PlantumlPreview, vscode.Disposable {
     if (!isPreviewOutbound(message)) {
       return;
     }
-    if (message.type === 'copySource') {
-      void vscode.env.clipboard
-        .writeText(this.source)
-        .then(() => vscode.window.setStatusBarMessage('PlantUML source copied', 3000));
+    switch (message.type) {
+      case 'copySource':
+        void vscode.env.clipboard
+          .writeText(this.currentSource)
+          .then(() => vscode.window.setStatusBarMessage('PlantUML source copied', 3000));
+        return;
+      case 'exportResult':
+        // An unknown id is a late answer to a request that already timed out;
+        // `settle` says so and there is nothing else to do about it.
+        this.exports.settle(message.requestId, message.data);
+        return;
+      case 'exportFailed':
+        this.exports.fail(message.requestId);
+        return;
+      default:
+        // 'ready' needs no reply — the source ships inside the HTML.
+        // 'renderFailed' is already surfaced in the page, which falls back to
+        // the source text; the host stays quiet rather than stacking
+        // notifications.
+        return;
     }
-    // 'ready' needs no reply — the source ships inside the HTML.
-    // 'renderFailed' is already surfaced in the page, which falls back to the
-    // source text; the host stays quiet rather than stacking notifications.
   }
 
   private writeHtml(title: string): void {
@@ -223,10 +271,10 @@ class PlantumlPreviewPanel implements PlantumlPreview, vscode.Disposable {
       vizUri: webview
         .asWebviewUri(vscode.Uri.joinPath(this.extensionUri, ...VIZ_ASSET))
         .toString(),
-      source: this.source,
+      source: this.currentSource,
       title,
     });
-    this.renderedSource = this.source;
+    this.renderedSource = this.currentSource;
   }
 }
 
