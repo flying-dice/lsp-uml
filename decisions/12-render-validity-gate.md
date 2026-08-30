@@ -1,5 +1,5 @@
 ---
-status: Proposed
+status: Accepted
 date: 2026-08-30
 ---
 # Decision 12 — Emitter output is a gate against the real PlantUML engine

@@ -1,5 +1,5 @@
 ---
-status: Proposed
+status: Accepted
 date: 2026-08-29
 ---
 # Decision 04 — Canvas UI with Svelte, svelte-flow, and shadcn-svelte

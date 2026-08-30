@@ -1,5 +1,5 @@
 ---
-status: Proposed
+status: Accepted
 date: 2026-08-30
 ---
 # Decision 14 — Sequence diagrams on the canvas: deterministic layout, no elk

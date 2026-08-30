@@ -1,5 +1,5 @@
 ---
-status: Proposed
+status: Accepted
 date: 2026-08-30
 ---
 # Decision 13 — Storybook on vite 5, validated by the test-runner

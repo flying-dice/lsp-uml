@@ -1,5 +1,5 @@
 ---
-status: Proposed
+status: Accepted
 date: 2026-08-30
 ---
 # Decision 16 — An experimental 3D system view (three.js)

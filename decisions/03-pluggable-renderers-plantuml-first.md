@@ -1,5 +1,5 @@
 ---
-status: Proposed
+status: Accepted
 date: 2026-08-29
 ---
 # Decision 03 — Pluggable renderers, PlantUML first

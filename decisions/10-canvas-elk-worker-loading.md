@@ -1,5 +1,5 @@
 ---
-status: Proposed
+status: Accepted
 date: 2026-08-30
 ---
 # Decision 10 — Loading the elk layout worker past the webview CSP

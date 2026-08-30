@@ -1,5 +1,5 @@
 ---
-status: Proposed
+status: Accepted
 date: 2026-08-30
 ---
 # Decision 08 — A separate `CallGraph` for sequence diagrams, not an extended `UmlModel`

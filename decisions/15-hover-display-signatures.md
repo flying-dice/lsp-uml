@@ -1,5 +1,5 @@
 ---
-status: Proposed
+status: Accepted
 date: 2026-08-31
 ---
 # Decision 15 — Hover text as display-only member signatures
