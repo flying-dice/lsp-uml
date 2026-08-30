@@ -196,7 +196,7 @@ The same entries appear under an **LSP-UML** submenu on the editor and Explorer 
 
 ## Support
 
-File issues on your organisation's GitLab repository. The **LSP UML** output channel holds the full run text and is the most useful attachment.
+File issues at https://github.com/flying-dice/lsp-uml/issues, the public mirror of the repository. The **LSP UML** output channel holds the full run text and is the most useful attachment to an issue.
 
 ## Licence
 

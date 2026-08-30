@@ -2,8 +2,15 @@
   "name": "lsp-uml",
   "displayName": "LSP UML",
   "description": "Generate UML diagrams from whatever language server is already running.",
-  "version": "0.4.4",
+  "version": "0.4.5",
   "publisher": "flying-dice",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/flying-dice/lsp-uml.git"
+  },
+  "bugs": {
+    "url": "https://github.com/flying-dice/lsp-uml/issues"
+  },
   "license": "MIT",
   "icon": "icon.png",
   "private": true,
@@ -233,7 +240,7 @@
     "shoot": "node scripts/shoot.mjs",
     "conformance": "node scripts/conformance.mjs",
     "conformance:run": "npm run build && LSP_UML_MATRIX=1 LSP_UML_MATRIX_STRICT=1 xvfb-run -a node out/test/integration/runTests.js",
-    "package": "npx --yes @vscode/vsce package --no-dependencies --no-rewrite-relative-links",
+    "package": "npx --yes @vscode/vsce package --no-dependencies",
     "vscode:prepublish": "npm run build -- --production"
   },
   "devDependencies": {
