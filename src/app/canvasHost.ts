@@ -63,7 +63,7 @@ import type { CanvasPanel } from '../canvas';
 import type { CallGraph, SourceLocation, UmlModel } from '../ir';
 import { createCanvasTarget } from './canvasTarget';
 import { CANVAS_SESSION_ID, createDiagramSession } from './diagramSession';
-import type { DiagramSessionSpec } from './diagramSession';
+import type { DiagramSession, DiagramSessionSpec } from './diagramSession';
 import type { DiagramSessionRegistry } from './diagramSessionRegistry';
 
 // ---------------------------------------------------------------------------
@@ -188,6 +188,8 @@ export interface CanvasHost {
   readonly model: OpenedCanvas | undefined;
   /** The sequence diagram on screen, or `undefined` when the canvas shows something else. */
   readonly callGraph: OpenedSequenceCanvas | undefined;
+  /** The live canvas session, even when another panel is the active target. */
+  readonly session: DiagramSession | undefined;
 
   /** Exploration memory for whatever is on screen. Reset by {@link CanvasHost.present}. */
   readonly memory: CanvasExpansionMemory;
@@ -277,6 +279,9 @@ export function createCanvasHost(deps: CanvasHostDeps): CanvasHost {
     },
     get callGraph(): OpenedSequenceCanvas | undefined {
       return slot?.content.kind === 'sequence' ? slot.content : undefined;
+    },
+    get session(): DiagramSession | undefined {
+      return deps.sessions.all.find((session) => session.id === CANVAS_SESSION_ID);
     },
     memory,
   };

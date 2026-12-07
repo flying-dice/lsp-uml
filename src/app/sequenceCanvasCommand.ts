@@ -40,7 +40,7 @@ import * as vscode from 'vscode';
 import type { CallGraph, CallGraphSource, Position, SourceLocation } from '../ir';
 import { contributingUrisOfGraph, mergeCallGraphs } from '../ir';
 import type { CanvasHost } from './canvasHost';
-import type { RefreshOutcome, RefreshRequest } from './diagramSession';
+import type { DiagramSession, RefreshOutcome, RefreshRequest } from './diagramSession';
 import { refreshOnSaveEnabled } from './liveUpdate';
 import type { SequenceHarvest } from './sequenceHarvest';
 import { describeError, readOptions, sequenceTitle } from './sequenceHarvest';
@@ -77,6 +77,15 @@ export interface SequenceCanvasCommand {
 }
 
 export function createSequenceCanvasCommand(deps: SequenceCanvasDeps): SequenceCanvasCommand {
+  const pendingUpdates = new WeakMap<DiagramSession, Promise<void>>();
+
+  /** A refresh and an expansion both replace the graph, so apply them in order. */
+  function enqueueUpdate<T>(session: DiagramSession, update: () => Promise<T>): Promise<T> {
+    const result = (pendingUpdates.get(session) ?? Promise.resolve()).then(update);
+    pendingUpdates.set(session, result.then(() => undefined, () => undefined));
+    return result;
+  }
+
   async function run(resource?: vscode.Uri): Promise<void> {
     const harvested = await deps.harvest.resolveAndHarvest(resource);
     if (harvested === undefined) {
@@ -98,7 +107,12 @@ export function createSequenceCanvasCommand(deps: SequenceCanvasDeps): SequenceC
         // No `scope`: a call walk has no directory it owns, so only the files
         // it actually reached count as contributors.
         refreshOnSave: refreshOnSaveEnabled,
-        regenerate: (request) => regenerateFor(uri, position, request),
+        regenerate: (request) => {
+          const session = deps.canvas.session;
+          return session === undefined
+            ? Promise.resolve({ status: 'cancelled' })
+            : enqueueUpdate(session, () => regenerateFor(uri, position, request));
+        },
         log: (line) => {
           deps.log.appendLine(line);
         },
@@ -115,11 +129,19 @@ export function createSequenceCanvasCommand(deps: SequenceCanvasDeps): SequenceC
    * new detail wherever it is clicked, and clicking again goes deeper still.
    */
   async function expandCall(callNodeId: string, location: SourceLocation): Promise<void> {
-    // `callGraph` is `undefined` unless a *sequence* diagram is what the canvas
-    // is showing. Before card 31 this read a private field that a class-diagram
-    // run had silently invalidated.
-    const opened = deps.canvas.callGraph;
-    if (opened === undefined) {
+    const session = deps.canvas.session;
+    if (session?.kind !== 'sequence') {
+      return;
+    }
+    await enqueueUpdate(session, () => expandFor(session, callNodeId, location));
+  }
+
+  async function expandFor(
+    session: DiagramSession,
+    callNodeId: string,
+    location: SourceLocation,
+  ): Promise<void> {
+    if (session.disposed) {
       return;
     }
 
@@ -132,6 +154,12 @@ export function createSequenceCanvasCommand(deps: SequenceCanvasDeps): SequenceC
       );
     } catch (error) {
       deps.log.appendLine(`[error] sequence expand ${callNodeId}: ${describeError(error)}`);
+      return;
+    }
+
+    // A fresh diagram or closed panel may have replaced this session during the walk.
+    const opened = deps.canvas.callGraph;
+    if (session.disposed || opened === undefined) {
       return;
     }
 
@@ -174,6 +202,10 @@ export function createSequenceCanvasCommand(deps: SequenceCanvasDeps): SequenceC
     position: Position,
     request: RefreshRequest,
   ): Promise<RefreshOutcome> {
+    if (request.cancellation.isCancellationRequested) {
+      return { status: 'cancelled' };
+    }
+
     const options = { ...readOptions(), cancellation: request.cancellation };
 
     let outcome: Awaited<ReturnType<CallGraphSource['harvestCallGraph']>>;
@@ -214,6 +246,10 @@ export function createSequenceCanvasCommand(deps: SequenceCanvasDeps): SequenceC
           `[warn] refresh sequence canvas: could not replay expansion ${expansion.callNodeId}: ${describeError(error)}`,
         );
       }
+    }
+
+    if (request.cancellation.isCancellationRequested) {
+      return { status: 'cancelled' };
     }
 
     deps.harvest.logRun(callable, graph);
