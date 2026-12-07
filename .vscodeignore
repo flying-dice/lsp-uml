@@ -9,6 +9,7 @@ webview/**
 out/test/**
 out/**/*.map
 node_modules/**
+.npm/**
 boards/**
 decisions/**
 docs/**

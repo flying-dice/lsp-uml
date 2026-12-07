@@ -442,8 +442,18 @@ export function readyMessage(): CanvasReadyMessage {
   return { protocolVersion: CANVAS_PROTOCOL_VERSION, type: 'ready' };
 }
 
+function copySourceLocation({ uri, range: { start, end } }: SourceLocation): SourceLocation {
+  return {
+    uri,
+    range: {
+      start: { line: start.line, character: start.character },
+      end: { line: end.line, character: end.character },
+    },
+  };
+}
+
 export function revealLocationMessage(location: SourceLocation): CanvasRevealLocationMessage {
-  return { protocolVersion: CANVAS_PROTOCOL_VERSION, type: 'revealLocation', location };
+  return { protocolVersion: CANVAS_PROTOCOL_VERSION, type: 'revealLocation', location: copySourceLocation(location) };
 }
 
 export function stateChangedMessage(state: CanvasPersistedState): CanvasStateChangedMessage {
@@ -462,7 +472,7 @@ export function expandCallMessage(
     protocolVersion: CANVAS_PROTOCOL_VERSION,
     type: 'expandCall',
     callNodeId,
-    location,
+    location: copySourceLocation(location),
   };
 }
 

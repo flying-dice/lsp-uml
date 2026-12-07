@@ -37,16 +37,23 @@ describe('createBridge — outbound', () => {
     const bridge = createBridge(api);
 
     bridge.ready();
-    bridge.revealLocation(LOCATION);
+    const proxiedLocation = new Proxy({
+      ...LOCATION,
+      range: new Proxy({
+        start: new Proxy(LOCATION.range.start, {}),
+        end: new Proxy(LOCATION.range.end, {}),
+      }, {}),
+    }, {});
+    bridge.revealLocation(proxiedLocation);
     bridge.persist({ viewport: { x: 1, y: 2, zoom: 0.5 } });
     bridge.expandEntity('file:///work/src/library.ts#Book');
-    bridge.expandCall('file:///work/src/library.ts#Library.checkout@3:2', LOCATION);
+    bridge.expandCall('file:///work/src/library.ts#Library.checkout@3:2', proxiedLocation);
 
     expect(api.sent).toHaveLength(5);
     for (const message of api.sent) {
       // The host's own guard is the acceptance criterion, and it must survive
       // the structured clone postMessage performs.
-      expect(isCanvasOutbound(JSON.parse(JSON.stringify(message)))).toBe(true);
+      expect(isCanvasOutbound(structuredClone(message))).toBe(true);
     }
     expect(api.sent[0]).toEqual({ protocolVersion: CANVAS_PROTOCOL_VERSION, type: 'ready' });
     expect(api.sent[1]).toMatchObject({ type: 'revealLocation', location: LOCATION });

@@ -324,6 +324,31 @@ describe('canvasseq: sequence diagrams on the interactive canvas', function () {
     assert.equal(webviewTabs(CANVAS_VIEW_TYPE).length, 1);
   });
 
+  it('canvasseq: overlapping expansion requests retain both results', async () => {
+    await setSetting('lsp-uml.sequence.maxDepth', 1);
+    await openCheckoutOnCanvas();
+    const before = api.lastSequenceCanvas?.graph;
+    assert.ok(before);
+
+    const targets = ['find', 'addLoan'].map((name) => {
+      const node = before.nodes.find((candidate) => candidate.symbolName === name);
+      assert.ok(node?.location);
+      assert.ok(before.calls.some((call) => call.to === node.id && call.marker === 'truncated'));
+      return { id: node.id, location: node.location };
+    });
+    await Promise.all(targets.map(({ id, location }) => api.expandCanvasCall(id, location)));
+
+    const after = api.lastSequenceCanvas?.graph;
+    assert.ok(after);
+    for (const { id } of targets) {
+      assert.ok(
+        after.calls.some((call) => call.to === id && call.marker === undefined),
+        `the expansion of ${id} was lost`,
+      );
+    }
+    assert.ok(after.nodes.some((node) => node.symbolName === 'get'));
+  });
+
   it('canvasseq: defaultRenderer=plantuml still opens the preview', async () => {
     // The other half of the setting, asserted last so it leaves the host on the
     // default target for whatever runs next.
